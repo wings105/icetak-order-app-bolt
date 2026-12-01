@@ -17,3 +17,8 @@
 }
 
 #orders label .awb-waiting{color:#a04c08;font-weight:600;white-space:normal;overflow-wrap:anywhere}
+
+.awb-bulk #awb-back-top{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));z-index:1000;display:flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;border:0;border-radius:999px;background:#245b49;color:#fff;font:600 14px/1.4 system-ui,sans-serif;cursor:pointer;box-shadow:0 3px 12px #0003}
+.awb-bulk #awb-back-top:hover{background:#194637}
+.awb-bulk #awb-back-top:focus-visible{outline:3px solid #d97706;outline-offset:3px}
+@media print{.awb-bulk #awb-back-top{display:none!important}}

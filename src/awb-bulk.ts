@@ -18,9 +18,10 @@ let busy=true;
 const root=document.querySelector<HTMLElement>('#app')!;
 document.body.classList.add('awb-preview-page','awb-bulk');
 document.title='Bulk Print AWB · iCetak';
-root.innerHTML='<header class="batch-bar"><h1>Bulk Print AWB</h1><button id="refresh">Muat semula</button><button id="print" disabled>Print</button><button id="complete" disabled>Complete batch</button><p role="status"></p></header><section id="orders"></section><div id="pages"></div>';
+root.innerHTML='<header class="batch-bar"><h1>Bulk Print AWB</h1><button id="refresh">Muat semula</button><button id="print" disabled>Print</button><button id="complete" disabled>Complete batch</button><p role="status"></p></header><section id="orders"></section><div id="pages"></div><button type="button" id="awb-back-top" aria-label="Kembali ke atas" title="Kembali ke atas">↑ Top</button>';
 const btn=(id:string)=>root.querySelector<HTMLButtonElement>('#'+id)!;
 const message=root.querySelector('p')!;
+btn('awb-back-top').onclick=()=>window.scrollTo({top:0,left:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 function update(){
  const selected=orders.filter(o=>o.ready&&o.box.checked);
  for(const o of orders){
