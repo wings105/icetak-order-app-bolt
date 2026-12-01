@@ -15,3 +15,5 @@
  .awb-bulk #pages{overflow:visible}
  .awb-bulk #pages .awb-combined-sheet{display:grid;margin:0;break-before:page;break-inside:avoid}
 }
+
+#orders label .awb-waiting{color:#a04c08;font-weight:600;white-space:normal;overflow-wrap:anywhere}

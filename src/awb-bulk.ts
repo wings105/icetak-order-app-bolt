@@ -5,7 +5,11 @@ import {prepareCombined} from './awb-combined-print';
 const base='https://buivecgahhmrhlmfujgt.supabase.co';
 const publicKey='sb_publishable_0ObnGfl4fOoi10FcBb3g-A_h4nvwkyd';
 const key=location.hash.slice(1)||localStorage.getItem('awb-office-key')||'';
-type QueueOrder={order_reference:string;task_ids:string[]};
+type QueueOrder={order_reference:string;task_ids:string[];ready_count:number;total_count:number;tasks:{task_id:string;status:string}[]};
+const readyStatus=(status:string)=>['print alamat','print awb'].includes(String(status||'').trim().toLowerCase());
+const fullyReady=(row:QueueOrder)=>Number.isInteger(row.total_count)&&row.total_count>0&&row.ready_count===row.total_count&&row.task_ids.length===row.total_count;
+const sameTasks=(a:string[],b:string[])=>a.length===b.length&&a.every(id=>b.includes(id));
+function waiting(row:QueueOrder){return `${row.ready_count??0}/${row.total_count??'?'} siap · Menunggu task lain: ${(row.tasks||[]).filter(t=>!readyStatus(t.status)).map(t=>t.status||'Status kosong').join(', ')||'semak status task'}`;}
 type Item={task_id:string;awb_url:string;title:string;customize_name:string;images:{url:string}[]};
 type Order={row:QueueOrder;box:HTMLInputElement;status:HTMLElement;sheets:HTMLElement[];requests:Map<string,string>;done:Set<string>;ready:boolean};
 const orders:Order[]=[];
@@ -60,6 +64,7 @@ async function prepare(row:QueueOrder){
  const o:Order={row,box,status,sheets:[],requests:new Map(),done:new Set(),ready:false};orders.push(o);
  box.onchange=update;
  try{
+  if(!fullyReady(row)){status.textContent=waiting(row);status.classList.add('awb-waiting');return;}
   const data=await preview(row.order_reference);
   const items:Item[]=data.items.filter((i:Item)=>row.task_ids.includes(i.task_id));
   if(items.length!==row.task_ids.length)throw Error('Reference task belum lengkap.');
@@ -78,10 +83,24 @@ async function prepare(row:QueueOrder){
   o.ready=true;box.checked=true;status.textContent=o.sheets.length+' muka A4';
  }catch(e){for(const page of o.sheets)page.remove();o.sheets=[];status.textContent=(e as Error).message;}
 }
-btn('print').onclick=()=>{
+btn('print').onclick=async()=>{
  const selected=orders.filter(o=>o.ready&&o.box.checked);
- if(!selected.length)return;
- window.print();batch=new Set(selected);message.textContent='Semak kertas. Untick order yang perlu dicetak semula sebelum Complete.';update();
+ if(!selected.length||busy)return;
+ busy=true;update();
+ try{
+  const latest=await queue();
+  for(const o of selected){
+   const active=latest.find(r=>r.order_reference===o.row.order_reference);
+   if(!active||!fullyReady(active)||!sameTasks(active.task_ids,o.row.task_ids)){
+    o.ready=false;o.box.checked=false;o.status.classList.add('awb-waiting');
+    o.status.textContent=active&&!fullyReady(active)?waiting(active):'Task berubah. Muat semula sebelum print.';
+   }
+  }
+  const valid=selected.filter(o=>o.ready&&o.box.checked);
+  update();
+  if(!valid.length){message.textContent='Tiada order lengkap untuk dicetak. Muat semula untuk semak status.';return;}
+  window.print();batch=new Set(valid);message.textContent='Semak kertas. Untick order yang perlu dicetak semula sebelum Complete.';
+ }catch(e){message.textContent='Semakan sebelum print gagal: '+(e as Error).message;}finally{busy=false;update();}
 };
 btn('complete').onclick=async()=>{
  if(!batch||busy)return;
@@ -93,7 +112,7 @@ btn('complete').onclick=async()=>{
    try{
     const active=latest.find(r=>r.order_reference===o.row.order_reference);
     const pending=o.row.task_ids.filter(id=>!o.done.has(id));
-    if(!active||pending.some(id=>!active.task_ids.includes(id)))throw Error('Status task sudah berubah. Semak semula order.');
+    if(!active||!fullyReady(active)||!sameTasks(pending,active.task_ids))throw Error(active&&!fullyReady(active)?waiting(active):'Status atau jumlah task sudah berubah. Muat semula dan semak order.');
     const data=await preview(o.row.order_reference);
     if(!data.actions?.token)throw Error('Tindakan ClickUp belum tersedia.');
     for(const id of pending){
@@ -116,7 +135,7 @@ async function init(){
   if(location.hash)history.replaceState(null,'',location.pathname+location.search);
   message.textContent='Menyediakan preview untuk '+rows.length+' order…';
   let next=0;await Promise.all(Array.from({length:Math.min(3,rows.length)},async()=>{while(next<rows.length)await prepare(rows[next++]);}));
-  message.textContent=rows.length?orders.filter(o=>o.ready).length+' daripada '+rows.length+' order sedia. Untick order untuk keluarkan daripada cetakan.':'Belum ada order dalam status Print Alamat.';
+  message.textContent=rows.length?orders.filter(o=>o.ready).length+' daripada '+rows.length+' order sedia. '+rows.filter(r=>!fullyReady(r)).length+' order menunggu task lain. Untick order untuk keluarkan daripada cetakan.':'Belum ada order dalam status Print Alamat.';
  }catch(e){message.textContent=(e as Error).message;}finally{busy=false;update();}
 }
 void init();
