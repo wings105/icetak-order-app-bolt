@@ -1,6 +1,6 @@
 # 2026-12-03 — AutoBrief chat channels
 
-AutoBrief worker v125 and Inbox task-brief-media v16 add independent customer
+AutoBrief worker v126 and Inbox task-brief-media v16 add independent customer
 WhatsApp/ShopeeChat indicators and verified WhatsApp phone links to all supported
 brief profiles. Existing triggers, confirmation rules and message sends retain
 their behavior. See [AutoBrief product context](AUTOBRIEF_PRODUCT_CONTEXT.md).
