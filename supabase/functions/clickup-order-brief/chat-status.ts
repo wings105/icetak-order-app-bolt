@@ -1,8 +1,18 @@
 type ChatData = Record<string, any>;
 
+
+const customerMessage=(message:ChatData):boolean=>{
+ if(message.direction!=='inbound'||message.is_history||message.sender_type==='system')return false;
+ const type=String(message.message_type||'').toLowerCase();
+ const body=String(message.text_content||message.caption||'').trim();
+ if(['system','item','product','order','revoke'].includes(type))return false;
+ if(/^\[Shopee (?:item|order):[^\]]+\]$/i.test(body)||/^\[(?:unsupported|revoke)\]$/i.test(body))return false;
+ return type==='image'||!!body||!!message.media_url;
+};
+
 // Presence is based on inbound, current-order evidence, never outbound reminders.
 export async function chatStatus(context:ChatData,bridge:string,inbox:string):Promise<ChatData>{
- const messages=(context.messages||[]).filter((m:ChatData)=>m.direction==='inbound'&&!m.is_history);
+ const messages=(context.messages||[]).filter(customerMessage);
  const known=(channel:string)=>messages.some((m:ChatData)=>m.channel===channel);
  const uncertain=context.ambiguous||context.unavailable||context.truncated;
  const status=(channel:string)=>known(channel)?'present':uncertain?'unverified':'none';

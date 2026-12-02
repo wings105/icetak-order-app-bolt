@@ -11,7 +11,7 @@ globalThis.fetch=async(_url,options)=>{
  assert.deepEqual(body.message_ids,['wa']);
  return Response.json({ok:true,whatsapp_url:'https://wa.me/60123456789'});
 };
-const wa={id:'wa',channel:'whatsapp',direction:'inbound'},sh={id:'sh',channel:'shopee',direction:'inbound'};
+const wa={id:'wa',channel:'whatsapp',direction:'inbound',message_type:'text',text_content:'Nama Ali'},sh={id:'sh',channel:'shopee',direction:'inbound',message_type:'text',text_content:'Nama Ali'};
 for(const [messages,w,s] of [[[],'none','none'],[[wa],'present','none'],[[sh],'none','present'],[[wa,sh],'present','present']]){
  const result=await chatStatus({messages},'test','https://inbox.test');
  assert.equal(result.whatsapp,w);assert.equal(result.shopee,s);
@@ -19,6 +19,17 @@ for(const [messages,w,s] of [[[],'none','none'],[[wa],'present','none'],[[sh],'n
  assert.equal(chatStatusLines(result).length,2);
 }
 assert.equal(calls,2);
+const metadataOnly=await chatStatus({messages:[
+ {...sh,message_type:'system',text_content:'[Shopee order: 261203ABCDEFGH]'},
+ {...sh,message_type:'text',text_content:'[Shopee item: 12345]'},
+ {...sh,message_type:'product',text_content:''},
+ {...wa,text_content:'[unsupported]'}
+]},'test','test');
+assert.equal(metadataOnly.whatsapp,'none');
+assert.equal(metadataOnly.shopee,'none');
+assert.equal(calls,2);
+assert.equal((await chatStatus({messages:[{...sh,message_type:'image',text_content:'',media_url:'https://image.test'}]},'test','test')).shopee,'present');
+
 assert.equal((await chatStatus({messages:[{...wa,direction:'outbound'},{...sh,is_history:true}]},'test','test')).whatsapp,'none');
 assert.equal((await chatStatus({unavailable:true,messages:[]},'test','test')).whatsapp,'unverified');
 globalThis.fetch=async()=>{throw Error('offline')};
