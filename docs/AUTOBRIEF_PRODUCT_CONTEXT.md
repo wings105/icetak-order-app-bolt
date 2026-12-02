@@ -466,5 +466,5 @@ returns the same rich comment operations without model calls or mutations.
 Verification covers both channels, each channel alone, neither, outbound/history
 exclusion, unavailable context, BSUID phone resolution, invalid link rejection,
 authentication, grouped acrylic and print previews and existing glossy writeback
-regressions. Deployed worker v124 and Inbox gateway v16 passed a read-only exact
+regressions. Deployed worker v125 and Inbox gateway v16 passed a read-only exact
 direct-order preview with WhatsApp presence and a clickable phone link.
