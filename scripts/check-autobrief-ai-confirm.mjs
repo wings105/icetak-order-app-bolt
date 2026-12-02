@@ -131,6 +131,9 @@ const combinedAnalysis={...analysis,wording:combinedNames,confidence:98,instruct
 const combinedCase={...base,product:{sku:'CN1001',product_id:'1111111111',quantity:1},note:combinedNames,messages:[],analysis:combinedAnalysis};
 assert.equal(api.openAiGlossyDecision(combinedCase).instruction,combineInstruction);
 assert.equal(api.openAiGlossyDecision(combinedCase).wording,combinedNames);
+const titledNames=combinedNames.replace('happy birthday','Happy Birthday');
+assert.equal(api.openAiGlossyDecision({...combinedCase,analysis:{...combinedAnalysis,wording:titledNames}}).wording,titledNames);
+assert.equal(api.openAiGlossyDecision({...combinedCase,analysis:{...combinedAnalysis,wording:titledNames.replace('SAMPLE ONE','DIFFERENT NAME')}}).eligible,false);
 const separateAnalysis={...combinedAnalysis,instruction:separateInstruction};
 assert.equal(api.openAiGlossyDecision({...combinedCase,product:{...combinedCase.product,quantity:2},analysis:separateAnalysis}).instruction,separateInstruction);
 const originalPrint='Happy 15th Brithday Sample Child';

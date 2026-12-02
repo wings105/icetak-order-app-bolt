@@ -1,3 +1,7 @@
+# 2026-12-03
+
+- [PRODUCTION] AutoBrief uses OpenAI to capitalize ordinary printable words for glossy and edible/wafer, matching the acrylic convention. The print worker saves the formatted wording and retains the original Buyer Note. Case-only validation, cache/provider failure guards, category handoff and a live mixed-order preview passed. See [AutoBrief contract](docs/AUTOBRIEF_PRODUCT_CONTEXT.md).
+
 # 2026-12-03 — AutoBrief chat channel references
 
 - [PRODUCTION] Glossy, acrylic and edible/wafer briefs show customer WhatsApp and ShopeeChat presence independently. Matched WhatsApp chats include a verified clickable phone link when available. Empty and unverified contexts are distinguished, with existing copyable wording preserved. Controlled channel/category checks and a deployed exact-order read-only preview pass.

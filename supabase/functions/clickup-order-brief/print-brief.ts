@@ -3,6 +3,7 @@ import {briefAction} from "./lifecycle.ts";
 
 type Data = Record<string, any>;
 type Deps = {
+ formatWording?: (input:Data)=>Promise<Data>;
  resolveGroup?: (input:Data,bridge:string)=>Promise<Data>;
  db: (path:string, body?:unknown) => Promise<any>;
  clickup: (token:string, path:string, method?:string, body?:unknown, multipart?:boolean) => Promise<any>;
@@ -31,7 +32,7 @@ const unitSize = (v:unknown) => text(v).toLowerCase()
  ?.map(x=>x.replace(/[×\s"″]/g,c=>c==="×"?"x":"").replace(/(?:inch|inci|in)$/,"")) || [];
 
 export function matchPrintItem(items:Data[], targetSize:string, profile:string):Data|null {
- const exact = (v:string) => norm(v).replace(/[^a-z0-9.×]+/g,"");
+ const exact = (v:string) => norm(v).replace(/(\d)\s*(?:"|″|inches\b|inch\b|in\b)/g,"$1in").replace(/[^a-z0-9.×]+/g,"");
  const matches = items.flatMap(row => {
   const variation = text(row.variation_name);
   const title = text(row.title);
@@ -220,12 +221,16 @@ async function loadScope(s:Data,task:Data,profile:string,d:Deps):Promise<Data> {
   const base=s.marketplace_order_id;
   const [orders,items]=await Promise.all([
    d.db("marketplace_orders?id=eq."+base+"&select=id,provider,order_sn,placed_at,shop_id,buyer_user_id,current_status,buyer_message,detail_complete&limit=1"),
-   d.db("marketplace_order_items?order_id=eq."+base+"&is_current=eq.true&select=line_no,title,quantity,variation_name,provider_item_id,provider_variation_id&order=line_no.asc&limit=31")
+   d.db("marketplace_order_items?order_id=eq."+base+"&is_current=eq.true&select=line_no,title,item_sku,quantity,variation_name,provider_item_id,provider_variation_id&order=line_no.asc&limit=31")
   ]);
   const o=orders?.[0];
   if(o?.provider!=="shopee"||!["READY_TO_SHIP","PROCESSED","RETRY_SHIP"].includes(o.current_status))throw Error("ORDER_NOT_FULFILLABLE");
   if(o.order_sn!==s.order_reference || text(cf(task,"ORDER ID / customer name")?.value)!==o.order_sn)throw Error("ORDER_REFERENCE_MISMATCH");
-  const row=items?.length<31?matchPrintItem(items,purchased,profile):null;
+  const sku=text(cf(task,"SKU")?.value,240);
+  const name=text(task.name,400);
+  const labelled=sku && name.startsWith(sku+" / ") ? name.slice(sku.length+3).replace(/\s+x\s*\d+\s*pcs?\s*$/i,"") : "";
+  const row=items?.length<31?(matchPrintItem(items,purchased,profile) ||
+   (labelled ? matchPrintItem(items.filter((i:Data)=>i.item_sku===sku),labelled,profile) : null)):null;
   if(!row)throw Error("EXACT_PRINT_VARIANT_REQUIRED");
   const lineIndex=items.findIndex((item:Data)=>item.line_no===row.line_no);
   const uniquePrintLines=items.length>1&&profile==="edible"&&items.every((item:Data)=>
@@ -359,6 +364,13 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
      proof:messages,source_unavailable:false};
    }else result={...result,mode:"REVIEW",flags:["Padanan OpenAI perlu semakan"],selected:[]};
   }
+  let wordingStyle=null;
+  if(result.wording&&!ctx.ambiguous&&!ctx.truncated&&d.formatWording&&!grouped.grouped){
+   wordingStyle=await d.formatWording({wording:result.wording,target:scope.target,note:originalNote,
+    messages:ctx.messages,previous:previous.wording_style});
+   if(wordingStyle.ok&&typeof wordingStyle.wording==="string"&&wordingStyle.wording.toLowerCase()===result.wording.toLowerCase())
+    result.wording=wordingStyle.wording;
+  }
   let advisory=previous.advisory, advisoryAt=previous.advisory_at;
   const advisoryKey=await d.digest(JSON.stringify(["summary-json-input-v2",scope.target,scope.note,result.missing,result.flags,
    result.proof.map((m:Data)=>[m.id,mediaText(m)]),result.selected.map((m:Data)=>m.id)]));
@@ -410,7 +422,7 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    whatsapp_closed_at:previous.whatsapp_closed_at||(status==="BRIEF_READY"&&scope.provider==="shopee"?ctx.whatsapp_last_at:null),
    staff_artwork_message_id:scope.staff_artwork_message_id,
    specification:scope.target,print_size:result.print_size,mode:result.mode,missing:result.missing,flags:result.flags,
-   source_channels:ctx.channels,advisory,advisory_at:advisoryAt,advisory_key:advisoryKey,field_receipts:fields,evidence:result.proof.map((m:Data)=>({id:m.id,channel:m.channel,at:m.created_at})),
+   source_channels:ctx.channels,wording_style:wordingStyle,advisory,advisory_at:advisoryAt,advisory_key:advisoryKey,field_receipts:fields,evidence:result.proof.map((m:Data)=>({id:m.id,channel:m.channel,at:m.created_at})),
    scope:{provider:scope.provider,order_id:scope.order_id,order_no:scope.order_no,session_id:scope.session_id,draft_id:scope.draft_id,
     conversation_id:scope.conversation_id,start_at:scope.start_at,end_at:scope.end_at,placed_at:scope.placed_at}};
   if(preview)return {task_id:id,brief,receipts,comment};

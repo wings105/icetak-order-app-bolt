@@ -1,3 +1,4 @@
+import {formatPrintWording} from "./wording-style.ts";
 import {chatStatus,chatStatusLines} from "./chat-status.ts";
 import {resolveOrderGroup} from "./group-context.ts";
 import {processPrint,loadPrintContext,taskPhone} from "./print-brief.ts";
@@ -805,7 +806,7 @@ function openAiGlossyDecision(input:Obj):Obj{
  const grounded=[original,withoutLabels].some(candidate=>{
   const before=candidate.split(" ");
   return before.length===after.length&&before.every((word,i)=>{
-   if(word===after[i])return true;
+   if(word.toLowerCase()===after[i].toLowerCase())return true;
    const old=word.match(/^([^\p{L}]*)([A-Za-z]+)([^\p{L}]*)$/u);
    const next=after[i].match(/^([^\p{L}]*)([A-Za-z]+)([^\p{L}]*)$/u);
    return !!old&&!!next&&old[1]===next[1]&&old[3]===next[3]&&permitted[old[2].toLowerCase()]===next[2].toLowerCase();
@@ -1052,7 +1053,7 @@ async function aiAnalyzeOrder(params:{
   "No invented names, ages, SKU, requirements, descriptions or link destinations.",
   "For a CUSTOM NAME birthday cake topper, a buyer-supplied name with an age phrase in the checkout note or order chat is explicit print wording. Phrases Turn 3, Turns 3, Turning 3, turn 5, 3 Tahun and 3 years old all clearly describe the birthday age. The singular Turn is common customer wording, not ambiguous intent. No extra statement saying print this or customize name is needed. If item identity, name and age are clear and there is no conflicting instruction, treat the details as complete and assess confidence accordingly. Preserve the exact supplied age phrase, capitalization, line breaks and language; do not convert Turn to Turns or add Happy Birthday.",
   "Owner policy for CUSTOM NAME birthday toppers: a customer-supplied name followed by a standalone number is explicit name and birthday age wording even without Turn, Turns, Tahun, age or umur. Examples TEJA 4, Ali 6, or a name on one line and 4 on the next mean that name and that age. Do not mark this format ambiguous merely because the age has no unit. Preserve the supplied print wording exactly, including the bare number; do not append Tahun, years old, Turn or a greeting. Only ask for review when there is actual contradictory evidence, explicit identification as quantity/order number/date/size, or uncertain assignment to the purchased item.",
-  "You decide the printable wording. Separate polite instructions (in any language, e.g. 请帮我写), shipping, urgency and design requests from what should be printed. Preserve the original language, names, numbers, age units and punctuation. Never translate or add greetings. Correct only unambiguous ordinary-word spelling errors such as Brithday to Birthday. Never correct a name. Put only actionable design or delivery requests in instruction, quoting delivery text exactly. Leave instruction empty for courtesy phrases like 请帮我写 or please write.",
+  "You decide the printable wording. Separate polite instructions (in any language, e.g. 请帮我写), shipping, urgency and design requests from what should be printed. Preserve the original language, names, numbers, age units and punctuation. Never translate or add greetings. Correct only unambiguous ordinary-word spelling errors such as Brithday to Birthday. Never correct a name. Capitalize the first letter of each ordinary printable word, including short words and age units, directly in wording. Preserve the supplied spelling and case of personal names, initials, acronyms, brands and abbreviations. Honor explicit customer lowercase/uppercase/exact-case instructions and preserve lettering on supplied final artwork. Keep wording_sources quotes exactly as supplied. Put only actionable design or delivery requests in instruction, quoting delivery text exactly. Leave instruction empty for courtesy phrases like 请帮我写 or please write.",
   "Owner quantity policy for custom birthday toppers: use the purchased target_product.quantity, not the number of supplied names, to decide the number of physical sets. If quantity is 1 and the buyer supplies two names with their ages, both names and ages belong together on ONE design/set. This is complete wording, not an ambiguity or a reason to ask the buyer again. Preserve all supplied printable wording and add an instruction to the designer saying one purchased set must include both names and ages together. If quantity is 2 and two distinct names with ages are supplied, assign one name with its paired age to each separate set and add a designer instruction explicitly listing Set 1 and Set 2 with the matching names/ages. Keep the full source wording in wording once; do not insert the set labels or duplicate a shared greeting in the printable wording. A single supplied name still applies to both sets unless the buyer says otherwise. Follow any explicit different buyer allocation. Never detach an age from its name or increase the purchased quantity. Internal designer allocation notes are not a customer preview request: review_requested means the buyer explicitly requested a preview. Do not mark needs_review solely because one set contains multiple names.",
   "Return wording_sources as an ordered array of {id,text}. Copy each text span exactly as written BEFORE typo correction. Use id buyer_note for checkout note or the exact chat message id. Take only the exact words selected for printing. For split evidence cite one span per source. If the latest wording or exact item assignment is unclear, set needs_review true. A single shared custom name applies to both sets when there is no per-item distinction.",
    "Use each order item's title, SKU and product_id to resolve explicit product labels in the checkout note. Never assign by item order.",
@@ -1177,7 +1178,7 @@ function followupRemark(f:Obj,hasDetail=false){
  return parts.join(" ");
 }
 const resolveGroup=(input:Obj,bridge:string)=>resolveOrderGroup(input,bridge,{db,digest,inbox:INBOX,safeDownload});
-const printDeps={resolveGroup,db,clickup,digest,safeDownload,allowedHost,summarize,clock:briefTimestamp,rich:briefComment,inbox:INBOX};
+const printDeps={resolveGroup,formatWording:(input:Obj)=>formatPrintWording(input,digest),db,clickup,digest,safeDownload,allowedHost,summarize,clock:briefTimestamp,rich:briefComment,inbox:INBOX};
 const isPrintProfile=(p:unknown)=>p==="edible"||p==="wafer";
 const acrylicDeps={resolveGroup,db,clickup,digest,safeDownload,clock:briefTimestamp,rich:briefComment,inbox:INBOX};
 
@@ -1270,7 +1271,8 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   ]);
   const s=snap?.[0],detail=autom?.[0]?.data;
   const route=(await db("clickup_autobrief_routes?task_id=eq."+id+"&select=*&limit=1"))[0];
-  if(route&&!route.confirmed_at&&(job.comment_id||job.brief?.comment_id)){
+  if(route&&!route.confirmed_at&&(job.comment_id||job.brief?.comment_id)&&
+   (route.profile!=="acrylic"||job.brief?.ready===true)){
    const latestTask=await clickup(clickupToken,"task/"+id);
    if(fieldChecked(field(latestTask,"confirmed"))){
     const at=new Date().toISOString();
@@ -1388,7 +1390,7 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   let analysisSignature="";
   if(aiCandidate){
    analysisSignature=await digest(JSON.stringify({
-    revision:"openai-glossy-decision-v7",scope:noteOnly?"order_buyer_note":"order_note_and_chat",model:Deno.env.get("ICETAK_BRIEF_MODEL")||"gpt-6-luna",sku:productSku,note,
+    revision:"openai-glossy-decision-v8-ordinary-title-case",scope:noteOnly?"order_buyer_note":"order_note_and_chat",model:Deno.env.get("ICETAK_BRIEF_MODEL")||"gpt-6-luna",sku:productSku,note,
     items:productReferences(orderItems),allocation:verifiedAllocation,
     messages:decisionMessages.map((m:Obj)=>[m.id,m.text_content,m.caption,m.media_url])
    }));
@@ -1403,8 +1405,14 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   }
   const isDefault=providerContext?.deliveries?.some((d:Obj)=>d.phase==="deadline"&&d.state==="sent")&&normalized(existingWord)==="hb";
   const skuPlaceholder=!!directScope&&normalized(existingWord)===normalized(productSku);
+  // The group allocator narrows the checkout note to the current item. A fresh task can still contain the full original note in Customize Name.
+  const checkoutCopy=(v:unknown)=>string(v,1200).replace(/\\r\\n|\\n|\\r/g,"\n").replace(/\s+/g," ").trim();
+  const untouchedGroupedNote=!!verifiedAllocation&&!existingConfirmed&&!!originalNote&&!!note&&
+   Array.isArray(verifiedAllocation.note_spans)&&verifiedAllocation.note_spans.length>0&&
+   Array.isArray(aiAnalysis.wording_sources)&&aiAnalysis.wording_sources.some((span:Obj)=>span.id==="buyer_note")&&
+   checkoutCopy(existingWord)===checkoutCopy(originalNote);
   const aiConfirmation=openAiGlossyDecision({analysis:aiAnalysis,current:!!analysisSignature&&aiAnalysis.input_hash===analysisSignature,
-   product,sku:productSku,note,messages:decisionMessages,context:decisionContext,existingWord:isDefault||skuPlaceholder?"":existingWord,missing});
+   product,sku:productSku,note,messages:decisionMessages,context:decisionContext,existingWord:isDefault||skuPlaceholder||untouchedGroupedNote?"":existingWord,missing});
   aiConfirmation.evidence_scope=noteOnly?"order_buyer_note":"order_note_and_chat";
   const noteConfirmation=aiConfirmation.reason==="AI_90_WITH_EXACT_BUYER_NOTE";
   if(aiConfirmation.eligible){
@@ -1532,6 +1540,13 @@ async function process(job:Obj,clickupToken:string,bridge:string){
    if(normalized(latest.status?.status)!=="design editing -topper"||String(latest.list?.id)!=="18375902"||
     JSON.stringify((latest.custom_fields||[]).filter((x:Obj)=>[CF.name,CF.review,CF.confirmed].includes(x.id)))!==JSON.stringify((task.custom_fields||[]).filter((x:Obj)=>[CF.name,CF.review,CF.confirmed].includes(x.id))))throw Error("DIRECT_TASK_CHANGED");
   }
+  // Recheck the untouched checkout copy before changing an allocated item; never override a concurrent staff edit.
+  if(verified&&untouchedGroupedNote){
+   const fresh=await clickup(clickupToken,"task/"+id);
+   if(normalized(fresh.status?.status)!=="design editing -topper"||String(fresh.list?.id)!=="18375902"||
+    fieldChecked(field(fresh,"confirmed"))||checkoutCopy(field(fresh,"Customize Name")?.value)!==checkoutCopy(originalNote)||
+    JSON.stringify((fresh.custom_fields||[]).filter((x:Obj)=>[CF.review,CF.confirmed].includes(x.id)))!==JSON.stringify((task.custom_fields||[]).filter((x:Obj)=>[CF.review,CF.confirmed].includes(x.id))))throw Error("SOURCE_CHANGED");
+  }
   // Preserve single comment even if source fingerprint changes or ClickUp comment pagination changes.
   if(commentId){
    if(previous.text_hash!==hash){
@@ -1625,7 +1640,7 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   p_brief:brief,p_media:media,p_comment_id:commentId,p_error:error}).catch(()=>false);
  return {task_id:id,state,error:!saved?"WRITEBACK_FAILED":error};
 }
-Deno.serve(async(req:Request)=>{
+async function handleRequest(req:Request):Promise<Response>{
  if(req.method==="GET")return res({ok:true,service:"clickup-order-brief",version:1});
  if(req.method!=="POST")return res({ok:false,error:"METHOD_NOT_ALLOWED"},405);
  try {
@@ -1922,4 +1937,18 @@ Deno.serve(async(req:Request)=>{
   for(const job of jobs)results.push(await process(job,clickupToken,bridge));
   return res({ok:true,enabled:true,claimed:jobs.length,results});
  }catch(e){return res({ok:false,error:String(e instanceof Error?e.message:e).slice(0,90)},503);}
+}
+
+Deno.serve(async(req:Request)=>{
+ if(req.method!=="POST")return handleRequest(req);
+ const input=await req.clone().json().catch(()=>null);
+ if(input?.action!=="run_all")return handleRequest(req);
+ const results=await Promise.all(["run","acrylic_run","print_run"].map(async action=>{
+  const response=await handleRequest(new Request(req.url,{
+   method:"POST",headers:req.headers,body:JSON.stringify({action})
+  }));
+  return {action,status:response.status,result:await response.json()};
+ }));
+ const ok=results.every(x=>x.status>=200&&x.status<300);
+ return res({ok,mode:"run_all",results},ok?200:503);
 });
