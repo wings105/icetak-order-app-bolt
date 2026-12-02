@@ -22,3 +22,19 @@
 .awb-bulk #awb-back-top:hover{background:#194637}
 .awb-bulk #awb-back-top:focus-visible{outline:3px solid #d97706;outline-offset:3px}
 @media print{.awb-bulk #awb-back-top{display:none!important}}
+
+.awb-tabs{display:flex;gap:6px;flex-basis:100%;order:-1}
+.batch-bar .awb-tabs button{background:#e7eeeb;color:#245b49}
+.batch-bar .awb-tabs button[aria-pressed="true"]{background:#245b49;color:#fff}
+.awb-bulk #awb-history{width:min(260mm,96%);margin:12px auto;padding:16px;background:#fff;border-radius:8px;box-sizing:border-box}
+.awb-bulk #awb-history[hidden]{display:none}
+.awb-bulk .awb-show-history #orders,.awb-bulk .awb-show-history #pages,.awb-bulk .awb-show-history #print,.awb-bulk .awb-show-history #complete,.awb-bulk .awb-show-history #refresh,.awb-bulk .awb-show-history .batch-bar>p{display:none}
+.awb-history-filter{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.awb-history-filter input,.awb-history-filter button{padding:8px 12px;border:1px solid #bfc9c5;border-radius:6px;font:inherit}
+.awb-history-filter button{background:#245b49;color:white;cursor:pointer}
+.awb-history-filter button:disabled{opacity:.45;cursor:default}
+.awb-history-table{overflow-x:auto}
+.awb-history-table table{border-collapse:collapse;width:100%;font-size:14px;text-align:left}
+.awb-history-table th,.awb-history-table td{padding:10px 8px;border-bottom:1px solid #ddd;white-space:nowrap}
+.awb-history-table th{background:#eef2ef}
+@media print{.awb-bulk #awb-history{display:none!important}}
