@@ -468,3 +468,27 @@ exclusion, unavailable context, BSUID phone resolution, invalid link rejection,
 authentication, grouped acrylic and print previews and existing glossy writeback
 regressions. Deployed worker v126 and Inbox gateway v16 passed a read-only exact
 direct-order preview with WhatsApp presence and a clickable phone link.
+
+
+## AI capitalization of ordinary wording — 3 December 2026
+
+OpenAI capitalizes the first letter of each ordinary printable word for glossy
+and edible/wafer AutoBriefs, including short words and age units. The existing
+acrylic policy uses the same convention. Personal names, initials, acronyms,
+brands and abbreviations retain their supplied spelling and case. Explicit
+customer case instructions and lettering inside final artwork take precedence.
+
+Glossy validates source wording without case sensitivity and retains the model
+output in AutoBrief and Customize Name. The group allocator applies the style
+to edible/wafer print.wording while quoting source evidence exactly. A single
+print item with extracted wording uses a cached OpenAI capitalization request.
+That request accepts only case changes at confidence 90 or higher. It preserves
+characters, line breaks, spaces and numbers. On a failed or uncertain style
+request, the original wording remains available and the brief records the reason.
+
+The normal print worker test verifies the formatted comment, Customize Name
+writeback and retained Buyer Note. Regression tests cover source validation,
+explicit lowercase intent, cache reuse and invalid output/provider failures.
+Live mixed-order preview verified title-cased ordinary wording and the original
+names at 96% confidence. Previously confirmed briefs follow their existing
+lifecycle and are not backfilled by this release.
