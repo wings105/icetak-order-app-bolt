@@ -444,3 +444,27 @@ instructions take precedence. Duplicate themes alone are not an ambiguity.
 The wording cache includes allocation evidence so an outdated assignment
 cannot reuse the previous model decision. Actual worker regression covers
 two same-theme SKUs with one shared name/age through both model stages.
+
+
+## Chat channel indicators — 3 December 2026
+
+Glossy, acrylic and edible/wafer briefs include `chat whatsapp` and
+`chat shopeechat` after the order reference. Inbound messages from the bounded
+order context and verified OpenAI item allocation determine presence. Historical
+messages and outbound automation alone do not count. Checked empty channels show
+`❌ (tiada chat)`; incomplete context shows `⏳ (belum dapat disahkan)`.
+
+The authenticated Inbox gateway resolves a WhatsApp link from the actual matched
+inbound message conversation. Provider `metadata.whatsapp_phone` supports BSUID
+identities; otherwise a valid numeric WhatsApp external identity can be used.
+Multiple or invalid phone identities produce no guessed link. Rich comments retain
+copyable SKU/wording blocks and clickable `wa.me` links. Each job saves
+`chat_status` alongside its existing evidence. No historical backfill is performed.
+The authenticated `chat_preview` action reads exact glossy order context and
+returns the same rich comment operations without model calls or mutations.
+
+Verification covers both channels, each channel alone, neither, outbound/history
+exclusion, unavailable context, BSUID phone resolution, invalid link rejection,
+authentication, grouped acrylic and print previews and existing glossy writeback
+regressions. Deployed worker v126 and Inbox gateway v16 passed a read-only exact
+direct-order preview with WhatsApp presence and a clickable phone link.

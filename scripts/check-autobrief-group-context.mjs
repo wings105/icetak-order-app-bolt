@@ -97,6 +97,7 @@ globalThis.fetch=async(url,options)=>{
  return Response.json({model:'test',output:[{content:[{type:'output_text',text:JSON.stringify({artwork_kind:'none',units:[{wording:'Sarah & Adam',evidence_ids:[acrylicMessage.id]}],instruction:'',image_description:'',needs_review:false,confidence:96,reason:'Exact acrylic assignment',evidence_ids:[acrylicMessage.id]})}]}]});
 };
 const acrylicResult=await processAcrylic({task_id:'acrylic'},'test','test',acrylicDeps,true);
+assert.match(acrylicResult.comment,/chat shopeechat: ✅/);
 assert.equal(acrylicResult.brief.wording,'Sarah & Adam',JSON.stringify(acrylicResult));
 assert.equal(acrylicResult.brief.confirmed,true,JSON.stringify(acrylicResult));
 assert.equal(acrylicResult.brief.decision_engine,'openai');

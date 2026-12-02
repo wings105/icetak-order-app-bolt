@@ -1,3 +1,7 @@
+# 2026-12-03 — AutoBrief chat channel references
+
+- [PRODUCTION] Glossy, acrylic and edible/wafer briefs show customer WhatsApp and ShopeeChat presence independently. Matched WhatsApp chats include a verified clickable phone link when available. Empty and unverified contexts are distinguished, with existing copyable wording preserved. Controlled channel/category checks and a deployed exact-order read-only preview pass.
+
 # 2026-11-28 — Office bulk AWB print
 
 - [VERIFIED] The office page previews selected A4 sheets, groups shared AWBs and completes only explicitly confirmed tasks. Controlled Chromium checks covered selection, a missing label, two-page and one-page PDF output, and task-scoped completion. Physical printer QA remains pending.
