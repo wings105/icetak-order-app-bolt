@@ -1,3 +1,4 @@
+import {chatStatus,chatStatusLines} from "./chat-status.ts";
 import {resolveOrderGroup} from "./group-context.ts";
 import {processPrint,loadPrintContext,taskPhone} from "./print-brief.ts";
 import {briefAction,newCustomerMessages} from "./lifecycle.ts";
@@ -190,7 +191,12 @@ function briefComment(text:string):Obj[]{
   cursor=start+match[0].length;
  }
  if(cursor<text.length)ops.push({text:text.slice(cursor),attributes:{}});
- return ops;
+ return ops.flatMap(op=>{
+  if(op.attributes?.['code-block'])return [op];
+  return op.text.split(/(https:\/\/wa\.me\/[1-9]\d{7,14}|✅)/g).filter(Boolean).map(value=>
+   value==='✅'?{text:value,attributes:{...op.attributes,bold:true}}:
+   value.startsWith('https://wa.me/')?{text:value,attributes:{...op.attributes,link:value}}:{...op,text:value});
+ });
 }
 
 async function readShopeeBuyerNote(orderSn:string,shopId:string,bridge:string){
@@ -1355,6 +1361,7 @@ async function process(job:Obj,clickupToken:string,bridge:string){
     "&is_current=eq.true&select=item_sku,variation_sku,title,variation_name,quantity,provider_item_id,provider_variation_id&limit=30"):(directScope?.items||[]);
   const product=directScope?{...productReferences(orderItems.filter((x:Obj)=>x.local_item_id===directScope?.target_item_id))[0],source:"icetak"}:targetProduct(productSku,orderItems);
   const originalNote=note;
+  const originalChatContext=context;
   const grouped=await resolveGroup({task_id:id,profile:"glossy",previous:job.brief,
    scope:{order_no:s.order_reference,note,target:product},context},bridge);
   if(grouped.grouped){
@@ -1362,6 +1369,7 @@ async function process(job:Obj,clickupToken:string,bridge:string){
    chronological=selectProof(context,placedMs).chronological;
    proof=selectProof(context,placedMs).proof;
   }
+  const customerChat=await chatStatus({...originalChatContext,messages:[...(originalChatContext.messages||[]),...(grouped.analysis?.ok?context.messages||[]:[])]},bridge,INBOX);
   const missing=Array.isArray(detail.missing)?detail.missing:[];
   let decision:Obj={wording:"",instruction:"",confidence:0,note_evidence:false,chat_evidence:false};
   let confidence=0,verified=false;
@@ -1495,6 +1503,7 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   const followupNote=followupRemark(followup,!!primaryWording&&!followup.defaulted);
   let text=briefText(id,productSku,primaryWording,primaryInstruction,primaryImage,requiresReview,
    holdForReview?true:(verified||existingConfirmed),primaryConfidence,originalNote,proof,product,string(directScope?.order_no||s.order_reference))
+   .replace("\nSKU product:","\n"+chatStatusLines(customerChat).join("\n")+"\nSKU product:")
    .replace("confirm: ✅",holdForReview?"confirm: ✅ (perubahan baharu perlu review)":verified?"confirm: ✅":"confirm: ✅ (disahkan staf)")
    +(orderUnpaid?"\n⚠️ Order masih UNPAID — semak bayaran sebelum proses.":"")
    +(followupNote?"\n\nAutomation follow-up: "+followupNote:"");
@@ -1599,7 +1608,7 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   const pendingChangeIds=[...new Set([...previouslyFlagged,...changed.map(m=>String(m.id))])].slice(-120);
   const deferredChanges=new Set(changed.slice(8).map(m=>String(m.id)));
   const ids=[...new Set([...oldIds,...chronological.filter(m=>!deferredChanges.has(String(m.id))).map(m=>String(m.id))])].slice(-140);
-  brief={sku:productSku,wording:primaryWording,instruction:primaryInstruction,delivery_instruction:primaryInstruction===aiConfirmation.delivery_instruction?aiConfirmation.delivery_instruction:null,confidence:primaryConfidence,actual_buyer_note:originalNote,group_assignment:grouped.analysis||null,assigned_buyer_note:note,proof:proof.map((m:Obj)=>({id:m.id,channel:m.channel,at:m.created_at})),
+  brief={chat_status:customerChat,sku:productSku,wording:primaryWording,instruction:primaryInstruction,delivery_instruction:primaryInstruction===aiConfirmation.delivery_instruction?aiConfirmation.delivery_instruction:null,confidence:primaryConfidence,actual_buyer_note:originalNote,group_assignment:grouped.analysis||null,assigned_buyer_note:note,proof:proof.map((m:Obj)=>({id:m.id,channel:m.channel,at:m.created_at})),
    image:primaryImage,image_backup:primaryBackup,media_count:mediaCandidates.length,media_warnings:uploadWarnings,review_requested:requiresReview,confirmed:verified||existingConfirmed,confirmed_at:confirmationAt||null,text_hash:hash,comment_format:"rich-code-v1",pending_change_ids:pendingChangeIds,
    checked_message_ids:ids,field_receipts:applied,change_detected:changed.length,
    context_state:context.ambiguous?"ambiguous":context.unavailable?"unavailable":"checked",
@@ -1846,11 +1855,11 @@ Deno.serve(async(req:Request)=>{
    const result=await resolveGroup({task_id:id,profile:route.profile,scope,context:{ambiguous:true,messages:[]},previous:{}},bridge);
    return res({ok:result.analysis?.ok===true,task_id:id,analysis:result.analysis,note:result.note,messages:result.context?.messages?.map((m:Obj)=>({id:m.id,text:m.text_content,type:m.message_type}))});
   }
-  if(requestBody?.action==="ai_preview"){
+  if(["ai_preview","chat_preview"].includes(requestBody?.action)){
    const id=string(requestBody.task_id,80);
    if(!taskId(id))return res({ok:false,error:"INVALID_TASK"},400);
    const rows=await db("ai_clickup_work_snapshots?task_id=eq."+id+
-    "&select=task_id,order_reference,list_id,marketplace_order_id,clickup_status&limit=1");
+    "&select=task_id,order_reference,list_id,marketplace_order_id,order_id,clickup_status&limit=1");
    const snap=rows?.[0];
    if(!snap||snap.list_id!=="18375902"||normalized(snap.clickup_status)!=="design editing -topper")
     return res({ok:false,error:"OUT_OF_SCOPE_TOPPER_ONLY"},403);
@@ -1859,6 +1868,15 @@ Deno.serve(async(req:Request)=>{
    const task=await clickup(token,"task/"+id);
    if(normalized(task.status?.status)!=="design editing -topper")
     return res({ok:false,error:"TASK_NO_LONGER_EDITING"},409);
+   if(requestBody.action==="chat_preview"&&uuid(snap.order_id)&&!uuid(snap.marketplace_order_id)){
+    const scope=await db("rpc/icetak_autobrief_direct_scope",{p_order_id:snap.order_id,p_task_id:id});
+    if(!scope?.eligible)return res({ok:false,error:"DIRECT_SCOPE_UNVERIFIED"},400);
+    const context=await loadDirectChat(scope,bridge);
+    const status=await chatStatus(context,bridge,INBOX);
+    const text=briefText(id,string(field(task,"SKU")?.value),"Preview","","",false,false,0,string(scope.note),[],{},scope.order_no)
+     .replace("\nSKU product:","\n"+chatStatusLines(status).join("\n")+"\nSKU product:");
+    return res({ok:true,task_id:id,chat_status:status,comment:briefComment(text)});
+   }
    if(!uuid(snap.marketplace_order_id))return res({ok:false,error:"NO_SHOPEE_ORDER"},400);
    const [orders,items]=await Promise.all([
     db("marketplace_orders?id=eq."+snap.marketplace_order_id+
@@ -1873,6 +1891,12 @@ Deno.serve(async(req:Request)=>{
    const context=await loadChat(placed,string(order.buyer_user_id),string(field(task,"phone")?.value),
      "shopee:"+snap.marketplace_order_id,string(order.order_sn),bridge);
    const {chronological}=selectProof(context,Date.parse(placed));
+   if(requestBody.action==="chat_preview"){
+    const status=await chatStatus({...context,messages:chronological},bridge,INBOX);
+    const text=briefText(id,sku,"Preview","","",false,false,0,string(order.buyer_message),[],{},string(order.order_sn))
+     .replace("\nSKU product:","\n"+chatStatusLines(status).join("\n")+"\nSKU product:");
+    return res({ok:true,task_id:id,chat_status:status,comment:briefComment(text)});
+   }
    if(context.ambiguous||context.unavailable||context.truncated)
     return res({ok:false,error:"CHAT_CONTEXT_NOT_VERIFIED"},409);
    const ai=await aiAnalyzeOrder({note:string(order.buyer_message),sku,items:items||[],

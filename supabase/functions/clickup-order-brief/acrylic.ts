@@ -1,3 +1,4 @@
+import {chatStatus,chatStatusLines} from "./chat-status.ts";
 import {briefAction} from "./lifecycle.ts";
 import {acrylicRules,ACRYLIC_VERSION,ACRYLIC_RULES_REVISION,ACRYLIC_EVIDENCE_POLICY,isDesignInstruction,parseCheckoutUnits,norm,cleanWording,isClearCheckoutWording,type RecordData as Obj} from "./acrylic-rules.ts";
 export type AcrylicDeps = {resolveGroup?:(input:Obj,bridge:string)=>Promise<Obj>;db:(p:string,b?:unknown)=>Promise<any>;clickup:(token:string,p:string,m?:string,b?:unknown)=>Promise<any>;digest:(s:string)=>Promise<string>;safeDownload:(url:string,allow:boolean)=>Promise<any>;clock:(s:any)=>string;rich:(s:string)=>Obj[];inbox:string};
@@ -122,7 +123,7 @@ export function defaultInitialsReference(scope:Obj,rules:Obj,task:Obj):Obj|null 
 
 function commentText(id:string,scope:Obj,r:Obj,ctx:Obj,ai:Obj|null,state:string,d:AcrylicDeps){
  const proof=r.messages.filter((m:Obj)=>m.direction==="inbound"&&(r.evidence_ids.includes(m.id)||r.corrections.some((x:Obj)=>x.id===m.id)||r.references.some((x:Obj)=>x.id===m.id))).slice(-16);
- return ["[iCetak-AutoBrief-Acrylic:"+id+"]","Order ID: "+scope.order_no,
+ return ["[iCetak-AutoBrief-Acrylic:"+id+"]","Order ID: "+scope.order_no,...chatStatusLines(ctx.chat_status||{}),
   "SKU product: "+(scope.target.sku||"—"),"Tajuk product: "+scope.target.title,
   "Category: "+(scope.target.material==="artpaper_gold"?"Artpaper Gold":"Acrylic")+" · Qty "+r.quantity,"wording: "+(r.wording||"Perlu detail"),
   "gambar link ("+((r.references||[]).some((x:Obj)=>String(x.media_url).startsWith("wasapflow-media://"))?"WhatsApp":scope.provider==="shopee"?"Shopee":"WhatsApp")+"): "+(r.references.map((x:Obj)=>(x.unit?"Unit "+x.unit+": ":"")+(x.open_url||(/^https:\/\//i.test(x.media_url)?x.media_url:"Gambar belum dapat dibuka — semak Unified Inbox"))).join("\n")||"—"),
@@ -206,6 +207,7 @@ export async function processAcrylic(job:Obj,token:string,bridge:string,d:Acryli
   const originalNote=scope.note,originalContext=ctx;
   const grouped=d.resolveGroup?await d.resolveGroup({task_id:id,profile:"acrylic",scope,context:ctx,previous},bridge):{grouped:false};
   if(grouped.grouped){ctx=grouped.context;scope.note=grouped.note;}
+  ctx.chat_status=await chatStatus({...originalContext,messages:[...(originalContext.messages||[]),...(grouped.analysis?.ok?ctx.messages||[]:[])]},bridge,d.inbox);
   let rules=acrylicRules(scope,ctx.messages||[]);
   if(grouped.grouped&&grouped.analysis?.ok&&!ctx.ambiguous){
    rules.references=(ctx.messages||[]).filter((m:Obj)=>m.direction==="inbound"&&m.message_type==="image");
@@ -249,7 +251,7 @@ export async function processAcrylic(job:Obj,token:string,bridge:string,d:Acryli
   const defaultReference=defaultInitialsReference(scope,rules,task);
   if(defaultReference)rules.default_design_reference=defaultReference;
   await resolveReferenceLinks(rules,bridge,d);
-  brief={...rules,messages:undefined,profile:ACRYLIC_VERSION,rules_revision:ACRYLIC_RULES_REVISION,state:status,
+  brief={...rules,chat_status:ctx.chat_status,messages:undefined,profile:ACRYLIC_VERSION,rules_revision:ACRYLIC_RULES_REVISION,state:status,
    ...(checkoutOnly&&rules.ready?{confirmation_source:"checkout_note",chat_context_state:"unmatched"}:{}),confirmed:rules.ready,confidence:rules.confidence,
    group_assignment:grouped.analysis||null,material:scope.target.material,actual_buyer_note:originalNote,note_source:scope.note_source||'checkout_note',order_id:scope.order_id,target_item_id:scope.target_item_id,order_no:scope.order_no,
    ai,ai_key:aiKey,ai_at:providerCalled?new Date().toISOString():previous.ai_at||null,

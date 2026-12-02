@@ -1,3 +1,4 @@
+import {chatStatus,chatStatusLines} from "./chat-status.ts";
 import {briefAction} from "./lifecycle.ts";
 
 type Data = Record<string, any>;
@@ -331,8 +332,10 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
   }
   let ctx=await loadPrintContext(scope,bridge,d);
   const originalNote=scope.note;
+  const originalChatContext=ctx;
   const grouped=d.resolveGroup?await d.resolveGroup({task_id:id,profile:route.profile,scope,context:ctx,previous},bridge):{grouped:false};
   if(grouped.grouped){ctx=grouped.context;scope.note=grouped.note;}
+  const customerChat=await chatStatus({...originalChatContext,messages:[...(originalChatContext.messages||[]),...(grouped.analysis?.ok?ctx.messages||[]:[])]},bridge,d.inbox);
   let result=printRules(scope,ctx);
   if(grouped.grouped){
    const ai=grouped.analysis,detail=ai?.print;
@@ -388,7 +391,7 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
   const status=result.flags.length?"REVIEW_REQUIRED":unavailable?(scope.provider==="shopee"?"REVIEW_REQUIRED":"SOURCE_UNAVAILABLE"):
    result.missing.length?(result.source_unavailable?"SOURCE_UNAVAILABLE":"MISSING_DETAILS"):result.mode==="REVIEW"?"REVIEW_REQUIRED":"BRIEF_READY";
   const comment=[
-   marker,"Order ID: "+scope.order_no,
+   marker,"Order ID: "+scope.order_no,...chatStatusLines(customerChat),
    ...(grouped.grouped?["Padanan OpenAI merentas order/item: "+(grouped.analysis?.reason||ctx.group_error||"Perlu semak")]:[]),
    (route.profile==="wafer"?"Wafer Paper":"Edible Image")+" · "+scope.target.purchased_size+" · "+scope.target.quantity+" unit"+(scope.target.layer?" · Lapisan "+scope.target.layer:""),
    "Saiz cetak: "+(result.print_size||"Perlu semak"),"Mod kerja: "+result.mode,
@@ -403,7 +406,7 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    "Bukti mesej:",...result.proof.map((m:Data)=>d.clock(m.sent_at||m.created_at)+" ["+m.channel+"] "+mediaText(m))
   ].join("\n").slice(0,13000);
   const fields={...previous.field_receipts};
-  brief={decision_engine:grouped.grouped?"openai_group":"print_rules",confidence:grouped.analysis?.confidence||null,instruction:result.instruction,group_assignment:grouped.analysis||null,actual_buyer_note:originalNote,profile:version,order_no:scope.order_no,status,wording:result.wording,review_requested:result.review_requested,
+  brief={chat_status:customerChat,decision_engine:grouped.grouped?"openai_group":"print_rules",confidence:grouped.analysis?.confidence||null,instruction:result.instruction,group_assignment:grouped.analysis||null,actual_buyer_note:originalNote,profile:version,order_no:scope.order_no,status,wording:result.wording,review_requested:result.review_requested,
    whatsapp_closed_at:previous.whatsapp_closed_at||(status==="BRIEF_READY"&&scope.provider==="shopee"?ctx.whatsapp_last_at:null),
    staff_artwork_message_id:scope.staff_artwork_message_id,
    specification:scope.target,print_size:result.print_size,mode:result.mode,missing:result.missing,flags:result.flags,

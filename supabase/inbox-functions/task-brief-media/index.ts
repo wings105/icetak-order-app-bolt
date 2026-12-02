@@ -38,6 +38,17 @@ Deno.serve(async req=>{
   const rows=await call('/rest/v1/private_runtime_settings?setting_key=eq.admin_window_bridge_token&select=setting_value&limit=1');
   const token=req.headers.get('x-admin-window-token');if(!token||token!==rows[0]?.setting_value)return out({ok:false},401);
   const input=await req.json();
+  if(input.action==='chat_links'){
+   const ids=input.message_ids;
+   if(!Array.isArray(ids)||!ids.length||ids.length>150||ids.some((id:unknown)=>typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id)))return out({ok:false,error:'INVALID_MESSAGE_IDS'},400);
+   const messages=await call('/rest/v1/messages?id=in.('+ids.join(',')+')&channel=eq.whatsapp&direction=eq.inbound&is_history=eq.false&select=id,conversation_id&limit=150');
+   const conversations=[...new Set(messages.map((m:any)=>m.conversation_id))];
+   if(!conversations.length)return out({ok:true,whatsapp_url:null});
+   const chats=await call('/rest/v1/conversations?id=in.('+conversations.join(',')+')&channel=eq.whatsapp&select=external_customer_id,metadata&limit=150');
+   const phones=[...new Set(chats.map((c:any)=>String(c.metadata?.whatsapp_phone||c.external_customer_id||'').replace(/@(?:s\.whatsapp\.net|c\.us)$/,'').replace(/^\+/,'')))];
+   const phone=phones.length===1&&/^[1-9]\d{7,14}$/.test(String(phones[0]))?phones[0]:null;
+   return out({ok:true,whatsapp_url:phone?'https://wa.me/'+phone:null});
+  }
   if(input.action==='buyer_note'){
    const order=String(input.order_sn||'').trim(), shop=String(input.shop_id||'').trim();
    if(!/^[0-9A-Z]{10,24}$/.test(order)||!/^[0-9]{1,20}$/.test(shop))return out({ok:false,error:'INVALID_ORDER_ID'},400);
