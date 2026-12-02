@@ -451,7 +451,7 @@ two same-theme SKUs with one shared name/age through both model stages.
 Glossy, acrylic and edible/wafer briefs include `chat whatsapp` and
 `chat shopeechat` after the order reference. Inbound messages from the bounded
 order context and verified OpenAI item allocation determine presence. Historical
-messages and outbound automation alone do not count. Checked empty channels show
+messages, outbound automation and Shopee product/order metadata cards do not count. Checked empty channels show
 `❌ (tiada chat)`; incomplete context shows `⏳ (belum dapat disahkan)`.
 
 The authenticated Inbox gateway resolves a WhatsApp link from the actual matched
