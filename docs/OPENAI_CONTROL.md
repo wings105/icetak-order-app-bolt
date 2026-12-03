@@ -27,7 +27,7 @@ No OpenAI credentials are added or copied. System/developer instructions and ima
 | Order | acrylic-auto-image | 10 |
 | Order | qrpay-ai-order-bridge | 36 |
 | Order | order-draft-trigger | 5 |
-| Order | render-template-ai | 5 |
+| Order | render-template-ai | 6 |
 | Order | ai-qc | 6 |
 | Inbox | order-draft-trigger | 16 |
 
@@ -44,5 +44,5 @@ Module defaults are reviewed source facts, not claims about unobserved environme
 - Existing acrylic transport tests pass unchanged.
 - Actual component exercised with an isolated synthetic RPC adapter in managed Chromium at desktop and phone widths: prompts/modal, credit, note, rate, log tabs, exactly three saves, no document overflow. Screenshots inspected. Production credentials were not injected into the fixture.
 - Actual scheduled AutoBrief calls persisted successful model/usage/prompt records after deployment; no paid test generation or manual customer send was triggered.
-- Root storefront and Inbox builds pass. Standalone Admin TypeScript has the existing unrelated `DailyBusinessReport.tsx:62` nullable metric error; the new page introduces no additional diagnostics.
+- Root storefront/Inbox builds and standalone Admin TypeScript pass. The existing chart total type accepts the nullable totals already allowed by its data model; runtime rendering is unchanged.
 - Security advisor readback contains no `openai_control` issue. Hosted owner authentication and save acceptance remain to be observed.

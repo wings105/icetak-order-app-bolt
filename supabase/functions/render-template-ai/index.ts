@@ -1,6 +1,6 @@
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
 installOpenAiTelemetry('render-template-ai');
-import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {config,assetPath} from '../render-template/template-config.ts';
 import {aiDraft,imageMeta,BUILTIN_FONTS} from '../render-template/studio-core.js';
 import {readAsset,copyFont} from '../render-template/studio.ts';
