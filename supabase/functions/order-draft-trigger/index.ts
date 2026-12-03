@@ -1,3 +1,5 @@
+import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
+installOpenAiTelemetry('order-draft-trigger');
 // @ts-nocheck
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';

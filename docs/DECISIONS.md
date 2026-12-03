@@ -516,3 +516,7 @@ events. Keep credentials and canonical data in Order System, with a credential-f
 gateway and isolated delivery queue. Never replace native AutoBrief/render jobs with ChatGPT
 or expose customer/payment/status writes through this first bridge. Plugin linking and a
 closed-browser ChatGPT→ClickUp result remain acceptance work. See [contract](ICETAK_MCP.md).
+
+## OpenAI operational records (3 December 2026)
+
+Keep dated credit observations separate from estimated API usage. Never present a partial-model cost sum as the live account balance. Observe actual request models and content-versioned instructions at the provider transport without adding another model decision, changing prompts or replaying billable work. Preserve the existing acrylic cost ledger and mark its scope. Management notes and source templates are records; they do not silently change worker configuration. See `OPENAI_CONTROL.md`.

@@ -1,3 +1,5 @@
+import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
+installOpenAiTelemetry('clickup-order-brief');
 import {formatPrintWording} from "./wording-style.ts";
 import {chatStatus,chatStatusLines} from "./chat-status.ts";
 import {resolveOrderGroup} from "./group-context.ts";
