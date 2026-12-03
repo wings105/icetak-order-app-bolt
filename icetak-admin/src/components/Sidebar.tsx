@@ -51,6 +51,7 @@ const navItems: NavItem[] = [
   },
   { key: 'shopee-monitor',label:'Shopee Monitor',icon:IconIntegration },
   { key: 'automation', label: 'Automation', icon: IconIntegration },
+  { key: 'openai', label: 'OpenAI Control', icon: IconIntegration },
   { key: 'integrations', label: 'Integrations', icon: IconIntegration },
   { key: 'staff', label: 'Staff / Roles', icon: IconStaff },
   {
@@ -76,6 +77,7 @@ type Props = {
   canViewPickup?: boolean;
   canViewAi?: boolean;
   canManageTemplates?: boolean;
+  canManageOpenAI?: boolean;
   canViewStock?: boolean;
   canViewTasks?: boolean;
   isOwner?: boolean;
@@ -84,10 +86,11 @@ type Props = {
 type ShippingAttention = { attention?: number; critical?: number; oldest_hours?: number };
 type FollowupSummary = { counts?: { due?: number; failed?: number } };
 
-export default function Sidebar({ active, onNavigate, mobileOpen, onCloseMobile, onLogout, canViewFinance = false, canViewCustomers = false, canViewPickup = false, canViewAi = false, canManageTemplates = false, canViewStock = false, canViewTasks = false, isOwner = false }: Props) {
+export default function Sidebar({ active, onNavigate, mobileOpen, onCloseMobile, onLogout, canViewFinance = false, canViewCustomers = false, canViewPickup = false, canViewAi = false, canManageTemplates = false, canManageOpenAI = false, canViewStock = false, canViewTasks = false, isOwner = false }: Props) {
   const visibleNavItems = navItems.filter((item) => {
     if (['finance','qrpay-summary','daily-business-report','draft-orders'].includes(item.key) && !canViewFinance) return false;
     if (['products','stock','acrylic-production'].includes(item.key) && !canViewStock) return false;
+    if (item.key === 'openai' && !canManageOpenAI) return false;
     if (item.key === 'automation' && !canViewTasks) return false;
     if (item.key === 'task-workspace' && !canViewTasks) return false;
     if (item.key === 'customers' && !canViewCustomers) return false;

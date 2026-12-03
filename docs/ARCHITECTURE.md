@@ -283,3 +283,7 @@ A credential-free `icetak-mcp.msg-ebye.workers.dev` gateway forwards MCP/OAuth t
 Order System Edge Function. Exact-order AutoBrief confirmations enter a separate private
 outbox. ChatGPT can read current briefs and post scoped ClickUp review comments after
 subscription. Existing native automation remains independent. See [MCP contract](ICETAK_MCP.md).
+
+## OpenAI management portal (3 December 2026)
+
+Order System owns private OpenAI credit observations, module/model and prompt inventory, API telemetry, rate snapshots and management notes. Admin V2's authenticated role-checked RPC mediates access. Existing Order/Inbox workers observe provider requests without changing their decisions or retries; Inbox reuses its existing Order bridge for telemetry. Existing acrylic cost/checkpoint records remain separately identified. See `OPENAI_CONTROL.md`.

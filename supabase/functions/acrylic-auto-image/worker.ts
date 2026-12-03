@@ -79,10 +79,27 @@ async function textAI(instructions,payload,images=[]){
  if(!r.ok)throw Error('OPENAI_TEXT_'+r.status);const data=await r.json();if(data.status&&data.status!=='completed')throw Error('OPENAI_TEXT_INCOMPLETE');
  const output=(data.output||[]).flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('');return {value:JSON.parse(output),model,usage:data.usage};
 }
-async function audit(token,job,message){
+function costComment(job) {
+ const c=job.api_cost;
+ const number=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
+ const fmt=(usd,myr)=>number(usd)?'USD '+usd.toFixed(6)+(number(myr)?' / RM '+myr.toFixed(4):' / RM belum tersedia'):'tiada rekod kos';
+ if(!c||!number(c.generation_usd))return '\nKos AI: kos generation belum tersedia (tiada rekod penggunaan yang boleh dikira).';
+ const lines=['','Kos AI (anggaran berdasarkan token):','Generate: '+fmt(c.generation_usd,c.generation_myr_est),'Planning: '+fmt(c.planning_usd,c.planning_myr_est)];
+ if(number(c.qc_usd))lines.push('QC AI: '+fmt(c.qc_usd,c.qc_myr_est));else lines.push('QC: manual; tiada kos QC AI direkodkan.');
+ lines.push('Jumlah kos direkod: '+fmt(c.known_total_usd,c.known_total_myr_est));
+ if(number(c.fx?.usd_myr))lines.push('Kadar BNM: USD 1 = RM '+c.fx.usd_myr.toFixed(4)+' ('+c.fx.rate_date+', '+c.fx.session_myt+' MYT'+(c.fx.stale?', kadar lama': '')+').');
+ else lines.push('Kadar BNM belum tersedia.');
+ return lines.join('\n');
+}
+function balanceComment(b){
+ if(!b||typeof b.remaining_usd!=='number'||!Number.isFinite(b.remaining_usd))return '\nBaki kredit anggaran (acrylic sahaja): belum tersedia.';
+ const pending=(b.missing_generation_cost||0)+(b.missing_planning_cost||0);
+ return '\nBaki kredit anggaran (acrylic sahaja): USD '+b.remaining_usd.toFixed(4)+(b.remaining_usd<=0?' (baki anggaran habis)':'')+(pending?' — ada kos belum direkod.':'')+'. Bukan baki rasmi OpenAI.';
+}
+async function audit(token,job,message,extra=''){
  const marker='[Acrylic-AI-Designer:'+job.task_id+']',tag='[API:'+job.source_token+':'+await sha(message)+']';
  const v=await allComments(token,job.task_id,true);if(v.some(c=>String(c.text).includes(tag)))return;
- await cu(token,'task/'+job.task_id+'/comment','POST',{comment_text:marker+'\n'+message+'\n'+tag,notify_all:false});
+ await cu(token,'task/'+job.task_id+'/comment','POST',{comment_text:marker+'\n'+message+extra+'\n'+tag,notify_all:false});
 }
 async function process(job,token,config){
  const save=async patch=>{const r=await rpc('record',{task_id:job.task_id,lease:job.lease,patch});if(!r?.ok)throw Error('RECORD_FAILED');job.data={...job.data,...patch.data};return r;};
@@ -146,7 +163,7 @@ async function process(job,token,config){
   }
   if(job.stage==='audit'){
    if(review(ctx.task)?.id!==CF.done||!(ctx.task.attachments||[]).some(a=>String(a.id)===job.data.attachment_id))throw Error('FINAL_RECEIPT_MISSING');
-   await audit(token,job,'Dijana melalui OpenAI API. Wording: '+job.data.plan.units.map(u=>u.wording).join(' | ')+'. Attachment: '+ctx.filename+' disahkan terlampir. QC visual dibuat sendiri oleh operator, bukan lulus QC automatik. PNG raster untuk tracing, bukan fail vektor atau jaminan laser-cut. Review customer: Ai designed gpt (gambar dijana dan dimuat naik; QC manual masih diperlukan).');
+   await audit(token,job,'Dijana melalui OpenAI API. Wording: '+job.data.plan.units.map(u=>u.wording).join(' | ')+'. Attachment: '+ctx.filename+' disahkan terlampir. QC visual dibuat sendiri oleh operator, bukan lulus QC automatik. PNG raster untuk tracing, bukan fail vektor atau jaminan laser-cut. Review customer: Ai designed gpt (gambar dijana dan dimuat naik; QC manual masih diperlukan).',costComment(job)+balanceComment(await rpc('balance').catch(()=>null)));
    return save({state:'completed'});
   }
   throw Error('STAGE_INVALID');
@@ -160,7 +177,7 @@ async function process(job,token,config){
 async function store(path,bytes){const r=await fetch(BASE+'/storage/v1/object/'+BUCKET+'/'+path,{method:'POST',headers:{apikey:KEY,authorization:'Bearer '+KEY,'content-type':'image/png','x-upsert':'false'},body:bytes,signal:AbortSignal.timeout(45000)});if(!r.ok&&r.status!==409&&r.status!==400)throw Error('STORAGE_WRITE_'+r.status);const check=await stored(path);if(await sha(b64(check.bytes))!==await sha(b64(bytes)))throw Error('STORAGE_READBACK_MISMATCH');}
 const stored=path=>{if(!/^[a-zA-Z0-9_-]+\/[a-f0-9]{32}\.png$/.test(path||''))throw Error('STORAGE_PATH_INVALID');return bytesAt(BASE+'/storage/v1/object/'+BUCKET+'/'+path,{apikey:KEY,authorization:'Bearer '+KEY});};
 Deno.serve(async req=>{
- if(req.method==='GET')return Response.json({service:'acrylic-auto-image',version:6,qc_mode:'manual'});
+ if(req.method==='GET')return Response.json({service:'acrylic-auto-image',version:9,qc_mode:'manual'});
  if(req.method!=='POST')return Response.json({error:'METHOD_NOT_ALLOWED'},{status:405});
  try{
   const token=await setting('order_brief_worker_token'),given=req.headers.get('x-order-brief-token')||'';

@@ -778,3 +778,7 @@ Delivery PRODUCTION / controlled UI VERIFIED: Inbox inbox-reply-suggest v2 retai
 # 2026-10-11 — Reply Knowledge
 
 Backend PRODUCTION / rendered UI VERIFIED: Order Knowledge v2, context v4 and Dashboard v22 share published FAQ retrieval and formal/channel style; Inbox owns successful-human-only learning queue. 19 published / 61 review drafts; five-minute bounded learning batches, copy/automation exclusion and TTL cleanup active. No OpenAI generation or provider sends. Actual desktop/mobile Knowledge controls, tab unmount/no idle polling, live SQL and endpoint source/version outcomes verified; release 1417850 / Worker f9b8b660 builds/deploy/domain guard pass. Hosted Knowledge URL reaches its login gate; Inbox entry index-DUwdbjFj is served. Hosted signed-in staff interaction remains unexercised. See [REPLY_KNOWLEDGE.md](REPLY_KNOWLEDGE.md).
+
+## 2026-12-03 — OpenAI Control
+
+Private OpenAI operational records and seven provider-request observers are deployed. Real scheduled AutoBrief calls have persisted model, token usage and prompt versions. Role/ledger native tests and controlled desktop/mobile component workflows pass. Admin portal frontend delivery and authenticated hosted owner acceptance must be verified separately. See `OPENAI_CONTROL.md` for versions, privacy, credit semantics and remaining acceptance.

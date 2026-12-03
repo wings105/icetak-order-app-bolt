@@ -1,3 +1,5 @@
+import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
+installOpenAiTelemetry('ai-qc');
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {loadReadiness} from './vendor/task-workspace/sources.ts';
 import {taskReadiness} from './vendor/task-workspace/readiness.ts';

@@ -79,3 +79,7 @@ Settings mounts `AwbPreviewWebhookSettings` for `manage_admins`, alongside exist
 ## Native keyword automation (30 October 2026)
 
 `icetak-admin/src/pages/Automation.tsx` owns rule controls, match preview and run audit at `/?admin=v2&view=automation`. The Order `admin-automation` gateway authenticates staff and uses the private Inbox automation engine. UI/backend are production, hosted owner desktop/mobile checks pass and three native rules are active after verified external-action disablement. Fresh real provider acceptance remains unobserved. See `WHATSAPP_KEYWORD_AUTOMATION.md`.
+
+## OpenAI Control (3 December 2026)
+
+`pages/OpenAIControl.tsx` owns the private credit/model/prompt/API-log and notes portal at `?admin=v2&view=openai`. Shell/sidebar permissions and backend active-admin authorization agree. Only the existing admin app owns this surface; customer code is unchanged. See `OPENAI_CONTROL.md`.

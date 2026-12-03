@@ -23,6 +23,7 @@ import StaffRoles from './pages/StaffRoles';
 import Settings from './pages/Settings';
 import ChannelInbox from './pages/ChannelInbox';
 
+const OpenAIControl=lazy(()=>import('./pages/OpenAIControl'));
 const Automation=lazy(()=>import('./pages/Automation'));
 const ShopeeOperations=lazy(()=>import('./pages/ShopeeOperations'));
 const RenderTemplates = lazy(() => import('./pages/RenderTemplates'));
@@ -37,6 +38,7 @@ const Stock = lazy(() => import('./pages/Stock'));
 const TaskWorkspace = lazy(() => import('./pages/TaskWorkspace'));
 
 const pageMap: Record<string, { title: string; subtitle?: string }> = {
+  openai: {title:'OpenAI Control',subtitle:'Kredit, model, prompt & log API'},
   automation: {title:'Automation',subtitle:'WhatsApp, AutoBrief & rekod tindakan'},
   'task-workspace': {title:'Task Workspace',subtitle:'Designer & Production'},
   'acrylic-production': {title:'Production Acrylic',subtitle:'Acrylic & Artpaper · Cutting'},
@@ -89,7 +91,7 @@ export default function App({ adminData }: Props) {
     paidAt:initialParams.get('qrpay_paid_at')||'',
   }:null;
   const initialDraftTab=linkedView==='draft-followups'||initialParams.get('draft_tab')==='followup'?'followup':'all';
-  const [page, setPage] = useState(linkedView === 'daily-business-report'?'daily-business-report':linkedView === 'shopee-monitor'?'shopee-monitor':linkedView === 'customer-focus' ? 'customer-focus' : linkedView === 'channel-inbox' ? 'channel-inbox' : linkedView === 'render-templates' ? 'render-templates' : linkedView === 'ai-dashboard' ? 'ai-dashboard' : linkedView === 'marketplace-orders' ? 'marketplace-orders' : linkedOrder ? 'orders' : linkedView === 'pickup-counter' ? 'pickup-counter' : (linkedView === 'customers' || linkedCustomer) ? 'customers' : linkedView === 'qrpay-summary' ? 'qrpay-summary' : ['draft-orders','draft-followups'].includes(linkedView) ? 'draft-orders' : linkedView === 'ai-learning' ? 'ai-learning' : ['create-order','quick-order','manual-order'].includes(linkedView)?'create-order':['orders','shipping','payments','finance','products','stock','acrylic-production','task-workspace','settings','clickup-queue','integrations','whatsapp-control','automation'].includes(linkedView)?linkedView:'dashboard');
+  const [page, setPage] = useState(linkedView === 'daily-business-report'?'daily-business-report':linkedView === 'shopee-monitor'?'shopee-monitor':linkedView === 'customer-focus' ? 'customer-focus' : linkedView === 'channel-inbox' ? 'channel-inbox' : linkedView === 'render-templates' ? 'render-templates' : linkedView === 'ai-dashboard' ? 'ai-dashboard' : linkedView === 'marketplace-orders' ? 'marketplace-orders' : linkedOrder ? 'orders' : linkedView === 'pickup-counter' ? 'pickup-counter' : (linkedView === 'customers' || linkedCustomer) ? 'customers' : linkedView === 'qrpay-summary' ? 'qrpay-summary' : ['draft-orders','draft-followups'].includes(linkedView) ? 'draft-orders' : linkedView === 'ai-learning' ? 'ai-learning' : ['create-order','quick-order','manual-order'].includes(linkedView)?'create-order':['openai','orders','shipping','payments','finance','products','stock','acrylic-production','task-workspace','settings','clickup-queue','integrations','whatsapp-control','automation'].includes(linkedView)?linkedView:'dashboard');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [inboxOpened, setInboxOpened] = useState(linkedView === 'channel-inbox');
   const [marketplaceSearch,setMarketplaceSearch]=useState(initialParams.get('marketplace_q')?.trim() || '');
@@ -97,6 +99,7 @@ export default function App({ adminData }: Props) {
   const [aiDraftQuery,setAiDraftQuery]=useState('');
   const [linkedPayment,setLinkedPayment]=useState<LinkedQrPayment|null>(initialPayment);
   const permissions = adminData?.admin?.permissions || [];
+  const canManageOpenAI = ['owner','admin'].includes(adminData?.admin?.role || '') || permissions.includes('manage_admins');
   const canManageTemplates = adminData?.admin?.role === 'owner' || permissions.includes('manage_admins');
   const canViewCustomers = permissions.includes('view_customers') || permissions.includes('manage_customers') || permissions.includes('manage_admins');
   const canViewAi = adminData?.admin?.role === 'owner' || canViewCustomers;
@@ -115,7 +118,8 @@ export default function App({ adminData }: Props) {
     if (key !== 'marketplace-orders') url.searchParams.delete('marketplace_q');
     if (key !== 'orders') url.searchParams.delete('order');
     if (key !== 'customers' && key !== 'pickup-counter') url.searchParams.delete('customer');
-    if(key==='automation')url.searchParams.set('view','automation');
+    if(key==='openai')url.searchParams.set('view','openai');
+    else if(key==='automation')url.searchParams.set('view','automation');
     else if(key==='shopee-monitor')url.searchParams.set('view','shopee-monitor');
     else if (key === 'channel-inbox') url.searchParams.set('view','channel-inbox');
     else if (key === 'render-templates') url.searchParams.set('view','render-templates');
@@ -203,6 +207,7 @@ export default function App({ adminData }: Props) {
   const info = pageMap[page] || pageMap.dashboard;
   const renderPage = () => {
     switch (page) {
+      case 'openai': return canManageOpenAI ? <Suspense fallback={<p>Memuatkan OpenAI…</p>}><OpenAIControl/></Suspense> : <div>Akses admin OpenAI diperlukan.</div>;
       case 'automation': return canViewTasks ? <Suspense fallback={<p>Memuat automation…</p>}><Automation/></Suspense> : <div>Akses automation diperlukan.</div>;
       case 'task-workspace': return canViewTasks ? <Suspense fallback={<p>Memuatkan task…</p>}><TaskWorkspace onOpenOrder={openOrder} onOpenMarketplace={openMarketplace}/></Suspense> : <div>Akses task diperlukan.</div>;
       case 'acrylic-production': return canViewStock ? <Suspense fallback={<p>Memuatkan production…</p>}><AcrylicProduction/></Suspense> : <div>Akses production diperlukan.</div>;
@@ -238,7 +243,7 @@ export default function App({ adminData }: Props) {
     }
   };
 
-  return <div className="app-layout"><Sidebar isOwner={adminData?.admin?.role === 'owner'} canViewTasks={canViewTasks} canViewStock={canViewStock} canManageTemplates={canManageTemplates} active={page} onNavigate={navigate} mobileOpen={mobileOpen} onCloseMobile={()=>setMobileOpen(false)} onLogout={()=>void logout()} canViewFinance={permissions.includes('view_finance')} canViewCustomers={canViewCustomers} canViewAi={canViewAi} canViewPickup={canViewPickup} /><div className="main-content"><Topbar title={info.title} subtitle={info.subtitle} onOpenMobile={()=>setMobileOpen(true)} onOpenInternalOrder={openOrder} onOpenMarketplace={openMarketplace} /><div className="content-area">{inboxOpened && <ChannelInbox active={page === 'channel-inbox'} />}{page !== 'channel-inbox' && renderPage()}</div></div></div>;
+  return <div className="app-layout"><Sidebar canManageOpenAI={canManageOpenAI} isOwner={adminData?.admin?.role === 'owner'} canViewTasks={canViewTasks} canViewStock={canViewStock} canManageTemplates={canManageTemplates} active={page} onNavigate={navigate} mobileOpen={mobileOpen} onCloseMobile={()=>setMobileOpen(false)} onLogout={()=>void logout()} canViewFinance={permissions.includes('view_finance')} canViewCustomers={canViewCustomers} canViewAi={canViewAi} canViewPickup={canViewPickup} /><div className="main-content"><Topbar title={info.title} subtitle={info.subtitle} onOpenMobile={()=>setMobileOpen(true)} onOpenInternalOrder={openOrder} onOpenMarketplace={openMarketplace} /><div className="content-area">{inboxOpened && <ChannelInbox active={page === 'channel-inbox'} />}{page !== 'channel-inbox' && renderPage()}</div></div></div>;
 }
 
 

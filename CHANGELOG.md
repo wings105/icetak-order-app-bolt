@@ -810,3 +810,7 @@ Minimal SOP suggestion above the composer inserts editable text, preserves exist
 # 2026-10-19 — Task Workspace
 
 - [PRODUCTION] Task Workspace backend and frontend delivery released in PR #100; grouped Designer/Printing/Acrylic lists and detail use existing ClickUp/iCetak/Shopee facts plus private native PIC, note, stage and file work. Live rollback guards and controlled desktop/mobile work flows are VERIFIED. Hosted route/login and CSS delivery checked; signed-in hosted use and real Storage upload/download remain unexercised. See `docs/TASK_WORKSPACE.md`.
+
+## 2026-12-03 — OpenAI Control
+
+- [VERIFIED] Admin V2 OpenAI Control records dated credit/topup entries, module/model sources, versioned prompt content, API usage and management notes. Private role-checked RPCs and service-only observers pass native transaction tests; actual scheduled AutoBrief calls persist successful usage/prompt records. Controlled desktop/mobile forms and prompt interactions pass. Existing acrylic costs are shown separately; dated balances and partial token estimates retain their scope. Hosted signed-in owner acceptance remains pending. See `docs/OPENAI_CONTROL.md`.
