@@ -14,6 +14,7 @@ let handler,completions=[],providerCalls=0,incomplete=false;const nativeFetch=gl
 globalThis.Deno={env:{get:key=>key==='SUPABASE_URL'?'https://fixture.supabase.co':key==='SUPABASE_SERVICE_ROLE_KEY'?'fixture-service':key==='OPENAI_API_KEY'?'fixture-openai':''},serve:fn=>handler=fn};
 globalThis.fetch=async (url,init={})=>{
  const u=new URL(String(url));
+ if(u.pathname.endsWith('/icetak_openai_access'))return Response.json({allowed:true,reason:'ALLOWED'});
  if(u.hostname==='api.openai.com'){
   providerCalls++;const b=JSON.parse(init.body);assert.equal(init.headers.authorization,'Bearer fixture-openai');assert.equal(b.store,false);assert.equal(b.text.format.strict,true);assert.equal(b.input[0].content.filter(c=>c.type==='input_image').length,2);assert(!JSON.stringify(b).includes('fixture-openai'));
   return Response.json({status:incomplete?'incomplete':'completed',output:[{content:[{type:'output_text',text:JSON.stringify(result)}]}]});

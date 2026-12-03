@@ -1,3 +1,11 @@
+# 2026-12-04 — OpenAI usage controls
+
+The OpenAI portal adds a master switch and seven function switches with audited,
+versioned writes. All seven guarded runtime packages are deployed and read back;
+acrylic shares its existing Settings switch. Native transaction tests and controlled
+desktop/mobile interactions pass. Hosted signed-in owner acceptance remains pending.
+See [OpenAI Control](OPENAI_CONTROL.md).
+
 # 2026-12-03 — AutoBrief chat channels
 
 AutoBrief worker v126 and Inbox task-brief-media v16 add independent customer

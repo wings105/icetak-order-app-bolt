@@ -1,3 +1,4 @@
+import { openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
 import {CF,DEFAULTS,guard,review,validatePlan,makeSpec,pngDimensions} from 'https://raw.githubusercontent.com/wings105/icetak-order-app-bolt/e5fbd5083b88ee91a2915607266e9b1db151911d/supabase/functions/acrylic-auto-image/core.mjs';
 const BASE=Deno.env.get('SUPABASE_URL')||'',KEY=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')||'',OPENAI=Deno.env.get('OPENAI_API_KEY')||'';
 const H={apikey:KEY,authorization:'Bearer '+KEY,'content-type':'application/json'},BUCKET='acrylic-ai-output';
@@ -191,6 +192,7 @@ Deno.serve(async req=>{
    return Response.json({ok:true,qc_mode:'manual',enabled:config.enabled,openai_configured:!!OPENAI,image_model:config.model,model_access_status:access?.status||null,clickup_configured:!!clickupToken,clickup,defaults:refs,paid_generation:false});
   }
   if(body.action!=='run')return Response.json({error:'INVALID_ACTION'},{status:400});
+  const paused=await openAiPauseResponse('acrylic-auto-image');if(paused)return paused;
   if(!config.enabled)return Response.json({ok:true,skipped:'DISABLED'});
   if(!clickupToken)throw Error('CLICKUP_KEY_MISSING');
   const candidates=await discover(clickupToken),job=await rpc('claim');

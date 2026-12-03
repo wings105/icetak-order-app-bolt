@@ -1,4 +1,4 @@
-import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
+import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
 installOpenAiTelemetry('ai-qc');
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {loadReadiness} from './vendor/task-workspace/sources.ts';
@@ -64,7 +64,7 @@ Deno.serve(async req=>{
  const out=(data:Obj,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
  if(req.method==='GET')return out({service:'ai-qc',vision_configured:!!Deno.env.get('OPENAI_API_KEY')});if(req.method!=='POST')return out({ok:false},405);
  try{const expected=await setting('order_brief_worker_token'),given=req.headers.get('x-order-brief-token')||'';if(!expected||await sha(expected)!==await sha(given))return out({error:'UNAUTHORIZED'},401);
- const b=await req.json();if(b.action!=='run')return out({error:'INVALID_ACTION'},400);const claimed=await rpc('icetak_ai_qc',{p_action:'claim'});if(!claimed)return out({ok:true,result:null});const {run,job}=claimed;
+ const b=await req.json();if(b.action!=='run')return out({error:'INVALID_ACTION'},400);const paused=await openAiPauseResponse('ai-qc');if(paused)return paused;const claimed=await rpc('icetak_ai_qc',{p_action:'claim'});if(!claimed)return out({ok:true,result:null});const {run,job}=claimed;
  try{const token=await setting('clickup_designer_api_token'),result=await inspect(job,token);if(result.state==='PASS'){const {bytes,loaded,...audit}=result;if(!await rpc('icetak_ai_qc_audit',{p_id:run.id,p_lease:run.lease,p_data:audit}))throw Error('QC_AUDIT_SOURCE_CHANGED');}if(result.state==='PASS'&&claimed.auto_release){Object.assign(result,await release(run,job,result));result.state='released';}delete result.bytes;delete result.loaded;const saved=await rpc('icetak_ai_qc',{p_action:'record',p_id:run.id,p_lease:run.lease,p_data:result});return out({ok:true,result:saved});}
  catch(e){const reason=String(e instanceof Error?e.message:e).replace(/[^A-Z0-9_ -]/gi,'').slice(0,160);await rpc('icetak_ai_qc',{p_action:'record',p_id:run.id,p_lease:run.lease,p_data:{state:run.attempts>=3||/SOURCE_CHANGED|READINESS|RECEIPT_CONFLICT/.test(reason)?'HOLD':'RETRY',reason}});return out({ok:false,error:reason},502);}
  }catch{return out({error:'QC_WORKER_FAILED'},502);}

@@ -3,18 +3,19 @@ import type { FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 import './OpenAIControl.css';
 
-type Module = { id:string; label:string; purpose:string; project_ref:string; function_name:string; source_version:number; model_source:string; default_models:string[]; telemetry_since:string|null; prompt_count:number; last_call?:{at:string;model:string;status:number} };
+type Module = { enabled:boolean;effective_enabled:boolean;control_version:number;ready:boolean;id:string; label:string; purpose:string; project_ref:string; function_name:string; source_version:number; model_source:string; default_models:string[]; telemetry_since:string|null; prompt_count:number; last_call?:{at:string;model:string;status:number} };
 type Credit = {id:string;kind:string;amount_usd:number;occurred_at:string;source:string;note:string;actor:string};
 type Note = {id:string;category:string;title:string;content:string;actor:string;created_at:string};
 type Rate = {model:string;input_per_million:number;cached_per_million:number;output_per_million:number;source:string;updated_at:string};
 type Call = {id:string;module_id:string;created_at:string;model:string;requested_model:string;endpoint:string;status:number;duration_ms:number;input_tokens:number|null;output_tokens:number|null;estimated_usd:number|null;request_id:string|null;error_code:string|null;prompt_id:string|null};
 type Prompt = {id:string;module_id:string;kind:string;title:string;source_file:string;fingerprint:string;first_seen_at:string;last_seen_at:string;size:number;content?:string};
-type Snapshot = {server_time:string;can_manage:boolean;summary:{calls:number;errors:number;input_tokens:number|null;output_tokens:number|null;known_estimate_usd:number|null;costed_calls:number;unknown_cost_calls:number};modules:Module[];credits:Credit[];balance:Credit|null;rates:Rate[];notes:Note[];calls:Call[];calls_total:number;acrylic_balance?:{remaining_usd:number;known_spend_usd:number;generation_count:number;missing_generation_cost:number;missing_planning_cost:number};acrylic_recent?:{task_id:string;state:string;updated_at:string;api_cost:{known_total_usd?:number;generation_usd?:number;planning_usd?:number;known_total_myr_est?:number}}[]};
+type ControlEvent = {id:string;target:string;enabled:boolean;previous_enabled:boolean;actor:string;created_at:string};
+type Snapshot = {controls:{enabled:boolean;version:number;updated_at:string;updated_by:string};control_events:ControlEvent[];server_time:string;can_manage:boolean;summary:{calls:number;errors:number;input_tokens:number|null;output_tokens:number|null;known_estimate_usd:number|null;costed_calls:number;unknown_cost_calls:number};modules:Module[];credits:Credit[];balance:Credit|null;rates:Rate[];notes:Note[];calls:Call[];calls_total:number;acrylic_balance?:{remaining_usd:number;known_spend_usd:number;generation_count:number;missing_generation_cost:number;missing_planning_cost:number};acrylic_recent?:{task_id:string;state:string;updated_at:string;api_cost:{known_total_usd?:number;generation_usd?:number;planning_usd?:number;known_total_myr_est?:number}}[]};
 const money=(v:number|null|undefined,digits=2)=>v==null?'Belum tersedia':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:digits,maximumFractionDigits:digits}).format(v);
 const date=(v:string)=>new Date(v).toLocaleString('ms-MY',{timeZone:'Asia/Kuala_Lumpur',dateStyle:'medium',timeStyle:'short'});
 const num=(v:number|null|undefined)=>v==null?'—':Number(v).toLocaleString('en-MY');
 const creditLabels:Record<string,string>={balance:'Semakan baki',topup:'Topup',refund:'Refund',adjustment:'Pelarasan'};
-const tabs=[['overview','Ringkasan'],['credits','Kredit & topup'],['models','Model'],['prompts','Prompt'],['calls','Log API'],['notes','Catatan & sejarah']] as const;
+const tabs=[['controls','ON / OFF'],['overview','Ringkasan'],['credits','Kredit & topup'],['models','Model'],['prompts','Prompt'],['calls','Log API'],['notes','Catatan & sejarah']] as const;
 export async function openaiRequest(action:string,data:Record<string,unknown>={}) {
  const result=await supabase.rpc('icetak_openai_admin',{p_action:action,p_data:data});
  if(result.error)throw new Error(result.error.message);
@@ -23,8 +24,10 @@ export async function openaiRequest(action:string,data:Record<string,unknown>={}
 }
 
 export default function OpenAIControl() {
- const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[tab,setTab]=useState('overview');
+ const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[tab,setTab]=useState('controls');
  const [days,setDays]=useState('30'),[moduleId,setModuleId]=useState(''),[page,setPage]=useState(0);
+ const [switchTarget,setSwitchTarget]=useState('');
+ const switchRequest=useRef<{serialized:string;id:string}|null>(null);
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [form,setForm]=useState(''),[prompts,setPrompts]=useState<Prompt[]>([]),[promptPage,setPromptPage]=useState(0),[promptMore,setPromptMore]=useState(false),[promptLoading,setPromptLoading]=useState(false),[selectedPrompt,setSelectedPrompt]=useState<Prompt|null>(null);
  const generation=useRef(0),alive=useRef(true),mutating=useRef(false),promptGeneration=useRef(0),dialogRef=useRef<HTMLDivElement>(null);
@@ -51,6 +54,20 @@ export default function OpenAIControl() {
   catch(e){if(alive.current)setError((e instanceof Error?e.message:'Simpan belum dapat disahkan.')+' Semak semula atau retry dengan borang yang sama.');}
   finally{mutating.current=false;if(alive.current)setBusy(false);}
  };
+ const toggle=async(target:string)=>{
+  if(!snapshot||mutating.current||loading)return;
+  const module=snapshot.modules.find(m=>m.id===target);
+  const current=target==='__global__'?snapshot.controls:module;
+  if(!current||typeof current.enabled!=='boolean')return;
+  const version=target==='__global__'?snapshot.controls.version:module!.control_version;
+  const data={module_id:target,enabled:!current.enabled,expected_enabled:current.enabled,expected_version:version};
+  const serialized=JSON.stringify(data);if(switchRequest.current?.serialized!==serialized)switchRequest.current={serialized,id:crypto.randomUUID()};
+  mutating.current=true;++generation.current;setBusy(true);setSwitchTarget(target);setError('');setNotice('');
+  try{await openaiRequest('toggle',{...data,request_id:switchRequest.current.id});switchRequest.current=null;if(alive.current){setNotice('Suis disimpan. Status disemak semula.');await reload();}}
+  catch(e){if(alive.current){setError(e instanceof Error?e.message:'Suis belum dapat disahkan. Muat semula status.');try{const fresh=await openaiRequest('snapshot',{days:Number(days),module_id:moduleId,page});if(alive.current)setSnapshot(fresh);}catch{/* keep the error and existing status until a successful reload */}}}
+  finally{mutating.current=false;if(alive.current){setBusy(false);setSwitchTarget('');}}
+ };
+ const switchButton=(target:string,enabled:boolean,label:string,ready=true)=><button type="button" role="switch" aria-checked={enabled} aria-label={label} className={`oa-switch ${enabled?'is-on':''}`} disabled={busy||loading||!snapshot?.can_manage||(!enabled&&!ready)} onClick={()=>void toggle(target)}><span className="oa-switch-track" aria-hidden="true"><i/></span><b>{switchTarget===target?'Menyimpan…':enabled?'ON · Matikan':'OFF · Hidupkan'}</b></button>;
  const submit=(action:string)=>(event:FormEvent<HTMLFormElement>)=>{
   event.preventDefault();const f=new FormData(event.currentTarget),data=Object.fromEntries(f.entries()) as Record<string,unknown>;
   try{if(action==='credit'){data.amount_usd=Number(data.amount_usd);data.occurred_at=new Date(String(data.occurred_at)+'+08:00').toISOString();}if(action==='rate')for(const key of ['input_per_million','cached_per_million','output_per_million'])data[key]=Number(data[key]);void save(action,data);}
@@ -78,6 +95,12 @@ export default function OpenAIControl() {
    <div className="oa-toolbar"><div className="oa-actions"><select aria-label="Tempoh log" value={days} disabled={busy} onChange={e=>{setDays(e.target.value);setPage(0)}}><option value="1">Hari ini (MYT)</option><option value="7">7 hari</option><option value="30">30 hari</option><option value="90">90 hari</option></select><select aria-label="Fungsi OpenAI" value={moduleId} disabled={busy} onChange={e=>{setModuleId(e.target.value);setPage(0)}}>{moduleOptions}</select></div><small className="cell-sub">Dikemas kini {date(snapshot.server_time)} MYT</small></div>
    {metrics}
    <div className="oa-tabs" role="tablist" aria-label="Bahagian OpenAI">{tabs.map(([key,text])=><button key={key} role="tab" aria-selected={tab===key} disabled={busy} onClick={()=>changeTab(key)}>{text}</button>)}</div>
+   {tab==='controls'&&snapshot.controls&&<>
+    <section className="panel oa-master"><div><h2 className="panel-title">Suis utama OpenAI</h2><p className="panel-subtitle">Kawal penggunaan OpenAI untuk semua fungsi iCetak.</p><p className="oa-control-note">OFF menjeda panggilan API baharu. Permintaan yang sudah bermula mungkin tetap dicaj.</p></div>{switchButton('__global__',snapshot.controls.enabled,'Suis utama OpenAI')}</section>
+    {!snapshot.controls.enabled&&<div className="oa-info" role="status">Semua penggunaan OpenAI sedang dijeda oleh suis utama. Pilihan ON/OFF setiap fungsi disimpan untuk digunakan apabila suis utama dihidupkan.</div>}
+    <section className="panel"><div className="panel-header"><div><h2 className="panel-title">Pilih fungsi yang hendak digunakan</h2><p className="panel-subtitle">OFF menjeda fungsi sebelum kerja baharu diproses. ON menyambung pemprosesan apabila syarat asal fungsi dipenuhi.</p></div></div><div className="oa-control-list">{snapshot.modules.map(m=><article className="oa-control-row" key={m.id}><div className="oa-control-description"><h3>{m.label}</h3><p>{m.purpose}</p><span className={m.effective_enabled?'oa-active':'cell-sub'}>{m.effective_enabled?'Penggunaan dibenarkan':!m.ready?'Belum tersedia':!m.enabled?'Dijeda':!snapshot.controls.enabled?'Dijeda oleh suis utama':'Dijeda'}</span>{m.id==='acrylic-auto-image'&&<small>Berkongsi suis dengan Auto Generate Acrylic dalam Settings.</small>}</div>{switchButton(m.id,m.enabled,`Penggunaan ${m.label}`,m.ready)}</article>)}</div></section>
+    {!!snapshot.control_events?.length&&<section className="panel" style={{marginTop:20}}><div className="panel-header"><h2 className="panel-title">Sejarah suis</h2></div><div className="oa-scroll"><table className="oa-table"><thead><tr><th>Masa (MYT)</th><th>Fungsi</th><th>Perubahan</th><th>Oleh</th></tr></thead><tbody>{snapshot.control_events.map(e=><tr key={e.id}><td>{date(e.created_at)}</td><td>{e.target==='__global__'?'Suis utama':label(e.target)}</td><td>{e.previous_enabled?'ON':'OFF'} → {e.enabled?'ON':'OFF'}</td><td>{e.actor}</td></tr>)}</tbody></table></div></section>}
+   </>}
    {tab==='overview'&&<>
     <div className="oa-info">Baki di atas ialah catatan pada tarikh semakan. Kos token ialah anggaran bagi rekod yang mempunyai kadar harga; ia tidak ditolak sebagai baki rasmi. Log bermula apabila setiap fungsi disambungkan.</div>
     <section className="panel"><div className="panel-header"><div><h2 className="panel-title">Fungsi yang direkod</h2><p className="panel-subtitle">{snapshot.modules.length} fungsi · sumber model dan prompt boleh disemak di tab masing-masing</p></div></div><div className="oa-scroll"><table className="oa-table"><thead><tr><th>Fungsi</th><th>Log automatik</th><th>Model terakhir diperhatikan</th></tr></thead><tbody>{snapshot.modules.map(m=><tr key={m.id}><td><b>{m.label}</b><small>{m.purpose}</small></td><td>{m.telemetry_since?'Aktif sejak '+date(m.telemetry_since):'Belum disambungkan'}</td><td>{m.last_call?.model||'Menunggu panggilan baharu'}<small>{m.last_call&&date(m.last_call.at)}</small></td></tr>)}</tbody></table></div></section>

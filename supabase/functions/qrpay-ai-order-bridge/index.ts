@@ -1,4 +1,4 @@
-import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
+import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
 installOpenAiTelemetry('qrpay-ai-order-bridge');
 // @ts-nocheck
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
@@ -59,8 +59,11 @@ Deno.serve(async req=>{if(req.method==='OPTIONS')return new Response('ok',{heade
  if(b.action==='review_context')return out({ok:true,...await reviewContext(text(b.transaction_id))});
  if(b.action==='queue_match_review')return out({ok:true,...await queueMatchReview(b)});
  if(b.action==='claim'){const q=await db.rpc('claim_qrpay_ai_jobs',{p_limit:Math.max(1,Math.min(10,Number(b.batch_size||3)))});if(q.error)throw q.error;return out({ok:true,jobs:q.data||[]})}
+ if(b.action==='openai_access'){const q=await db.rpc('icetak_openai_access',{p_module_id:'inbox-order-draft-trigger'});if(q.error)throw q.error;return out({ok:true,access:q.data});}
  if(b.action==='openai_record'){const data={...b.data,module_id:'inbox-order-draft-trigger'};const q=await db.rpc('icetak_openai_record',{p_data:data});if(q.error)throw q.error;return out(q.data);}
  if(b.action==='draft_openai_extract'||b.action==='draft_openai_health'){
+  const paused=await openAiPauseResponse('qrpay-ai-order-bridge',{status:503});if(paused)return paused;
+  if(b.origin_module==='inbox-order-draft-trigger'){const q=await db.rpc('icetak_openai_access',{p_module_id:'inbox-order-draft-trigger'});if(q.error||q.data?.allowed!==true)return out({ok:false,reason:q.data?.reason||'OPENAI_CONTROL_UNAVAILABLE'},503);}
   const key=Deno.env.get('OPENAI_API_KEY')||'',model='gpt-6.1-terra',health=b.action==='draft_openai_health';
   if(!key)return out({ok:false,provider:'openai',model,reason:'missing_key'});
   const system=health?'Return JSON only.':text(b.system_prompt),user=health?'Return {"ok":true}':text(b.order_transcript);

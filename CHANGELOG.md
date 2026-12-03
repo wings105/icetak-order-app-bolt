@@ -1,3 +1,7 @@
+# 2026-12-04 — OpenAI ON/OFF switches
+
+- [VERIFIED] OpenAI Control has a master switch and seven independent usage switches, shared acrylic Settings state and an admin audit history. Runtime gates stop new work and provider requests, including Inbox fallback. Native rollback tests, actual-handler tests and controlled desktop/mobile interactions pass; guarded edge packages are deployed. Hosted signed-in owner acceptance remains pending. See [OpenAI Control](docs/OPENAI_CONTROL.md).
+
 # 2026-12-03
 
 - [PRODUCTION] AutoBrief uses OpenAI to capitalize ordinary printable words for glossy and edible/wafer, matching the acrylic convention. The print worker saves the formatted wording and retains the original Buyer Note. Case-only validation, cache/provider failure guards, category handoff and a live mixed-order preview passed. See [AutoBrief contract](docs/AUTOBRIEF_PRODUCT_CONTEXT.md).
