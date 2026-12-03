@@ -27,6 +27,7 @@ for(const mode of ['pass','wrong_text','stale','provider_error','missing_evidenc
  globalThis.qcReadiness=globalThis.qcReadiness;
  globalThis.fetch=async(url,opt={})=>{
   url=String(url);
+  if(url.includes('/icetak_openai_access'))return Response.json({allowed:true,reason:'ALLOWED'});
   if(url.includes('icetak_ai_qc_source')){readCount++;return Response.json(mode==='stale'&&readCount>1?{...current,valid:false}:current);}
   if(url.includes('icetak_task_workspace_read'))return Response.json({items:[{task_id:'test'}]});
   if(url.includes('api.clickup.com'))return Response.json(task);

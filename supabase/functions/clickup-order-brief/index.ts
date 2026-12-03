@@ -1,4 +1,4 @@
-import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
+import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
 installOpenAiTelemetry('clickup-order-brief');
 import {formatPrintWording} from "./wording-style.ts";
 import {chatStatus,chatStatusLines} from "./chat-status.ts";
@@ -1650,6 +1650,7 @@ async function handleRequest(req:Request):Promise<Response>{
   if(!await equalToken(req.headers.get("x-order-brief-token")||"",expected))return res({ok:false,error:"UNAUTHORIZED"},401);
   const cfg=await db("clickup_order_brief_settings?singleton=eq.true&select=enabled&limit=1");
   const requestBody=await req.json().catch(()=>({}));
+  if(!["status","acrylic_status","print_status","routing_selftest","selftest","chat_preview"].includes(requestBody?.action)){const paused=await openAiPauseResponse('clickup-order-brief');if(paused)return paused;}
   if(["print_status","print_preview","print_run"].includes(requestBody?.action)){
    const id=string(requestBody.task_id,80);
    if(id&&!taskId(id))return res({ok:false,error:"INVALID_TASK"},400);

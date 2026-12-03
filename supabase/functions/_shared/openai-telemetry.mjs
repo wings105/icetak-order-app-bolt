@@ -1,4 +1,5 @@
-// Observes provider requests without changing model, prompt, retry or response behavior.
+// Observes provider requests and enforces the persisted master/module usage guards.
+const accessReaders = new Map();
 export function requestMetadata(init = {}) {
  let body = {};
  try {
@@ -15,11 +16,12 @@ export function requestMetadata(init = {}) {
  }
  return { requested_model: String(body.model || 'unknown').slice(0, 150), instructions: texts.join('\n\n').replace(/sk-[A-Za-z0-9_-]{12,}/g, '[REDACTED]').slice(0, 60000) };
 }
-export function createObservedFetch({ fetchImpl, moduleId, record, waitUntil, now = () => Date.now(), uuid = () => crypto.randomUUID() }) {
+export function createObservedFetch({ fetchImpl, moduleId, record, waitUntil, checkAccess, now = () => Date.now(), uuid = () => crypto.randomUUID() }) {
  const schedule = (promise) => { const safe = promise.catch(() => {}); if (waitUntil) waitUntil(safe); return safe; };
  return async (input, init) => {
   let url; try { url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url); } catch { return fetchImpl(input, init); }
   if (url.origin !== 'https://api.openai.com' || !['/v1/responses', '/v1/chat/completions', '/v1/images/generations', '/v1/images/edits', '/v1/embeddings'].includes(url.pathname) || String(init?.method || 'GET').toUpperCase() !== 'POST') return fetchImpl(input, init);
+  if (checkAccess) { const access = await checkAccess(); if (!access.allowed) return blockedOpenAiResponse(access); }
   const started = now(); const metadata = requestMetadata(init);
   const base = { id: uuid(), module_id: moduleId, created_at: new Date(started).toISOString(), endpoint: url.pathname, ...metadata };
   let response;
@@ -43,11 +45,41 @@ export function installOpenAiTelemetry(moduleId, options = {}) {
  const original = globalThis.fetch.bind(globalThis);
  const url = Deno.env.get('SUPABASE_URL') || '';
  const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
- if (!url || !service) return;
+
  const target = globalThis;
+ const checkAccess = createAccessCheck({ moduleId, url, service, access: options.access, fetchImpl: (...args) => globalThis.fetch(...args) });
+ accessReaders.set(moduleId, checkAccess);
  const record = options.record || (async (data) => {
+  if (!url || !service) return;
   const response = await original(url + '/rest/v1/rpc/icetak_openai_record', { method: 'POST', headers: { apikey: service, authorization: 'Bearer ' + service, 'content-type': 'application/json' }, body: JSON.stringify({ p_data: data }), signal: AbortSignal.timeout(4000) });
   if (!response.ok) console.warn('openai_telemetry_unavailable', response.status);
  });
- target.fetch = createObservedFetch({ fetchImpl: original, moduleId, record, waitUntil: typeof EdgeRuntime !== 'undefined' ? promise => EdgeRuntime.waitUntil(promise) : undefined });
+ target.fetch = createObservedFetch({ fetchImpl: original, moduleId, record, checkAccess, waitUntil: typeof EdgeRuntime !== 'undefined' ? promise => EdgeRuntime.waitUntil(promise) : undefined });
+}
+
+
+export function createAccessCheck({ moduleId, url, service, access, fetchImpl }) {
+ return async () => {
+  try {
+   let data;
+   if (access) data = await access();
+   else {
+    if (!url || !service) throw Error('CONTROL_CONFIGURATION_MISSING');
+    const response = await fetchImpl(url + '/rest/v1/rpc/icetak_openai_access', { method: 'POST', headers: { apikey: service, authorization: 'Bearer ' + service, 'content-type': 'application/json' }, body: JSON.stringify({ p_module_id: moduleId }), signal: AbortSignal.timeout(4000) });
+    if (!response.ok) throw Error('CONTROL_READ_FAILED');
+    data = await response.json();
+   }
+   if (!data || typeof data.allowed !== 'boolean') throw Error('INVALID_CONTROL_RESPONSE');
+   return { allowed: data.allowed, reason: data.allowed ? 'ALLOWED' : String(data.reason || 'OPENAI_MODULE_OFF') };
+  } catch { return { allowed: false, reason: 'OPENAI_CONTROL_UNAVAILABLE' }; }
+ };
+}
+export function blockedOpenAiResponse(access) {
+ return Response.json({ error: { code: access.reason, type: 'icetak_openai_control', message: 'Penggunaan OpenAI dijeda. Semak suis dalam OpenAI Control.' } }, { status: 503, headers: { 'cache-control': 'no-store', 'x-icetak-openai-control': access.reason } });
+}
+export async function openAiPauseResponse(moduleId, { status = 200 } = {}) {
+ const reader = accessReaders.get(moduleId);
+ const access = reader ? await reader() : { allowed: false, reason: 'OPENAI_CONTROL_UNAVAILABLE' };
+ if (access.allowed) return null;
+ return Response.json({ ok: status < 400, skipped: access.reason, openai_enabled: false, ...(status >= 400 ? { error: access.reason } : {}) }, { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'x-icetak-openai-control': access.reason } });
 }

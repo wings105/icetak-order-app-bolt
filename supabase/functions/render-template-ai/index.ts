@@ -1,5 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
+import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
 installOpenAiTelemetry('render-template-ai');
 import {config,assetPath} from '../render-template/template-config.ts';
 import {aiDraft,imageMeta,BUILTIN_FONTS} from '../render-template/studio-core.js';
@@ -45,6 +45,7 @@ Deno.serve(async req=>{
   const expected=(await rest('private_runtime_settings?setting_key=eq.order_brief_worker_token&select=setting_value&limit=1'))[0]?.setting_value,provided=req.headers.get('x-order-brief-token')||'';
   if(!expected||!provided||expected!==provided)return response({ok:false,error:'UNAUTHORIZED'},401);
   const b=await req.json().catch(()=>({}));if(b.action!=='run')return response({ok:false,error:'INVALID_ACTION'},400);
+  const paused=await openAiPauseResponse('render-template-ai');if(paused)return paused;
   const job=await rpc('claim');if(!job)return response({ok:true,result:null});
   try{const result=await analyze(job),saved=await rpc('complete',{id:job.id,lease:job.lease,result});return response({ok:true,result:{job_id:job.id,...saved}});}
   catch(e){const error=String(e instanceof Error?e.message:e).replace(/[^A-Z0-9_ -]/gi,'').slice(0,200);await rpc('complete',{id:job.id,lease:job.lease,error});return response({ok:false,error,job_id:job.id},502);}

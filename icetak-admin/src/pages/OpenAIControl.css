@@ -38,3 +38,22 @@
 .openai-portal button:focus-visible,.openai-portal a:focus-visible { outline:3px solid #60a5fa; outline-offset:3px; }
 @media(max-width:1000px) { .oa-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:600px) { .oa-metrics { grid-template-columns:1fr; gap:10px; } .oa-metric { padding:18px; } .oa-form { grid-template-columns:1fr; } .oa-modal { padding:10px; } .oa-toolbar { align-items:stretch; } .oa-toolbar select,.oa-toolbar input { width:100%; } .oa-metric strong { font-size:24px; } .oa-tabs button { padding:12px; } }
+
+.oa-master { display:flex;justify-content:space-between;align-items:center;gap:24px;padding:24px;margin-bottom:20px; }
+.oa-control-note { margin-top:12px;color:var(--text-secondary);font-size:12px;line-height:1.7; }
+.oa-control-row { display:flex;align-items:center;justify-content:space-between;gap:24px;padding:22px 24px;border-bottom:1px solid var(--border-light); }
+.oa-control-row:last-child { border-bottom:0; }
+.oa-control-description { min-width:0; }
+.oa-control-description h3 { font-size:14px;margin-bottom:6px; }
+.oa-control-description p { color:var(--text-secondary);font-size:12px;line-height:1.7;margin-bottom:8px; }
+.oa-control-description span { font-size:12px;font-weight:600; }
+.oa-control-description small { display:block;color:var(--text-secondary);font-size:11px;margin-top:8px; }
+.oa-active { color:#047857; }
+.oa-switch { display:inline-flex;align-items:center;gap:10px;flex-shrink:0;min-width:166px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:#f8fafc;color:var(--text-secondary);font-size:12px; }
+.oa-switch-track { position:relative;display:inline-flex;width:36px;height:22px;border-radius:20px;background:#94a3b8; }
+.oa-switch-track i { position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:white;transition:transform .15s; }
+.oa-switch.is-on { color:#047857;background:#ecfdf5;border-color:#a7f3d0; }
+.oa-switch.is-on .oa-switch-track { background:#059669; }
+.oa-switch.is-on .oa-switch-track i { transform:translateX(14px); }
+.oa-switch:disabled { opacity:.55;cursor:wait; }
+@media(max-width:600px) { .oa-master,.oa-control-row { align-items:flex-start;flex-direction:column;padding:20px;gap:16px; } }

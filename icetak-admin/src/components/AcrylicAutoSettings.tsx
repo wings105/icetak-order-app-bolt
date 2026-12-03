@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
 type Job = { task_id: string; state: string; stage: string; last_error: string; updated_at: string };
-type Status = { enabled: boolean; ready: boolean; can_manage: boolean; model: string; delay_seconds: number; daily_limit: number; used_today: number; counts: Record<string, number>; recent: Job[] };
+type Status = { openai_master_enabled?:boolean;openai_allowed?:boolean;enabled: boolean; ready: boolean; can_manage: boolean; model: string; delay_seconds: number; daily_limit: number; used_today: number; counts: Record<string, number>; recent: Job[] };
 
 export default function AcrylicAutoSettings() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -54,6 +54,7 @@ export default function AcrylicAutoSettings() {
       {error && <div role="alert" style={{ marginBottom: 12 }}><b>{error}</b> <button type="button" className="btn btn-outline" disabled={busy} onClick={() => void refresh()}>Semak semula</button></div>}
       {!status && !error && <p role="status">Membaca tetapan sebenar...</p>}
       {status && <>
+        {status.openai_master_enabled===false&&<p role="status"><b>Penggunaan OpenAI dijeda oleh suis utama dalam OpenAI Control.</b> Pilihan worker ini disimpan.</p>}
         {!status.ready && <p role="status"><b>OFF semasa pemasangan dan pengesahan.</b> Butang ON dibuka selepas worker disahkan tersedia.</p>}
         {!status.can_manage && <p className="cell-sub">Owner/admin sahaja boleh ubah tetapan ini.</p>}
         <div className="kv-list">

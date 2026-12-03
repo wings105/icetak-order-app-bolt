@@ -1,6 +1,6 @@
 # OpenAI Control
 
-Status: backend production observations and controlled desktop/mobile component workflows verified; hosted signed-in owner acceptance remains separate.
+Status: runtime controls deployed; native persistence and controlled desktop/mobile switch workflows verified. Hosted signed-in owner acceptance remains separate.
 
 Admin V2 route: `/?admin=v2&view=openai`. Navigation, lazy page and permissions live in `icetak-admin/`.
 
@@ -23,13 +23,21 @@ No OpenAI credentials are added or copied. System/developer instructions and ima
 
 | Project | Function | Deployed observer version |
 | --- | --- | --- |
-| Order | clickup-order-brief | 130 |
-| Order | acrylic-auto-image | 10 |
-| Order | qrpay-ai-order-bridge | 36 |
-| Order | order-draft-trigger | 5 |
-| Order | render-template-ai | 6 |
-| Order | ai-qc | 6 |
-| Inbox | order-draft-trigger | 16 |
+| Order | clickup-order-brief | 131 |
+| Order | acrylic-auto-image | 11 |
+| Order | qrpay-ai-order-bridge | 37 |
+| Order | order-draft-trigger | 6 |
+| Order | render-template-ai | 7 |
+| Order | ai-qc | 7 |
+| Inbox | order-draft-trigger | 17 |
+
+## Usage switches
+
+The default ON / OFF tab has a master switch and seven function switches. The master pauses new OpenAI work while preserving every function's desired setting. Turning it back on resumes only functions whose own switch is ON and whose original readiness/automation conditions permit work. The acrylic switch reads and changes the same native setting as Auto Generate Acrylic in Settings; changes from either screen enter the common audit history.
+
+Private settings and append-only control events are owned by Order System. Active-admin RPC writes use expected state/version, a request UUID and transaction locks. Stale writes fail; retries do not overwrite a newer choice or create a duplicate audit event. Existing desired states were preserved at rollout.
+
+Workers check access before claiming new work, then check again immediately before each billable provider request. Access is not cached as ON. Missing/unavailable control reads fail closed. Requests already sent to OpenAI can still finish and incur charges. Blocked requests create no fabricated provider-usage record. The Inbox checks its own central switch through the existing authenticated bridge; fallback extraction also checks the Inbox and bridge switches. Rules-only bridge actions remain available.
 
 The shared observer preserves the original request, response, exceptions, model and retries. It records IDs, endpoint, actual/requested model, token usage, duration, status/error code and a prompt-content version asynchronously. It does not introduce a model call or a customer send. Free `/models` checks are excluded. Telemetry failure does not retry an OpenAI operation.
 
@@ -45,4 +53,7 @@ Module defaults are reviewed source facts, not claims about unobserved environme
 - Actual component exercised with an isolated synthetic RPC adapter in managed Chromium at desktop and phone widths: prompts/modal, credit, note, rate, log tabs, exactly three saves, no document overflow. Screenshots inspected. Production credentials were not injected into the fixture.
 - Actual scheduled AutoBrief calls persisted successful model/usage/prompt records after deployment; no paid test generation or manual customer send was triggered.
 - Root storefront/Inbox builds and standalone Admin TypeScript pass. The existing chart total type accepts the nullable totals already allowed by its data model; runtime rendering is unchanged.
-- Security advisor readback contains no `openai_control` issue. Hosted owner authentication and save acceptance remain to be observed.
+- Switch suite: 12 transport/actual-handler checks plus native transactional persistence, master/module isolation, acrylic synchronization/audit, retry/CAS and ACL checks pass. Database mutations were rolled back; live selections remained unchanged.
+- Actual switch component at 1440px and 390px passed 12 interaction assertions each, including duplicate clicks, failed saves, independent choices, master restoration and audit history. Screenshots were inspected; no page overflow.
+- Seven deployed sources match tested packages byte for byte, with existing JWT settings preserved. No paid test generation or customer send was triggered.
+- The security advisor flags the existing authenticated SECURITY DEFINER admin facade. This is intentional: it verifies an active privileged admin before accessing private records, fixes its search path and denies anonymous execution. Native non-admin/direct-write/service-RPC ACL tests pass. Hosted owner authentication and save acceptance remain to be observed.
