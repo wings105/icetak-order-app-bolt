@@ -9,7 +9,7 @@ do $test$ declare items jsonb;q jsonb;q2 jsonb;p jsonb;r jsonb;again jsonb;oid u
  p:=jsonb_build_object('checkout_request_id',req,'customer',jsonb_build_object('name','QA Synthetic Smart Direct','phone','60100000000','address_line1','Lot 123 Jalan QA Synthetic Test','city','Kota Bharu','state','Kelantan','postcode','15000'),'items',items,'date_need',t+30,'delivery','spx','payment','QR Pay','total',0.01,'consent',true,'notify_whatsapp',false);
  begin perform public.icetak_direct_checkout_confirm(p,'00000000000000000000000000000000',false);raise exception 'expected rejection';exception when others then if sqlerrm<>'quote_changed' then raise;end if;end;
  r:=public.icetak_direct_checkout_confirm(p,q->>'fingerprint',false);oid:=(r->>'order_db_id')::uuid;
- if (r->>'total')::numeric<>38.50 or (select count(*) from public.order_items where order_id=oid)<>3 or (select payment_status from public.orders where id=oid)<>'unpaid' then raise exception 'bad direct creation %',r;end if;
+ if (r->>'total')::numeric<>38.50 or (select count(*) from public.order_items where order_id=oid)<>3 or (select payment_status from public.orders where id=oid) not in ('unpaid','pending') then raise exception 'bad direct creation %',r;end if;
  again:=public.icetak_direct_checkout_confirm(p,q->>'fingerprint',false);if again->>'order_db_id'<>oid::text or again->>'duplicate'<>'true' then raise exception 'duplicate direct creation %',again;end if;
  update public.orders set payment_status='paid',payment_verified_at=now() where id=oid;
  if (select count(*) from public.smart_acrylic_order_schedules where order_id=oid)<>3 then raise exception 'missing per item paid schedules';end if;

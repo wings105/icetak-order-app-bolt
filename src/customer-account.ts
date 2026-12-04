@@ -1,6 +1,6 @@
 import { supabase } from './appdeploy-client';
 import './customer-account.css';
-import {mountProductEta,fetchProductEta,productEtaHtml} from './smart-product-eta';
+import {mountDirectQuote,fetchDirectQuote,productEtaHtml,quoteMoney,quoteAckHtml,noDateSelected,smartRequestId,type DirectQuote} from './smart-product-eta';
 
 type Address = {
   id: string;
@@ -310,7 +310,7 @@ function enhanceCheckout() {
   }
   const etaCart=JSON.parse(localStorage.getItem('cart')||'[]') as CartItem[];
   const etaDate=main.querySelector<HTMLInputElement>('#date')?.value||'';
-  mountProductEta(main.querySelector<HTMLElement>('[data-product-eta]'),etaCart,shipping,selectedAddress()||null,etaDate);
+  mountDirectQuote(main.querySelector<HTMLElement>('[data-product-eta]'),etaCart,shipping,selectedAddress()||null,noDateSelected()?'':etaDate);
   if (!main.querySelector('[data-ca-checkout-profile]')) {
     const profile = document.createElement('button');
     profile.type = 'button';
@@ -341,31 +341,30 @@ async function beginLoggedCheckout() {
   const address = selectedAddress();
   if (shipping !== 'pickup' && !address) { toast('Tambah atau sahkan delivery address dahulu', true); await openAddressSelector(); return; }
   const date = document.querySelector<HTMLInputElement>('#date')?.value || sessionStorage.getItem('need_date') || '';
-  if (!date) { toast('Pilih Date dahulu', true); document.querySelector<HTMLInputElement>('#date')?.focus(); return; }
+  if (!date&&(shipping==='pickup'||!noDateSelected())) { toast('Pilih tarikh atau Tiada tarikh khusus', true); document.querySelector<HTMLInputElement>('#date')?.focus(); return; }
   const payment = shipping === 'pickup' ? document.querySelector<HTMLButtonElement>('.pay-option.active[data-p]')?.dataset.p || 'QR Pay' : 'QR Pay';
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
   const total = subtotal + (SHIPPING[shipping] || 0);
-  let etaHtml='';if(shipping!=='pickup'){try{etaHtml='<section>'+productEtaHtml(await fetchProductEta(cart,shipping,address||null,date))+'</section>'}catch{etaHtml='<p class="smart-eta-note">Anggaran sementara tidak tersedia.</p>'}}
-  const itemHtml = cart.map((item) => `<article><div><b>${item.qty}× ${esc(item.title)}</b><span>${esc(item.size)} • ${esc(item.style)}</span></div><strong>${money(item.price * item.qty)}</strong></article>`).join('');
+  let quote:DirectQuote|null=null,etaHtml='';if(shipping!=='pickup'){try{quote=await fetchDirectQuote(cart,shipping,address||null,noDateSelected()?'':date);if(!quote.canConfirm){toast(quote.risk==='late'?'Dijangka tidak sempat. Tukar tarikh atau courier.':'Semak alamat penghantaran.',true);return}etaHtml='<section>'+productEtaHtml(quote)+quoteAckHtml(quote)+'</section>'}catch{toast('Harga dan anggaran tidak tersedia. Cuba semula.',true);return}}
+  const itemHtml = cart.map((item,n) => `<article><div><b>${item.qty}× ${esc(item.title)}</b><span>${esc(item.size)} • ${esc(item.style)}</span></div><strong>${quote?quoteMoney(Math.round((quote.items?.[n]?.unitPrice||0)*item.qty*100)):money(item.price * item.qty)}</strong></article>`).join('');
   const wrap = modal(`<button data-ca-close class="ca-x">×</button><h2>Review Order</h2><section class="ca-order-review">
     <div><span>Customer</span><b>${esc(current.customer.displayName)}</b></div>
     <div><span>WhatsApp</span><b>${esc(current.customer.phone)}</b></div>
-    <div><span>Date</span><b>${esc(date)}</b></div>
+    <div><span>Tarikh diperlukan</span><b>${esc(quote&&!quote.requiredDate?'Tiada tarikh khusus':date)}</b></div>
     <div><span>${shipping === 'pickup' ? 'Pickup' : 'Delivery'}</span><b>${shipping === 'pickup' ? 'Bandar Baru Pasir Puteh' : esc(address!.summary)}</b></div>
-    ${itemHtml}<div class="total"><span>Total</span><b>${money(total)}</b></div></section>
+    ${itemHtml}<div class="total"><span>Total</span><b>${quote?quoteMoney(quote.totalSen||0):money(total)}</b></div></section>
     ${etaHtml}<label class="ca-check ca-notify"><input type="checkbox" data-ca-notify checked><span>Terima notifikasi WhatsApp untuk status order</span></label>
     <button data-ca-confirm-checkout class="ca-primary">Confirm & Place Order</button><button data-ca-close class="ca-secondary">Back to Edit</button>`);
   wrap.querySelector<HTMLButtonElement>('[data-ca-confirm-checkout]')!.onclick = async () => {
     const button = wrap.querySelector<HTMLButtonElement>('[data-ca-confirm-checkout]')!;
+    const riskAck=Boolean(wrap.querySelector<HTMLInputElement>('[data-smart-risk-ack]')?.checked);if(quote?.requiresRiskAcknowledgement&&!riskAck){toast('Sila sahkan risiko kelewatan',true);return}
     button.disabled = true; button.textContent = 'Creating…';
     try {
-      const result = await rpc<Record<string, any>>('icetak_customer_checkout', {
-        p_value: sessionValue(),
-        p_payload: { items: cart, date_need: date, delivery: shipping, payment, total, address_id: shipping === 'pickup' ? null : address!.id, consent: true, notify_whatsapp: wrap.querySelector<HTMLInputElement>('[data-ca-notify]')!.checked },
-      });
+      const payload={items:cart,date_need:quote?(quote.requiredDate||null):date,delivery:shipping,payment,total:quote?(quote.totalSen||0)/100:total,address_id:shipping==='pickup'?null:address!.id,consent:true,notify_whatsapp:wrap.querySelector<HTMLInputElement>('[data-ca-notify]')!.checked};
+      const result=quote?await rpc<Record<string,any>>('icetak_direct_account_checkout_confirm',{p_value:sessionValue(),p_payload:{...payload,checkout_request_id:await smartRequestId({...payload,total:undefined,account:current.customer.id})},p_fingerprint:quote.fingerprint,p_risk_ack:riskAck}):await rpc<Record<string,any>>('icetak_customer_checkout',{p_value:sessionValue(),p_payload:payload});
       localStorage.setItem('customer_token', String(result.customer_token || current.customer.customerToken));
       localStorage.setItem('cart', '[]');
-      sessionStorage.removeItem('need_date');
+      sessionStorage.removeItem('need_date');sessionStorage.removeItem('smart_no_date');sessionStorage.removeItem('smart_direct_request');
       wrap.remove();
       showOrderCreated(result, payment, current.customer.phone);
     } catch (error) { button.disabled = false; button.textContent = 'Confirm & Place Order'; toast(error instanceof Error ? error.message : 'Order gagal disimpan', true); }

@@ -2,7 +2,7 @@
 import {supabase} from './appdeploy-client';
 import './smart-product-eta.css';
 
-type EtaItem={k?:string;product_type?:string;process?:string;review?:string;review_required?:boolean};
+export type EtaItem={k?:string;product_type?:string;process?:string;review?:string;review_required?:boolean};
 type Address={state?:string;postcode?:string}|null;
 export type ProductEta={status:string;paymentDate?:string;requiredDate?:string;dispatchStart?:string;dispatchEnd?:string;arrivalStart?:string;arrivalEnd?:string;risk?:string;waitingReview?:boolean;transitDays?:number[]};
 const safe=(s:unknown)=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c));
@@ -31,4 +31,40 @@ export function mountProductEta(host:HTMLElement|null,items:EtaItem[],delivery:s
  const request={key};slots.set(host,request);
  host.innerHTML='<b>Anggaran jadual tempahan</b><p class="smart-eta-note">Mengira anggaran…</p>';
  void fetchProductEta(items,delivery,address,date).then(q=>{if(slots.get(host)===request&&host.isConnected)host.innerHTML='<b>Anggaran jadual tempahan</b>'+productEtaHtml(q);}).catch(()=>{if(slots.get(host)===request&&host.isConnected)host.innerHTML='<b>Anggaran jadual tempahan</b><p class="smart-eta-note">Anggaran sementara tidak tersedia.</p>';});
+}
+
+export type DirectQuote=ProductEta&{fingerprint?:string;canConfirm?:boolean;requiresRiskAcknowledgement?:boolean;totalSen?:number;subtotalSen?:number;items?:{unitPrice:number;process:string;qty:number;catalogFixed:boolean}[]};
+export async function fetchDirectQuote(items:EtaItem[],delivery:string,address:Address,date:string):Promise<DirectQuote>{
+ if(!address?.postcode||!address?.state)return {status:'unknown_address'};
+ const {data,error}=await supabase.rpc('icetak_direct_checkout_quote' as any,{p_items:items,p_delivery:delivery,p_state:address.state,p_postcode:address.postcode,p_date:date||null} as any);
+ if(error)throw new Error(error.message);
+ return data as DirectQuote;
+}
+export const quoteMoney=(sen:number)=>'RM'+(sen/100).toFixed(2);
+export const processText=(p?:string)=>p==='Urgent'?'Proses Segera (Urgent)':'Proses Biasa (Pre-order)';
+export const quoteAckHtml=(q:DirectQuote|null)=>q?.requiresRiskAcknowledgement?'<label class="smart-eta-note"><input type="checkbox" data-smart-risk-ack> Saya faham risiko barang sampai lewat.</label>':'';
+export const noDateSelected=()=>Boolean(document.querySelector<HTMLInputElement>('#smartNoDate')?.checked);
+const directSlots=new WeakMap<HTMLElement,{key:string}>();
+export function mountDirectQuote(host:HTMLElement|null,items:EtaItem[],delivery:string,address:Address,date:string){
+ if(!host)return;if(delivery==='pickup'||!items.length){host.hidden=true;directSlots.delete(host);return;}host.hidden=false;
+ const key=JSON.stringify([items,delivery,address?.state,address?.postcode,date]);
+ if(directSlots.get(host)?.key===key)return;
+ const request={key};directSlots.set(host,request);
+ const root=host.closest('main.checkout');
+ const put=(el:Element|null,s:string)=>{if(el&&el.textContent!==s)el.textContent=s};
+ const invalidate=()=>{root?.querySelectorAll('[data-smart-item-price],[data-smart-subtotal],[data-smart-total]').forEach(el=>put(el,'—'));put(document.querySelector('[data-smart-place-total]'),'—')};
+ invalidate();host.innerHTML='<b>Anggaran jadual tempahan</b><p class="smart-eta-note">Mengira harga dan anggaran…</p>';
+ void fetchDirectQuote(items,delivery,address,date).then(q=>{
+  if(directSlots.get(host)!==request||!host.isConnected)return;
+  host.innerHTML='<b>Anggaran jadual tempahan</b>'+productEtaHtml(q);
+  if(q.status!=='ok'||!q.items)return;
+  root?.querySelectorAll('.checkout-item').forEach((el,i)=>{const row=q.items?.[i];if(!row)return;put(el.querySelector('[data-smart-item-price]'),quoteMoney(Math.round(row.unitPrice*100)));put(el.querySelector('[data-smart-item-process]'),processText(row.process)+(row.catalogFixed?' · Harga katalog':''))});
+  put(root?.querySelector('[data-smart-subtotal]')||null,quoteMoney(q.subtotalSen||0));put(root?.querySelector('[data-smart-total]')||null,quoteMoney(q.totalSen||0));put(document.querySelector('[data-smart-place-total]'),quoteMoney(q.totalSen||0));
+ }).catch(()=>{if(directSlots.get(host)===request&&host.isConnected)host.innerHTML='<b>Anggaran jadual tempahan</b><p class="smart-eta-note">Harga dan anggaran sementara tidak tersedia. Sila semak semula sebelum meneruskan.</p>';});
+}
+export async function smartRequestId(payload:Record<string,unknown>){
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(payload))))).map(x=>x.toString(16).padStart(2,'0')).join('');
+ let old:{hash:string;id:string}|null=null;try{old=JSON.parse(sessionStorage.getItem('smart_direct_request')||'null')}catch{}
+ if(!old||old.hash!==hash){old={hash,id:crypto.randomUUID()};sessionStorage.setItem('smart_direct_request',JSON.stringify(old))}
+ return old.id;
 }
