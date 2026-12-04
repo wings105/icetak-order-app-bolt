@@ -12,7 +12,7 @@
     "check:stock-admin": "node scripts/check-stock-admin.mjs",
     "check:whatsapp-optout": "node scripts/check-whatsapp-order-optout-guards.mjs",
     "check:order-id-forward": "node scripts/check-whatsapp-order-id-forward.mjs",
-    "build": "npm run check:admin-v2 && node scripts/generate-roadmap-releases.mjs && vite build",
+    "build": "npm run check:smart-scheduling && npm run check:admin-v2 && node scripts/generate-roadmap-releases.mjs && vite build",
     "preview": "vite preview",
     "check:ai-dashboard": "node --experimental-strip-types scripts/check-ai-dashboard.mjs",
     "build:inbox": "npm --prefix apps/inbox ci --include=dev && npm --prefix apps/inbox run build",
@@ -26,7 +26,8 @@
     "check:inbox-clickup": "node --experimental-strip-types scripts/check-inbox-clickup.mjs",
     "check:conversation-lifecycle": "node --experimental-strip-types scripts/check-conversation-lifecycle.mjs",
     "check:task-station": "node --experimental-strip-types scripts/check-task-station.mjs",
-    "check:acrylic-actions": "node --experimental-strip-types scripts/check-acrylic-actions.mjs"
+    "check:acrylic-actions": "node --experimental-strip-types scripts/check-acrylic-actions.mjs",
+    "check:smart-scheduling": "node scripts/check-smart-order-scheduling.mjs && node scripts/check-smart-draft-quote.mjs && node scripts/check-smart-checkout.mjs"
   },
   "dependencies": {
     "@cloudflare/puppeteer": "1.4.0",
