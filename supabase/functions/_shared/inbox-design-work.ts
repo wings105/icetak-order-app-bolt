@@ -1,4 +1,4 @@
-export type DesignStage = 'needs_design' | 'review' | 'done' | 'unknown';
+export type DesignStage = 'needs_design' | 'ai_design' | 'review' | 'done' | 'unknown';
 export type DesignFilter = 'all' | DesignStage;
 export interface DesignTask {
   id: string;
@@ -21,7 +21,9 @@ export function designTaskStage(status: unknown, reviewStatus?: unknown): Design
   const value = clean(status).toLowerCase().replace(/\s+/g, ' ');
   // Printing/completion wins over stale review flags; it is already past design.
   if (/printing/.test(value) || ['print alamat', 'ready stock', 'edible print ready stock', 'complete', 'completed', 'done', 'closed', 'cancelled', 'canceled', 'archived'].includes(value)) return 'done';
-  if (/^(new custom|design editing\s*-\s*topper|design edible image|acrylic|wafer paper)$/.test(value)) return 'needs_design';
+  if (/^(new custom|design editing\s*-\s*topper|design edible image|acrylic|wafer paper)$/.test(value)) {
+    return clean(reviewStatus) === 'Ai designed gpt' ? 'ai_design' : 'needs_design';
+  }
   if (value === 'review') {
     const review = clean(reviewStatus).toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
     return /^(edit requested|request edit|edit|rejected|reject|changes requested|revision requested|minta edit|ubah design)$/.test(review) ? 'needs_design' : 'review';
@@ -29,8 +31,14 @@ export function designTaskStage(status: unknown, reviewStatus?: unknown): Design
   return 'unknown';
 }
 
+function countDesignWork(tasks: DesignTask[]): DesignWork {
+  const counts: Record<DesignStage, number> = { needs_design: 0, ai_design: 0, review: 0, done: 0, unknown: 0 };
+  for (const task of tasks) counts[task.stage]++;
+  const stage = counts.needs_design ? 'needs_design' : !tasks.length || counts.unknown ? 'unknown' : counts.review ? 'review' : counts.ai_design ? 'ai_design' : 'done';
+  return { version: 1, stage, counts, tasks };
+}
+
 export function summarizeDesignWork(input: unknown): DesignWork {
-  const counts: Record<DesignStage, number> = { needs_design: 0, review: 0, done: 0, unknown: 0 };
   const unique = new Map<string, DesignTask>();
   for (const value of Array.isArray(input) ? input : []) {
     if (!value || typeof value !== 'object') continue;
@@ -46,15 +54,15 @@ export function summarizeDesignWork(input: unknown): DesignWork {
     const prior = unique.get(id);
     if (!prior || (task.updated_at ?? task.observed_at ?? '') >= (prior.updated_at ?? prior.observed_at ?? '')) unique.set(id, task);
   }
-  const tasks = [...unique.values()].sort((a, b) => a.id.localeCompare(b.id));
-  for (const task of tasks) counts[task.stage]++;
-  const stage = counts.needs_design ? 'needs_design' : !tasks.length || counts.unknown ? 'unknown' : counts.review ? 'review' : 'done';
-  return { version: 1, stage, counts, tasks };
+  return countDesignWork([...unique.values()].sort((a, b) => a.id.localeCompare(b.id)));
 }
 
 export function getDesignWork(metadata?: Record<string, unknown> | null): DesignWork | null {
   const work = metadata?.design_work as DesignWork | undefined;
-  return work?.version === 1 && Array.isArray(work.tasks) && ['needs_design', 'review', 'done', 'unknown'].includes(work.stage) ? work : null;
+  if (work?.version !== 1 || !Array.isArray(work.tasks) || !['needs_design', 'ai_design', 'review', 'done', 'unknown'].includes(work.stage)) return null;
+  // Existing Inbox sync versions retain the review marker even if they still count it as needs_design.
+  if (work.stage !== 'needs_design' || !work.tasks.some(task => task.stage === 'needs_design' && task.review_status === 'Ai designed gpt')) return work;
+  return countDesignWork(work.tasks.map(task => task.stage === 'needs_design' && task.review_status === 'Ai designed gpt' ? { ...task, stage: 'ai_design' } : task));
 }
 export function orderDesignStage(order: { metadata?: Record<string, unknown> | null }): DesignStage {
   return getDesignWork(order.metadata)?.stage ?? 'unknown';
