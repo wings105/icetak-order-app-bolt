@@ -10,4 +10,6 @@ console.log('PASS all-product ETA integration anchors and draft script syntax');
 assert.ok(main.includes('icetak_direct_checkout_confirm')&&account.includes('icetak_direct_account_checkout_confirm'));
 
 assert.ok(html.includes('\n.smart-timeline{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))')&&!html.includes('\\n.smart-timeline'));
-assert.ok(html.includes('etaLateActions')&&html.includes('fixedBlocks')&&edge.includes('fixed_eta_deadline')&&edge.includes('fixed_eta_risk'));
+assert.ok(html.includes('etaLateActions')&&html.includes('fixedBlocks')&&edge.includes("['risk','late'].includes(eta.risk)")&&edge.includes('fixed_eta_risk'));
+
+assert.ok(html.includes("api('courier_quotes'")&&html.includes('etaConfirmRisk')&&main.includes('data-courier-eta'));
