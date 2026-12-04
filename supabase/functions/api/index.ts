@@ -119,7 +119,7 @@ async function shapeOrder(order: any) {
     db(`order_items?order_id=eq.${order.id}&order=updated_at.asc`).catch(() => []),
     db(`production_components?order_id=eq.${order.id}&order=updated_at.asc`).catch(() => []),
     db(`shipments?order_id=eq.${order.id}&order=updated_at.desc&limit=1`).catch(() => []),
-    order.source==='draft_engine' ? db(`smart_acrylic_order_schedules?order_id=eq.${order.id}&select=item_id,current_schedule`).catch(()=>[]) : Promise.resolve([]),
+    ['draft_engine','customer','customer_portal'].includes(order.source) ? db(`smart_acrylic_order_schedules?order_id=eq.${order.id}&select=item_id,current_schedule`).catch(()=>[]) : Promise.resolve([]),
   ]);
   const byItem: Record<string, any[]> = {};
   for (const component of components || []) {
@@ -172,7 +172,7 @@ async function shapeOrder(order: any) {
   });
   const smartRows=(schedules||[]).map((r:any)=>r.current_schedule).filter((q:any)=>q?.selected?.dispatchStart&&q?.selected?.arrivalEnd);
   const last=(field:string)=>smartRows.map((q:any)=>String(q.selected[field]||'')).sort().at(-1)||'';
-  const estimatedSchedule=smartRows.length&&smartRows.length===shapedItems.length?{process:smartRows[0].selected.service==='express'?'Proses Segera (Urgent)':'Proses Biasa (Pre-order)',requiredDate:smartRows[0].requiredDate||null,dispatchStart:last('dispatchStart'),dispatchEnd:last('dispatchEnd'),arrivalStart:last('arrivalStart'),arrivalEnd:last('arrivalEnd'),waitingReview:smartRows.some((q:any)=>q.waitingReview),risk:smartRows[0].requiredDate?(last('arrivalEnd')<=smartRows[0].requiredDate?'safe':last('arrivalStart')<=smartRows[0].requiredDate?'risk':'late'):'no_deadline'}:null;
+  const estimatedSchedule=smartRows.length&&smartRows.length===shapedItems.length?{process:smartRows.some((q:any)=>q.selected.service==='express')&&smartRows.some((q:any)=>q.selected.service!=='express')?'Proses mengikut item':smartRows[0].selected.service==='express'?'Proses Segera (Urgent)':'Proses Biasa (Pre-order)',requiredDate:smartRows[0].requiredDate||null,dispatchStart:last('dispatchStart'),dispatchEnd:last('dispatchEnd'),arrivalStart:last('arrivalStart'),arrivalEnd:last('arrivalEnd'),waitingReview:smartRows.some((q:any)=>q.waitingReview),risk:smartRows[0].requiredDate?(last('arrivalEnd')<=smartRows[0].requiredDate?'safe':last('arrivalStart')<=smartRows[0].requiredDate?'risk':'late'):'no_deadline'}:null;
   const flat = shapedItems.flatMap((item: any) => item.components || []);
   const actions = flat.filter((component: any) => component.reviewRequired && component.workflow === 'Waiting Review').length;
   const payment = paymentLabel(order);

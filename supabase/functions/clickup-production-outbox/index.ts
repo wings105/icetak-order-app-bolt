@@ -461,11 +461,11 @@ async function prepareEvent(candidate: any, settingsValue: any, preview = false)
     const item = component.order_items || {};
     const locked=item.customization?.smart_schedule;
     let schedule:any=null;
-    if(component.component_type==='acrylic'&&order.source==='draft_engine'&&order.payment_status==='paid'&&locked&&['spx','jnt','ninja'].includes(text(order.delivery_method).toLowerCase())) {
+    if(['customer','customer_portal','draft_engine'].includes(order.source)&&order.payment_status==='paid'&&(locked||order.source!=='draft_engine')&&['spx','jnt','ninja'].includes(text(order.delivery_method).toLowerCase())) {
       const paidAt=text(payment?.paid_at||order.payment_verified_at||order.created_at);
       const current=await db.from('smart_acrylic_order_schedules').select('current_schedule').eq('item_id',item.id).maybeSingle();
       if(current.error)throw Error('smart_schedule_lookup:'+current.error.message);
-      schedule=current.data?.current_schedule||recalculateLockedSchedule(locked,paidAt,Boolean(component.review_required??item.review_required));
+      schedule=current.data?.current_schedule||(locked&&locked.schemaVersion!==2?recalculateLockedSchedule(locked,paidAt,Boolean(component.review_required??item.review_required)):null);
       if(schedule)item.customization={...item.customization,smart_schedule:schedule};
     }
     const spec = componentSpec(component, item);

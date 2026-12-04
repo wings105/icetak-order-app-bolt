@@ -1,7 +1,7 @@
 // @ts-nocheck
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { eligibleSmartDraft, buildSmartQuote, quoteFingerprint, smartRegion } from '../_shared/smart-draft-quote.mjs';
+import { eligibleSmartDraft, quoteFingerprint } from '../_shared/smart-draft-quote.mjs';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
@@ -213,19 +213,9 @@ async function smartQuote(draft: any, body: any) {
   const customer = allowedCustomer(body.customer || {});
   const delivery = text(body.delivery).toLowerCase();
   const date = body.required_date === null ? null : text(body.required_date);
-  const at = new Date().toISOString();
-  const today = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
-  const [calendar,setting] = await Promise.all([
-    db.from('print_desk_holidays').select('work_date').gte('work_date',today).limit(400),
-    db.rpc('icetak_smart_load_status')
-  ]);
-  if(calendar.error || setting.error) throw new Error('smart_calendar_unavailable');
-  const load = ['normal','busy','peak'].includes(setting.data?.load) ? setting.data.load : 'busy';
-  const holidays=(calendar.data||[]).map(x=>x.work_date);
-  const region=smartRegion(customer);
-  const eta=await db.rpc('icetak_smart_transit_range',{p_courier:delivery,p_state:customer.state||'',p_region:region});
-  if(eta.error)throw eta.error;
-  const schedule = {...buildSmartQuote(draft,{at,requiredDate:date,delivery,customer,holidays,load,transitDays:eta.data?.days||null}),holidays,etaSource:eta.data?.source||'fallback'};
+  const q=await db.rpc('icetak_smart_all_draft_plan',{p_work:draft.working_draft,p_delivery:delivery,p_state:customer.state||'',p_postcode:customer.postcode||'',p_date:date});
+  if(q.error)throw q.error;
+  const schedule=q.data;
   const priced = await db.rpc('icetak_smart_priced_work',{p_work:draft.working_draft,p_schedule:schedule});
   if(priced.error)throw priced.error;
   const work = {...priced.data,delivery,delivery_fee:schedule.selected.totalSen/100-schedule.selected.subtotalSen/100};
