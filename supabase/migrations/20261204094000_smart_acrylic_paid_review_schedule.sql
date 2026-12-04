@@ -57,15 +57,15 @@ grant execute on function public.icetak_smart_workday(date,jsonb,integer) to ser
 
 create or replace function public.icetak_smart_retime_schedule(p_locked jsonb,p_paid timestamptz,p_review boolean,p_approved timestamptz default null)
 returns jsonb language plpgsql stable set search_path=public,pg_temp as $$
-declare s jsonb:=p_locked->'selected'; localtime timestamp; day0 date; base date; a date; b date; e date; l date; need date; h jsonb; extra int; lo int; hi int; urgent boolean; waiting boolean; risk text;
+declare s jsonb:=p_locked->'selected'; v_local_time timestamp; day0 date; base date; a date; b date; e date; l date; need date; h jsonb; extra int; lo int; hi int; urgent boolean; waiting boolean; risk text;
 begin
  if p_paid is null or s->>'service' not in ('standard','express') or s->>'service' is null or p_locked->>'delivery' not in ('spx','jnt','ninja') or p_locked->>'region' not in ('west','east') then raise exception 'smart_invalid_locked_schedule';end if;
  if p_approved is not null and (not p_review or p_approved<p_paid) then raise exception 'smart_invalid_approval';end if;
  h:=coalesce(p_locked->'holidays','[]');
  lo:=(p_locked#>>'{transitDays,0}')::int;hi:=(p_locked#>>'{transitDays,1}')::int;
  if lo is null or hi is null or lo<1 or hi<lo or hi>60 then raise exception 'smart_invalid_transit';end if;
- localtime:=coalesce(p_approved,p_paid) at time zone 'Asia/Kuala_Lumpur';
- day0:=localtime::date; if localtime::time>=time '12:00' then day0:=day0+1;end if;
+ v_local_time:=coalesce(p_approved,p_paid) at time zone 'Asia/Kuala_Lumpur';
+ day0:=v_local_time::date; if v_local_time::time>=time '12:00' then day0:=day0+1;end if;
  base:=public.icetak_smart_workday(day0,h,0);
  extra:=case p_locked->>'load' when 'normal' then 0 when 'peak' then 2 else 1 end;
  urgent:=s->>'service'='express';waiting:=p_review and p_approved is null;
@@ -80,7 +80,7 @@ grant execute on function public.icetak_smart_retime_schedule(jsonb,timestamptz,
 
 create or replace function public.icetak_smart_schedule_on_item()
 returns trigger language plpgsql set search_path=public,pg_temp as $$
-declare o public.orders%rowtype;d public.qrpay_order_drafts%rowtype; locked jsonb; current jsonb; paid timestamptz;
+declare o public.orders%rowtype;d public.qrpay_order_drafts%rowtype; locked jsonb; v_current jsonb; paid timestamptz;
 begin
  locked:=new.customization->'smart_schedule';
  if locked is null or coalesce(new.k,new.product_type,'')<>'acrylic' then return new;end if;
@@ -91,8 +91,8 @@ begin
  select t.paid_at into paid from public.payment_transactions t where (d.transaction_id is not null and t.transaction_id=d.transaction_id) or (d.payment_session_id is not null and t.payment_session_id=d.payment_session_id) order by t.paid_at desc nulls last limit 1;
  if paid is null then select matched_at into paid from public.payment_sessions where id=d.payment_session_id;end if;
  paid:=coalesce(paid,now());
- current:=public.icetak_smart_retime_schedule(locked,paid,new.review_required,null);
- insert into public.smart_acrylic_order_schedules(item_id,order_id,locked_schedule,current_schedule,payment_at,initial_due_date) values(new.id,new.order_id,locked,current,paid,(current#>>'{selected,productionDueDate}')::date) on conflict(item_id) do nothing;
+ v_current:=public.icetak_smart_retime_schedule(locked,paid,new.review_required,null);
+ insert into public.smart_acrylic_order_schedules(item_id,order_id,locked_schedule,current_schedule,payment_at,initial_due_date) values(new.id,new.order_id,locked,v_current,paid,(v_current#>>'{selected,productionDueDate}')::date) on conflict(item_id) do nothing;
  return new;
 end $$;
 revoke all on function public.icetak_smart_schedule_on_item() from public,anon,authenticated;
@@ -102,7 +102,7 @@ create trigger zz_smart_acrylic_schedule_on_item after insert on public.order_it
 
 create or replace function public.icetak_smart_schedule_on_approval()
 returns trigger language plpgsql set search_path=public,pg_temp as $$
-declare s public.smart_acrylic_order_schedules%rowtype; c public.production_components%rowtype; current jsonb; target bigint; expected bigint; approval timestamptz:=now(); o public.orders%rowtype;
+declare s public.smart_acrylic_order_schedules%rowtype; c public.production_components%rowtype; v_current jsonb; target bigint; expected bigint; approval timestamptz:=now(); o public.orders%rowtype;
 begin
  if new.review_required is not true or lower(coalesce(new.review_status,''))<>'approved' or lower(coalesce(old.review_status,''))='approved' then return new;end if;
  select * into s from public.smart_acrylic_order_schedules where item_id=new.order_item_id for update;
@@ -110,9 +110,9 @@ begin
  select * into o from public.orders where id=s.order_id;
  if o.payment_status<>'paid' or coalesce(o.fulfillment_stage,'') in ('shipped','delivered','completed','cancelled','collected') or lower(coalesce(o.status,''))~'cancel|delivered|shipped|completed' then return new;end if;
  if exists(select 1 from public.production_components p where p.order_item_id=s.item_id and p.review_required and lower(coalesce(p.review_status,''))<>'approved') then return new;end if;
- current:=public.icetak_smart_retime_schedule(s.locked_schedule,s.payment_at,true,greatest(approval,s.payment_at));
- target:=round(extract(epoch from ((current#>>'{selected,productionDueDate}')::date+time '12:00') at time zone 'Asia/Kuala_Lumpur')*1000)::bigint;
- update public.smart_acrylic_order_schedules set current_schedule=current,approval_at=approval,revision=s.revision+1,updated_at=now() where item_id=s.item_id;
+ v_current:=public.icetak_smart_retime_schedule(s.locked_schedule,s.payment_at,true,greatest(approval,s.payment_at));
+ target:=round(extract(epoch from ((v_current#>>'{selected,productionDueDate}')::date+time '12:00') at time zone 'Asia/Kuala_Lumpur')*1000)::bigint;
+ update public.smart_acrylic_order_schedules set current_schedule=v_current,approval_at=approval,revision=s.revision+1,updated_at=now() where item_id=s.item_id;
  for c in select * from public.production_components where order_item_id=s.item_id and nullif(clickup_task_id,'') is not null and lower(coalesce(clickup_status,'')) not in ('complete','completed','closed') loop
  select target_due_ms into expected from public.smart_acrylic_due_updates where component_id=c.id and state='done' order by revision desc limit 1;
  expected:=coalesce(expected,round(extract(epoch from (s.initial_due_date+time '12:00') at time zone 'Asia/Kuala_Lumpur')*1000)::bigint);
