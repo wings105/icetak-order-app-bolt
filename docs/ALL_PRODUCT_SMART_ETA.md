@@ -8,3 +8,6 @@ Generalized automatic draft pricing for all eligible Quick Order products and mi
 
 ## Direct web authoritative checkout
 Guest and authenticated website courier checkout now calculate per-item process and price on the server. Native SKU prices remain canonical, generic Quick Order types use the existing price matrix, printed stays Pre-order, mixed cart follows slowest item. Quote fingerprint is checked before order creation, and a request receipt prevents duplicate orders. Paid direct orders created via the new wrapper get per-item due dates. Optional no deadline and explicit risk acknowledgement are supported in the new courier UI. Pickup unaffected. Controlled SQL rollback tests passed for synthetic direct creation, stale quote, ignored browser price, duplicate request, no deadline, paid item schedule creation and ACL. Native catalog and authenticated browser actual journey remain to be verified.
+
+## Shared production load
+Production backend deployed: all products read one cached Normal/Busy/Peak load from distinct ClickUp production tasks due today/overdue/URGENT; known unpaid tasks and print-batch jobs excluded. Same configurable shared capacity, initially 30 tasks/day. Incomplete snapshots fallback Busy. Actual customer browser/payment/ClickUp provider journey remains unverified.
