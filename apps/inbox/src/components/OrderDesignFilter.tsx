@@ -1,7 +1,7 @@
 import type { DesignFilter } from '../../../../supabase/functions/_shared/inbox-design-work.ts';
 
 export const DESIGN_FILTERS: ReadonlyArray<readonly [DesignFilter, string]> = [
-  ['needs_design', 'Belum Design'], ['done', 'Printing / Siap'], ['review', 'Tunggu Review'],
+  ['needs_design', 'Belum Design'], ['ai_design', 'AI Design'], ['done', 'Printing / Siap'], ['review', 'Tunggu Review'],
   ['unknown', 'Perlu Semakan'], ['all', 'Semua Status ClickUp'],
 ];
 
