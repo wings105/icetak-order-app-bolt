@@ -1,9 +1,10 @@
 import { supabase } from './supabase';
 export interface ClickUpTask { id: string; title: string; status: string; url: string | null }
-export interface ClickUpAttachment { id: string; url: string; name?: string }
+export interface ClickUpAttachment { id: string; url: string; name?: string; preview_url?: string; ai_generated?: boolean }
 export interface ClickUpResult {
  ok: boolean; readonly_reason?: string; configured?: boolean; can_edit?: boolean; tasks?: ClickUpTask[]; status?: string; updated_at?: string;
  statuses?: Array<{ status: string; color: string }>; attachments?: ClickUpAttachment[];
+ review_customer?: { available: boolean; name: string | null; color: string | null };
  attachment?: ClickUpAttachment | null; verified?: boolean; synced?: boolean; request_id?: string; uncertain?: boolean; can_resume?: boolean;
  history?: Array<{ request_id: string; task_id: string; kind: string; state: string; created_at: string; result: { attachment?: ClickUpAttachment; status?: string } }>;
 }
