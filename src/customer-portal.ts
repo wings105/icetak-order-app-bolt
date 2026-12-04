@@ -51,6 +51,7 @@ type Order = {
   tab: HistoryTab;
   dateNeed: string;
   dateNeedRaw?: string;
+  estimatedSchedule?: {process:string;requiredDate:string|null;dispatchStart:string;dispatchEnd:string;arrivalStart:string;arrivalEnd:string;waitingReview:boolean;risk:string}|null;
   created: string;
   total: number;
   merchandiseSubtotal?: number;
@@ -398,6 +399,12 @@ function openPodPopup(pod: NonNullable<Shipment['pods']>[number], trigger: HTMLE
   dialog.showModal();
 }
 
+function renderEstimatedSchedule(s:NonNullable<Order['estimatedSchedule']>) {
+  const fmt=(d:string)=>/^\d{4}-\d{2}-\d{2}$/.test(d)?new Date(d+'T12:00:00+08:00').toLocaleDateString('ms-MY',{day:'numeric',month:'short',timeZone:'Asia/Kuala_Lumpur'}):'—';
+  const range=(a:string,b:string)=>a===b?fmt(a):fmt(a)+' – '+fmt(b);
+  const status=s.risk==='safe'?'Dijangka sempat':s.risk==='risk'?'Ada risiko kelewatan':s.risk==='late'?'Dijangka tidak sempat':'Tiada tarikh khusus';
+  return `<section class="cp-section cp-schedule"><b>Anggaran jadual tempahan</b><p>${escapeHtml(s.process)}</p><div class="cp-schedule-grid"><div><span>📦</span><small>Anggaran pos</small><b>${escapeHtml(range(s.dispatchStart,s.dispatchEnd))}</b></div><div><span>🚚</span><small>Anggaran sampai</small><b>${escapeHtml(range(s.arrivalStart,s.arrivalEnd))}</b></div><div><span>📅</span><small>Tarikh diperlukan</small><b>${escapeHtml(s.requiredDate?fmt(s.requiredDate):'Tiada tarikh khusus')}</b></div></div><p>${escapeHtml(status)}</p>${s.waitingReview?'<p>Jadual akan dikemas kini selepas pengesahan design.</p>':''}<small>Tarikh ialah anggaran, bukan jaminan. Proses segera ialah keutamaan penyediaan, bukan penghantaran ekspres.</small></section>`;
+}
 function renderOrder(main: HTMLElement, order: Order) {
   const components = order.items.flatMap((item) => item.components || []);
   const progresses = components.map((component) => componentIndex(component, order.delivery) / Math.max(1, componentSteps(component, order.delivery).length - 1));
@@ -416,6 +423,7 @@ function renderOrder(main: HTMLElement, order: Order) {
       </div>
       <span class="cp-status ${statusTone(order.status)}">${escapeHtml(order.status)}</span>
     </section>
+    ${order.estimatedSchedule ? renderEstimatedSchedule(order.estimatedSchedule) : ''}
     <section class="cp-section cp-overall">
       <div><b>Overall Progress</b><span>${overall}% • ${components.length} proses</span></div>
       <div class="cp-overall-bar"><i style="width:${overall}%"></i></div>
