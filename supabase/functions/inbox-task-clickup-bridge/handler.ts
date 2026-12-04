@@ -1,7 +1,27 @@
 import { actions, digest, https, inspectDesign, messages, readDesignRequest, roles, taskId, uuid, type Data } from '../_shared/inbox-clickup-contract.ts';
+import { clickUpAssetUrl, reviewField, taskAttachments } from '../task-clickup/panel.ts';
 const out = (body: Data, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 const attachmentDto = (a: Data) => a?.id && https(a.url) ? { id: String(a.id), url: https(a.url), name: String(a.title || a.name || '').slice(0, 180) } : null;
 const sourceKind = (channel: string) => channel === 'shopee' ? 'shopee' : 'icetak';
+function designDetails(task: Data) {
+ const review = reviewField(task);
+ const selected = review.options.find((option: Data) => option.id === review.value);
+ const previewById = new Map(taskAttachments({ attachments: task.attachments }).map(asset => [asset.id, asset]));
+ const attachments = [];
+ for (const raw of [...(task.attachments || [])].reverse()) {
+  const attachment = attachmentDto(raw);
+  if (!attachment) continue;
+  const preview = previewById.get(attachment.id);
+  const aiGenerated = attachment.name.toLowerCase() === `acrylic_ai_${task.id}.png`.toLowerCase();
+  attachments.push({ ...attachment, preview_url: preview?.is_image ? clickUpAssetUrl(raw.thumbnail_medium) || preview.thumbnail : undefined, ai_generated: aiGenerated });
+ }
+ // Keep a known AI artwork visible even after newer files are attached to its task.
+ attachments.sort((a, b) => Number(b.ai_generated) - Number(a.ai_generated));
+ return {
+  review_customer: { available: review.available, name: selected?.name || null, color: selected?.color || null },
+  attachments: attachments.slice(0, 5),
+ };
+}
 export function clickUpBridgeHandler(deps: {
  secret: () => Promise<string>;
  db: (path: string, body?: Data, method?: string) => Promise<any>;
@@ -61,7 +81,7 @@ export function clickUpBridgeHandler(deps: {
    if (b.action === 'options') {
     const [task, list] = await Promise.all([liveTask(token, b.task_id, false), provider(token, 'list/18375902')]);
     return out({ ok: true, configured: true, can_edit: canEdit && String(task.list?.id) === '18375902' && !task.archived, readonly_reason: String(task.list?.id) !== '18375902' || task.archived ? 'Task dipindahkan atau diarkibkan · paparan sahaja.' : undefined, task_id: task.id, status: task.status?.status, updated_at: String(task.date_updated),
-     statuses: (list.statuses || []).map((s: Data) => ({ status: s.status, color: s.color })), attachments: (task.attachments || []).slice(-5).map(attachmentDto).filter(Boolean) });
+     statuses: (list.statuses || []).map((s: Data) => ({ status: s.status, color: s.color })), ...designDetails(task) });
    }
    const readReceipt = async () => {
     const rs = await db(`inbox_clickup_actions?request_id=eq.${b.request_id}&actor_id=eq.${b.actor_id}&summary_id=eq.${b.summary_id}&canonical_id=eq.${b.canonical_id}&task_id=eq.${encodeURIComponent(b.task_id)}&limit=1`);
