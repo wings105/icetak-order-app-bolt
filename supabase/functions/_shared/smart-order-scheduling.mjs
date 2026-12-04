@@ -1,7 +1,7 @@
 // Pure quote calculator. Inputs must be resolved by trusted backend; no client prices.
 // Not wired to checkout, payment, or ClickUp yet.
 export function smartOrderSchedule(input) {
-  const {at, requiredDate=null, delivery, region, reviewRequired=false, approvedAt=null, load='normal', holidays=[], courierClosedDates=[], items, shippingFeeSen=0}=input;
+  const {at, requiredDate=null, delivery, region, reviewRequired=false, approvedAt=null, load='normal', holidays=[], courierClosedDates=[], items, shippingFeeSen=0, transitDays=null}=input;
   if(!['pickup','spx','jnt','ninja'].includes(delivery))throw Error('invalid_delivery');
   if(delivery!=='pickup'&&!['west','east','unknown'].includes(region))throw Error('invalid_region');
   if(!['normal','busy','peak'].includes(load))throw Error('invalid_load');
@@ -22,7 +22,8 @@ export function smartOrderSchedule(input) {
   const step=(d,n,open)=>{d=nextOpen(d,open);for(let i=0;i<n;i++)d=nextOpen(add(d,1),open);return d};
   const base=nextOpen(effective.hour>=12?add(effective.day,1):effective.day,shopOpen);
   const extra={normal:0,busy:1,peak:2}[load],waitingReview=reviewRequired&&!approvedAt;
-  const transit=delivery==='pickup'?[0,0]:region==='west'?(delivery==='jnt'?[1,2]:[1,3]):region==='east'?[5,10]:null;
+  if(transitDays!==null&&(!Array.isArray(transitDays)||transitDays.length!==2||transitDays.some(x=>!Number.isInteger(x)||x<1||x>60)||transitDays[0]>transitDays[1]))throw Error('invalid_transit_days');
+  const transit=delivery==='pickup'?[0,0]:region==='unknown'?null:transitDays||(region==='west'?(delivery==='jnt'?[1,2]:[1,3]):[5,10]);
   const build=service=>{
     const urgent=service==='express',start=step(base,(urgent?0:2)+extra,shopOpen),end=step(base,(urgent?1:3)+extra+(waitingReview?1:0),shopOpen);
     const dispatchStart=nextOpen(start,dispatchOpen),dispatchEnd=nextOpen(end,dispatchOpen);

@@ -14,14 +14,23 @@ export function smartRegion(customer) {
  if(/^(kelantan|terengganu|pahang|johor|kedah|perlis|perak|selangor|melaka|malacca|negerisembilan|pulaupinang|penang|kualalumpur|wpkualalumpur|wilayahpersekutuankualalumpur|putrajaya|wpputrajaya|wilayahpersekutuanputrajaya)$/.test(state))return Number(postcode)>=87000?'unknown':'west';
  return 'unknown';
 }
-export function buildSmartQuote(d,{at,requiredDate,delivery,customer,holidays=[],load='normal'}) {
+export function buildSmartQuote(d,{at,requiredDate,delivery,customer,holidays=[],load='normal',transitDays=null}) {
  if(!eligibleSmartDraft(d))throw Error('smart_ineligible_draft');
  if(!Object.hasOwn(courierFee,delivery))throw Error('smart_invalid_delivery');
  const w=d.working_draft;
- return smartOrderSchedule({at,requiredDate,delivery,region:smartRegion(customer),reviewRequired:w.items.some(i=>i.review==='Need Review'||i.review_required===true),load,holidays,items:w.items.map(i=>({qty:Number(i.qty),standardSen:prices[i.size][0],expressSen:prices[i.size][1]})),shippingFeeSen:w.free_shipping===true?0:courierFee[delivery]});
+ return smartOrderSchedule({at,requiredDate,delivery,region:smartRegion(customer),reviewRequired:w.items.some(i=>i.review==='Need Review'||i.review_required===true),load,holidays,transitDays,items:w.items.map(i=>({qty:Number(i.qty),standardSen:prices[i.size][0],expressSen:prices[i.size][1]})),shippingFeeSen:w.free_shipping===true?0:courierFee[delivery]});
 }
 export function quoteFingerprint(quote,version,total) {
  const s=quote.selected;
  return JSON.stringify([version,quote.requiredDate,quote.delivery,quote.region,quote.waitingReview,quote.load,s.service,s.dispatchStart,s.dispatchEnd,s.arrivalStart,s.arrivalEnd,s.risk,total]);
 }
 export const processLabel=s=>s==='express'?'Proses Segera (Urgent)':'Proses Biasa (Pre-order)';
+
+export function recalculateLockedSchedule(locked,at,reviewRequired,approvedAt=null) {
+ if(!locked?.selected||!['standard','express'].includes(locked.selected.service)||!['spx','jnt','ninja'].includes(locked.delivery)||!['west','east'].includes(locked.region))return null;
+ if(typeof at!=='string'||!Number.isFinite(Date.parse(at)))return null;
+ const today=new Date(Date.parse(at)+8*3600000).toISOString().slice(0,10),need=locked.requiredDate;
+ const q=smartOrderSchedule({at,requiredDate:need&&need>=today?need:null,delivery:locked.delivery,region:locked.region,load:locked.load,holidays:locked.holidays||[],courierClosedDates:locked.courierClosedDates||[],transitDays:locked.transitDays,reviewRequired,approvedAt,items:[{qty:1,standardSen:0,expressSen:0}]});
+ const next=q[locked.selected.service],selected={...next,subtotalSen:locked.selected.subtotalSen,totalSen:locked.selected.totalSen,risk:need&&need<today?'late':next.risk};
+ return {...locked,actualPaymentAt:at,requiredDate:need,waitingReview:q.waitingReview,selected};
+}

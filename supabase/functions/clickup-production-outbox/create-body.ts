@@ -174,7 +174,7 @@ export async function clickupCreateBody(event: any) {
   const fields = await mapFields({
     order: o,
     component: c,
-    date_needed: o.date_needed,
+    date_needed: c.smart_schedule?.selected?.productionDueDate || o.date_needed,
     courier_option_id: courier.courier_option_id,
     clickup_order_customer: customer,
   });
@@ -189,9 +189,9 @@ export async function clickupCreateBody(event: any) {
     tags: ["decoshop"],
     status: c.initial_clickup_status,
     due_date: fields.due_date_ms,
-    due_date_time: false,
+    due_date_time: Boolean(c.smart_schedule),
     notify_all: false,
-    description:
+    description: c.smart_schedule ? fields.description :
       `Order ${o.order_no} | Customer ${o.customer_name} | Phone ${o.customer_phone} | Product ${c.title} | Size ${c.size} | Style ${c.style} | Qty ${c.quantity}`,
     custom_fields: topperSku(c.initial_clickup_status, c) ? [...fields.custom_fields.filter((f: any) => f.id !== SKU_FIELD_ID), { id: SKU_FIELD_ID, value: topperSku(c.initial_clickup_status, c) }] : fields.custom_fields,
   };
