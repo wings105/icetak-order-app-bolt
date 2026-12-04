@@ -224,6 +224,11 @@ async function smartQuote(draft: any, body: any) {
   return {schedule,items:work.items,totals:totals.data,fingerprint:quoteFingerprint(schedule,draft.version,totals.data.draft_total)};
 }
 
+async function fixedEta(draft:any,customer:any,delivery:string) {
+ const items=(draft.working_draft?.items||[]).map((i:any)=>({k:i.k||i.product_type,process:i.process,review:i.review,review_required:i.review_required===true}));
+ const q=await db.rpc('icetak_checkout_product_eta',{p_items:items,p_delivery:delivery,p_state:customer.state||'',p_postcode:customer.postcode||'',p_required_date:draft.working_draft?.date_need||null});
+ if(q.error)throw q.error;return q.data;
+}
 function publicDraft(d:any) {const {review_token,...safe}=d;return safe;}
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers });
@@ -240,9 +245,7 @@ Deno.serve(async (request) => {
     if (body.action === 'fixed_eta') {
       if (!draft.payment_required || draft.payment_mode!=='prepaid' || !draft.admin_approved_at || draft.order_id) return out({ok:false,error:'eta_unavailable'},409);
       const customer=allowedCustomer(body.customer||{});
-      const items=(draft.working_draft?.items||[]).map((i:any)=>({k:i.k||i.product_type,process:i.process,review:i.review,review_required:i.review_required===true}));
-      const q=await db.rpc('icetak_checkout_product_eta',{p_items:items,p_delivery:text(body.delivery).toLowerCase(),p_state:customer.state||'',p_postcode:customer.postcode||'',p_required_date:draft.working_draft?.date_need||null});
-      if(q.error)throw q.error;return out({ok:true,eta:q.data});
+      return out({ok:true,eta:await fixedEta(draft,customer,text(body.delivery).toLowerCase())});
     }
     if (body.action === 'smart_quote') {
       if (!eligibleSmartDraft(draft)) return out({ok:false,error:'smart_ineligible_draft'},409);
@@ -263,6 +266,11 @@ Deno.serve(async (request) => {
         smart=await smartQuote(draft,body);
         if (!smart.schedule.canConfirm || (smart.schedule.requiresRiskAcknowledgement && body.risk_ack!==true)) return out({ok:false,error:'smart_schedule_unavailable'},409);
         if (body.expected_version!==draft.version || body.quote_fingerprint!==smart.fingerprint) return out({ok:false,error:'quote_changed'},409);
+      }
+      if(!smart && draft.payment_required && draft.payment_mode==='prepaid' && draft.payment_status==='unpaid' && !draft.order_id && !draft.customer_confirmed_at && ['spx','jnt','ninja'].includes(option.code)) {
+        if(draft.status!=='ready_customer')return out({ok:false,error:'Draft sedang disemak seller. Sila tunggu link yang dikemas kini.'},409);
+        if(draft.working_draft?.smart_scheduling_mode==='auto')return out({ok:false,error:'smart_ineligible_draft'},409);
+        if(!draft.combine_with_order_id && !draft.working_draft?.combine_with_order_id){const eta=await fixedEta(draft,customer,option.code);if(eta?.status==='ok'&&eta.risk==='late')return out({ok:false,error:'fixed_eta_deadline'},409);if(eta?.status==='ok'&&eta.risk==='risk'&&body.risk_ack!==true)return out({ok:false,error:'fixed_eta_risk'},409);}
       }
       const confirmation = smart ? await db.rpc('icetak_customer_confirm_smart_checkout',{p_customer_token:token,p_customer:customer,p_delivery:option.code,p_expected_version:draft.version,p_schedule:smart.schedule}) : await db.rpc('icetak_customer_confirm_checkout', {
         p_customer_token: token,
