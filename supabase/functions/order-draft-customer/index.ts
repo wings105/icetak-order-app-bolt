@@ -1,6 +1,7 @@
 // @ts-nocheck
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { eligibleSmartDraft, buildSmartQuote, quoteFingerprint, smartRegion } from '../_shared/smart-draft-quote.mjs';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
@@ -203,10 +204,37 @@ async function load(token: string) {
     order,
     payment_qr_url: paymentQr,
     saved_addresses: addresses,
+    smart_scheduling_enabled: eligibleSmartDraft(draft),
     delivery_options: deliveryOptions,
   };
 }
 
+async function smartQuote(draft: any, body: any) {
+  const customer = allowedCustomer(body.customer || {});
+  const delivery = text(body.delivery).toLowerCase();
+  const date = body.required_date === null ? null : text(body.required_date);
+  const at = new Date().toISOString();
+  const today = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const [calendar,setting] = await Promise.all([
+    db.from('print_desk_holidays').select('work_date').gte('work_date',today).limit(400),
+    db.rpc('icetak_smart_load_status')
+  ]);
+  if(calendar.error || setting.error) throw new Error('smart_calendar_unavailable');
+  const load = ['normal','busy','peak'].includes(setting.data?.load) ? setting.data.load : 'busy';
+  const holidays=(calendar.data||[]).map(x=>x.work_date);
+  const region=smartRegion(customer);
+  const eta=await db.rpc('icetak_smart_transit_range',{p_courier:delivery,p_state:customer.state||'',p_region:region});
+  if(eta.error)throw eta.error;
+  const schedule = {...buildSmartQuote(draft,{at,requiredDate:date,delivery,customer,holidays,load,transitDays:eta.data?.days||null}),holidays,etaSource:eta.data?.source||'fallback'};
+  const priced = await db.rpc('icetak_smart_priced_work',{p_work:draft.working_draft,p_schedule:schedule});
+  if(priced.error)throw priced.error;
+  const work = {...priced.data,delivery,delivery_fee:schedule.selected.totalSen/100-schedule.selected.subtotalSen/100};
+  const totals = await db.rpc('icetak_qrpay_draft_totals',{p_payload:work});
+  if(totals.error)throw totals.error;
+  return {schedule,items:work.items,totals:totals.data,fingerprint:quoteFingerprint(schedule,draft.version,totals.data.draft_total)};
+}
+
+function publicDraft(d:any) {const {review_token,...safe}=d;return safe;}
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers });
   try {
@@ -214,11 +242,15 @@ Deno.serve(async (request) => {
     const body = request.method === 'POST' ? await request.json().catch(() => ({})) : null;
     const token = text(request.method === 'GET' ? url.searchParams.get('token') : body?.token);
     if (!/^qrc_[a-f0-9]{32}$/i.test(token)) return out({ ok: false, error: 'Invalid customer link' }, 401);
-    if (request.method === 'GET') return out({ ok: true, draft: await load(token) });
+    if (request.method === 'GET') return out({ ok: true, draft: publicDraft(await load(token)) });
     if (request.method !== 'POST') return out({ ok: false, error: 'Method not allowed' }, 405);
 
     const draft = await load(token);
     if (draft.status === 'rejected') return out({ ok: false, error: 'Quotation ini telah dibatalkan. Sila hubungi iCetak untuk bantuan.' }, 409);
+    if (body.action === 'smart_quote') {
+      if (!eligibleSmartDraft(draft)) return out({ok:false,error:'smart_ineligible_draft'},409);
+      return out({ok:true,quote:await smartQuote(draft,body)});
+    }
     if (body.action === 'confirm') {
       if (!draft.admin_approved_at) return out({ ok: false, error: 'Draft belum diluluskan admin' }, 409);
       const delivery = text(body.delivery || draft.working_draft?.delivery).toLowerCase();
@@ -228,7 +260,14 @@ Deno.serve(async (request) => {
       if (option.requires_address && !validAddress(customer)) {
         return out({ ok: false, error: 'Sila lengkapkan alamat, poskod, bandar dan negeri sebelum bayar' }, 400);
       }
-      const confirmation = await db.rpc('icetak_customer_confirm_checkout', {
+      let smart: any = null;
+      if (eligibleSmartDraft(draft)) {
+        if (option.code==='pickup') return out({ok:false,error:'Sila hubungi seller untuk tukar kepada pickup.'},409);
+        smart=await smartQuote(draft,body);
+        if (!smart.schedule.canConfirm || (smart.schedule.requiresRiskAcknowledgement && body.risk_ack!==true)) return out({ok:false,error:'smart_schedule_unavailable'},409);
+        if (body.expected_version!==draft.version || body.quote_fingerprint!==smart.fingerprint) return out({ok:false,error:'quote_changed'},409);
+      }
+      const confirmation = smart ? await db.rpc('icetak_customer_confirm_smart_checkout',{p_customer_token:token,p_customer:customer,p_delivery:option.code,p_expected_version:draft.version,p_schedule:smart.schedule}) : await db.rpc('icetak_customer_confirm_checkout', {
         p_customer_token: token,
         p_customer: customer,
         p_delivery: option.code,
@@ -243,7 +282,7 @@ Deno.serve(async (request) => {
         if (paymentQuery.error) throw paymentQuery.error;
         payment = paymentQuery.data;
       }
-      return out({ ok: true, result: confirmation.data, payment, draft: await load(token) });
+      return out({ ok: true, result: confirmation.data, payment, draft: publicDraft(await load(token)) });
     }
 
     if (body.action === 'prepare_payment') {
@@ -252,13 +291,13 @@ Deno.serve(async (request) => {
         p_force_new: Boolean(body.force_new),
       });
       if (paymentQuery.error) throw paymentQuery.error;
-      return out({ ok: true, payment: paymentQuery.data, draft: await load(token) });
+      return out({ ok: true, payment: paymentQuery.data, draft: publicDraft(await load(token)) });
     }
 
     if (body.action === 'reopen_checkout') {
       const reopened = await db.rpc('icetak_reopen_draft_checkout', { p_customer_token: token, p_actor: 'customer-link' });
       if (reopened.error) throw reopened.error;
-      return out({ ok: true, result: reopened.data, draft: await load(token) });
+      return out({ ok: true, result: reopened.data, draft: publicDraft(await load(token)) });
     }
 
     if (body.action === 'upload_receipt') {
@@ -301,7 +340,7 @@ Deno.serve(async (request) => {
           .eq('id', draft.id)
           .neq('payment_status', 'paid');
       }
-      return out({ ok: true, draft: await load(token) });
+      return out({ ok: true, draft: publicDraft(await load(token)) });
     }
 
     if (body.action === 'request_change') {
@@ -331,7 +370,7 @@ Deno.serve(async (request) => {
       return out({ ok: true, result: requestQuery.data, admin_notified: notice.sent });
     }
 
-    if (body.action === 'refresh') return out({ ok: true, draft: await load(token) });
+    if (body.action === 'refresh') return out({ ok: true, draft: publicDraft(await load(token)) });
     return out({ ok: false, error: 'Unsupported action' }, 400);
   } catch (error) {
     console.error('order-draft-customer', error);

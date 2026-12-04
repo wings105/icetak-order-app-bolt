@@ -2,6 +2,7 @@ import { topperSku, SKU_FIELD_ID } from './topper-sku.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.51.0';
 import { clickupCreateBody } from './create-body.ts';
 import { edibleSizeSku, taskFields } from './task-fields.ts';
+import { recalculateLockedSchedule } from '../_shared/smart-draft-quote.mjs';
 
 const db = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -341,7 +342,8 @@ function description(
       ? `AI Match: ${Math.round(Number(ai.match_score) * 100)}%`
       : '',
     ai.conversation_id ? `Conversation ID: ${ai.conversation_id}` : '',
-    `Date Need: ${text(order.date_need) || 'Not provided'}`,
+    `Date Need: ${item.customization?.smart_schedule ? (text(item.customization.smart_schedule.requiredDate)||'No specific date') : (text(order.date_need)||'Not provided')}`,
+    ...(item.customization?.smart_schedule?.selected ? [`Production target: ${text(item.customization.smart_schedule.selected.productionDueDate)}`,`Estimated dispatch: ${text(item.customization.smart_schedule.selected.dispatchStart)} – ${text(item.customization.smart_schedule.selected.dispatchEnd)}`,`Estimated arrival: ${text(item.customization.smart_schedule.selected.arrivalStart)} – ${text(item.customization.smart_schedule.selected.arrivalEnd)}`,'Dates are estimates, not guarantees. Urgent refers to production priority.'] : []),
     `Delivery: ${text(order.delivery_method || order.delivery)}`,
     fields.set_required && set
       ? `Order Component: set${set} of ${total}`
@@ -457,10 +459,23 @@ async function prepareEvent(candidate: any, settingsValue: any, preview = false)
   ) {
     const component = components[pendingIndex];
     const item = component.order_items || {};
+    const locked=item.customization?.smart_schedule;
+    let schedule:any=null;
+    if(component.component_type==='acrylic'&&order.source==='draft_engine'&&order.payment_status==='paid'&&locked&&['spx','jnt','ninja'].includes(text(order.delivery_method).toLowerCase())) {
+      const paidAt=text(payment?.paid_at||order.payment_verified_at||order.created_at);
+      const current=await db.from('smart_acrylic_order_schedules').select('current_schedule').eq('item_id',item.id).maybeSingle();
+      if(current.error)throw Error('smart_schedule_lookup:'+current.error.message);
+      schedule=current.data?.current_schedule||recalculateLockedSchedule(locked,paidAt,Boolean(component.review_required??item.review_required));
+      if(schedule)item.customization={...item.customization,smart_schedule:schedule};
+    }
     const spec = componentSpec(component, item);
     const word = spec.wording;
     const orderNo = text(order.order_no || order.order_id);
     const fields = taskFields(component, all || [], settingsValue.manifest);
+    if(schedule){
+      if(schedule.selected.service==='express')fields.custom_fields.push({id:'a8d00473-0010-4310-a0f0-aea2cf1a2f67',value:['5dbdaf3f-c1f8-4ab2-b582-4f603ed00e98']});
+      if(schedule.requiredDate)fields.custom_fields.push({id:'564b1067-b20c-427e-a2b4-52c03b2f4c3a',value:new Date(schedule.requiredDate+'T12:00:00+08:00').getTime()});
+    }
     const componentLinks = links(
       settingsValue.baseUrl,
       order,
@@ -511,7 +526,8 @@ async function prepareEvent(candidate: any, settingsValue: any, preview = false)
       process,
       review: reviewRequired ? 'Need Review' : 'No Review',
       reference_url: reference || null,
-      due_date: order.date_need || null,
+      due_date: schedule?.selected?.productionDueDate || order.date_need || null,
+      smart_schedule: schedule,
       catalog_slug: item.catalog_slug || '',
       catalog_clickup_task_id: item.catalog_clickup_task_id || '',
       product_id: item.product_id || null,
@@ -554,7 +570,8 @@ async function prepareEvent(candidate: any, settingsValue: any, preview = false)
         order_no: order.order_no || order.order_id,
         public_token: order.public_token,
         customer_token: order.customer_token,
-        date_needed: order.date_need,
+        date_needed: mapped[0]?.smart_schedule?.selected?.productionDueDate || order.date_need,
+        customer_required_date: mapped[0]?.smart_schedule ? mapped[0].smart_schedule.requiredDate : order.date_need,
         payment_status: order.payment_status,
         payment_method: order.payment_method,
         payment_transaction_id: payment?.transaction_id ||

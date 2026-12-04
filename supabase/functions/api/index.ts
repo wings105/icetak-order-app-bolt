@@ -115,10 +115,11 @@ const latestPayment = async (orderId: string) => latest(await db(`payment_sessio
 const latestPaymentTransaction = async (orderId: string) => latest(await db(`payment_transactions?order_id=eq.${orderId}&order=paid_at.desc.nullslast,created_at.desc&limit=1`).catch(() => []));
 
 async function shapeOrder(order: any) {
-  const [items, components, shipments] = await Promise.all([
+  const [items, components, shipments, schedules] = await Promise.all([
     db(`order_items?order_id=eq.${order.id}&order=updated_at.asc`).catch(() => []),
     db(`production_components?order_id=eq.${order.id}&order=updated_at.asc`).catch(() => []),
     db(`shipments?order_id=eq.${order.id}&order=updated_at.desc&limit=1`).catch(() => []),
+    order.source==='draft_engine' ? db(`smart_acrylic_order_schedules?order_id=eq.${order.id}&select=item_id,current_schedule`).catch(()=>[]) : Promise.resolve([]),
   ]);
   const byItem: Record<string, any[]> = {};
   for (const component of components || []) {
@@ -169,6 +170,9 @@ async function shapeOrder(order: any) {
       })),
     };
   });
+  const smartRows=(schedules||[]).map((r:any)=>r.current_schedule).filter((q:any)=>q?.selected?.dispatchStart&&q?.selected?.arrivalEnd);
+  const last=(field:string)=>smartRows.map((q:any)=>String(q.selected[field]||'')).sort().at(-1)||'';
+  const estimatedSchedule=smartRows.length&&smartRows.length===shapedItems.length?{process:smartRows[0].selected.service==='express'?'Proses Segera (Urgent)':'Proses Biasa (Pre-order)',requiredDate:smartRows[0].requiredDate||null,dispatchStart:last('dispatchStart'),dispatchEnd:last('dispatchEnd'),arrivalStart:last('arrivalStart'),arrivalEnd:last('arrivalEnd'),waitingReview:smartRows.some((q:any)=>q.waitingReview),risk:smartRows[0].requiredDate?(last('arrivalEnd')<=smartRows[0].requiredDate?'safe':last('arrivalStart')<=smartRows[0].requiredDate?'risk':'late'):'no_deadline'}:null;
   const flat = shapedItems.flatMap((item: any) => item.components || []);
   const actions = flat.filter((component: any) => component.reviewRequired && component.workflow === 'Waiting Review').length;
   const payment = paymentLabel(order);
@@ -186,7 +190,8 @@ async function shapeOrder(order: any) {
     id: order.order_id || order.order_no || order.id,
     orderToken: order.public_token,
     tab: historyTab(order, payment, shipment, actions),
-    dateNeed: dateText(order.date_need),
+    dateNeed: estimatedSchedule ? (estimatedSchedule.requiredDate?dateText(estimatedSchedule.requiredDate):'Tiada tarikh khusus') : dateText(order.date_need),
+    estimatedSchedule,
     dateNeedRaw: order.date_need,
     created: dateText(order.created_at),
     total: Number(order.total || 0),
