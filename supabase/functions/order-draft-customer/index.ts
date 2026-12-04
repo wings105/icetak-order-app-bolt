@@ -1,6 +1,7 @@
 // @ts-nocheck
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { eligibleSmartDraft, buildSmartQuote, quoteFingerprint } from '../_shared/smart-draft-quote.mjs';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
@@ -203,8 +204,30 @@ async function load(token: string) {
     order,
     payment_qr_url: paymentQr,
     saved_addresses: addresses,
+    smart_scheduling_enabled: eligibleSmartDraft(draft),
     delivery_options: deliveryOptions,
   };
+}
+
+async function smartQuote(draft: any, body: any) {
+  const customer = allowedCustomer(body.customer || {});
+  const delivery = text(body.delivery).toLowerCase();
+  const date = body.required_date === null ? null : text(body.required_date);
+  const at = new Date().toISOString();
+  const today = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const [calendar,setting] = await Promise.all([
+    db.from('print_desk_holidays').select('work_date').gte('work_date',today).limit(400),
+    db.from('private_runtime_settings').select('setting_value').eq('setting_key','acrylic_production_load').maybeSingle()
+  ]);
+  if(calendar.error || setting.error) throw new Error('smart_calendar_unavailable');
+  const load = ['normal','busy','peak'].includes(setting.data?.setting_value) ? setting.data.setting_value : 'busy';
+  const schedule = buildSmartQuote(draft,{at,requiredDate:date,delivery,customer,holidays:(calendar.data||[]).map(x=>x.work_date),load});
+  const priced = await db.rpc('icetak_smart_priced_work',{p_work:draft.working_draft,p_schedule:schedule});
+  if(priced.error)throw priced.error;
+  const work = {...priced.data,delivery,delivery_fee:schedule.selected.totalSen/100-schedule.selected.subtotalSen/100};
+  const totals = await db.rpc('icetak_qrpay_draft_totals',{p_payload:work});
+  if(totals.error)throw totals.error;
+  return {schedule,items:work.items,totals:totals.data,fingerprint:quoteFingerprint(schedule,draft.version,totals.data.draft_total)};
 }
 
 Deno.serve(async (request) => {
@@ -219,6 +242,10 @@ Deno.serve(async (request) => {
 
     const draft = await load(token);
     if (draft.status === 'rejected') return out({ ok: false, error: 'Quotation ini telah dibatalkan. Sila hubungi iCetak untuk bantuan.' }, 409);
+    if (body.action === 'smart_quote') {
+      if (!eligibleSmartDraft(draft)) return out({ok:false,error:'smart_ineligible_draft'},409);
+      return out({ok:true,quote:await smartQuote(draft,body)});
+    }
     if (body.action === 'confirm') {
       if (!draft.admin_approved_at) return out({ ok: false, error: 'Draft belum diluluskan admin' }, 409);
       const delivery = text(body.delivery || draft.working_draft?.delivery).toLowerCase();
@@ -228,7 +255,14 @@ Deno.serve(async (request) => {
       if (option.requires_address && !validAddress(customer)) {
         return out({ ok: false, error: 'Sila lengkapkan alamat, poskod, bandar dan negeri sebelum bayar' }, 400);
       }
-      const confirmation = await db.rpc('icetak_customer_confirm_checkout', {
+      let smart: any = null;
+      if (eligibleSmartDraft(draft)) {
+        if (option.code==='pickup') return out({ok:false,error:'Sila hubungi seller untuk tukar kepada pickup.'},409);
+        smart=await smartQuote(draft,body);
+        if (!smart.schedule.canConfirm || (smart.schedule.requiresRiskAcknowledgement && body.risk_ack!==true)) return out({ok:false,error:'smart_schedule_unavailable'},409);
+        if (body.expected_version!==draft.version || body.quote_fingerprint!==smart.fingerprint) return out({ok:false,error:'quote_changed'},409);
+      }
+      const confirmation = smart ? await db.rpc('icetak_customer_confirm_smart_checkout',{p_customer_token:token,p_customer:customer,p_delivery:option.code,p_expected_version:draft.version,p_schedule:smart.schedule}) : await db.rpc('icetak_customer_confirm_checkout', {
         p_customer_token: token,
         p_customer: customer,
         p_delivery: option.code,

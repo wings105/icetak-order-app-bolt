@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { eligibleSmartDraft,smartRegion,buildSmartQuote,quoteFingerprint } from '../supabase/functions/_shared/smart-draft-quote.mjs';
+const d={payment_required:true,payment_mode:'prepaid',payment_status:'unpaid',source_type:'chat_trigger',admin_approved_at:'2026-12-04',status:'ready_customer',customer_status:'ready',version:1,working_draft:{smart_scheduling_mode:'auto',delivery:'spx',items:[{k:'acrylic',size:'A7 Mini',qty:1,review:'No Review'}]}};
+assert.equal(eligibleSmartDraft(d),true);
+for(const patch of [{payment_mode:'cash_counter'},{payment_status:'paid'},{order_id:'already'},{status:'confirmed'},{customer_status:'awaiting_payment'}])assert.equal(eligibleSmartDraft({...d,...patch}),false);
+assert.equal(eligibleSmartDraft({...d,working_draft:{...d.working_draft,items:[{...d.working_draft.items[0],seller_deal_price:12}]}}),false);
+assert.equal(smartRegion({postcode:'15000',state:'Kelantan'}),'west');
+assert.equal(smartRegion({postcode:'88000',state:'Sabah'}),'east');
+assert.equal(smartRegion({postcode:'88000',state:'Kelantan'}),'unknown');
+const input={at:'2026-12-05T03:00:00Z',delivery:'spx',requiredDate:'2026-12-09',customer:{postcode:'15000',state:'Kelantan'}};
+const q=buildSmartQuote(d,input);
+assert.equal(q.selected.service,'express');
+assert.equal(q.selected.totalSen,1950);
+assert.equal(buildSmartQuote(d,{...input,requiredDate:null}).selected.service,'standard');
+assert.notEqual(quoteFingerprint(q,1,19.5),quoteFingerprint(q,2,19.5));
+console.log('PASS smart draft eligibility and quote checks');
