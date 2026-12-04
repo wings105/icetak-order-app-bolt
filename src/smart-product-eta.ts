@@ -42,7 +42,7 @@ export async function fetchDirectQuote(items:EtaItem[],delivery:string,address:A
 }
 export const quoteMoney=(sen:number)=>'RM'+(sen/100).toFixed(2);
 export const processText=(p?:string)=>p==='Urgent'?'Proses Segera (Urgent)':'Proses Biasa (Pre-order)';
-export const quoteAckHtml=(q:DirectQuote|null)=>q?.requiresRiskAcknowledgement?'<label class="smart-risk-confirm"><input type="checkbox" data-smart-risk-ack><span><b>'+(q.risk==='late'?'Risiko lewat tinggi':'Risiko kelewatan')+'</b><small>Saya faham barang mungkin sampai selepas tarikh diperlukan dan bersetuju meneruskan tempahan. Tarikh penghantaran tidak dijamin.</small></span></label>':'';
+export const quoteAckHtml=(q:DirectQuote|null)=>q?.requiresRiskAcknowledgement?'<label class="smart-risk-confirm"><input type="checkbox" data-smart-risk-ack><span><b>'+'Persetujuan Penghantaran'+'</b><small>Saya faham dan bersetuju meneruskan tempahan berdasarkan anggaran penerimaan pada <strong>'+safe(range(q.arrivalStart,q.arrivalEnd))+'</strong>.</small><small>Penghantaran mungkin tiba lebih awal atau lewat daripada anggaran. Sekiranya berlaku kelewatan atau kehilangan parcel, pihak kami akan membantu semakan dengan courier.</small></span></label>':'';
 export function highlightRiskAck(root:HTMLElement){const tick=root.querySelector<HTMLInputElement>('[data-smart-risk-ack]');tick?.closest('label')?.classList.add('needs-ack');tick?.focus();tick?.scrollIntoView({behavior:'smooth',block:'center'});tick?.addEventListener('change',()=>tick.closest('label')?.classList.remove('needs-ack'),{once:true})}
 export const noDateSelected=()=>Boolean(document.querySelector<HTMLInputElement>('#smartNoDate')?.checked);
 const directSlots=new WeakMap<HTMLElement,{key:string}>();
