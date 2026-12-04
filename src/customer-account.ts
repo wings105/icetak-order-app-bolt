@@ -1,6 +1,6 @@
 import { supabase } from './appdeploy-client';
 import './customer-account.css';
-import {mountDirectQuote,fetchDirectQuote,productEtaHtml,quoteMoney,quoteAckHtml,noDateSelected,smartRequestId,type DirectQuote} from './smart-product-eta';
+import {mountDirectQuote,fetchDirectQuote,productEtaHtml,quoteMoney,quoteAckHtml,highlightRiskAck,noDateSelected,smartRequestId,type DirectQuote} from './smart-product-eta';
 
 type Address = {
   id: string;
@@ -357,7 +357,7 @@ async function beginLoggedCheckout() {
     <button data-ca-confirm-checkout class="ca-primary">Confirm & Place Order</button><button data-ca-close class="ca-secondary">Back to Edit</button>`);
   wrap.querySelector<HTMLButtonElement>('[data-ca-confirm-checkout]')!.onclick = async () => {
     const button = wrap.querySelector<HTMLButtonElement>('[data-ca-confirm-checkout]')!;
-    const riskAck=Boolean(wrap.querySelector<HTMLInputElement>('[data-smart-risk-ack]')?.checked);if(quote?.requiresRiskAcknowledgement&&!riskAck){toast('Sila sahkan risiko kelewatan',true);return}
+    const riskAck=Boolean(wrap.querySelector<HTMLInputElement>('[data-smart-risk-ack]')?.checked);if(quote?.requiresRiskAcknowledgement&&!riskAck){highlightRiskAck(wrap);toast('Sila sahkan risiko kelewatan',true);return}
     button.disabled = true; button.textContent = 'Creating…';
     try {
       const payload={items:cart,date_need:quote?(quote.requiredDate||null):date,delivery:shipping,payment,total:quote?(quote.totalSen||0)/100:total,address_id:shipping==='pickup'?null:address!.id,consent:true,notify_whatsapp:wrap.querySelector<HTMLInputElement>('[data-ca-notify]')!.checked};

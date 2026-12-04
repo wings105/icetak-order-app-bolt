@@ -17,7 +17,7 @@ export async function fetchProductEta(items:EtaItem[],delivery:string,address:Ad
 }
 export function productEtaHtml(q:ProductEta){
  if(q.status!=='ok')return '<p class="smart-eta-note">'+(q.status==='unknown_address'?'Lengkapkan alamat dan poskod untuk anggaran.':'Anggaran belum tersedia. Sila semak dengan seller jika ada tarikh penting.')+'</p>';
- const status=q.risk==='safe'?'Dijangka sempat':q.risk==='risk'?'Ada risiko sampai lewat':q.risk==='late'?'Dijangka tidak sempat':'Pilih tarikh untuk semak risiko';
+ const status=q.risk==='safe'?'Dijangka sempat':q.risk==='risk'?'Ada risiko sampai lewat':q.risk==='late'?'Risiko lewat tinggi':'Pilih tarikh untuk semak risiko';
  const labels=['Bayar','Anggaran pos','Anggaran sampai','Tarikh perlu'],dates=[fmt(q.paymentDate),range(q.dispatchStart,q.dispatchEnd),range(q.arrivalStart,q.arrivalEnd),fmt(q.requiredDate)],icons=['💳','📦','🚚','📅'];
  return '<div class="smart-eta-grid">'+labels.map((l,i)=>'<div><span>'+icons[i]+'</span><small>'+l+'</small><b>'+safe(dates[i])+'</b></div>').join('')+'</div><p class="smart-eta-risk '+safe(q.risk)+'">'+status+'</p>'+(q.waitingReview?'<p class="smart-eta-note">Pengesahan design yang lewat boleh mengubah anggaran.</p>':'')+'<p class="smart-eta-note">Anggaran jika bayar sekarang, bukan jaminan. Proses segera hanya untuk penyediaan produk, bukan servis penghantaran ekspres.</p>';
 }
@@ -42,7 +42,8 @@ export async function fetchDirectQuote(items:EtaItem[],delivery:string,address:A
 }
 export const quoteMoney=(sen:number)=>'RM'+(sen/100).toFixed(2);
 export const processText=(p?:string)=>p==='Urgent'?'Proses Segera (Urgent)':'Proses Biasa (Pre-order)';
-export const quoteAckHtml=(q:DirectQuote|null)=>q?.requiresRiskAcknowledgement?'<label class="smart-eta-note"><input type="checkbox" data-smart-risk-ack> Saya faham risiko barang sampai lewat.</label>':'';
+export const quoteAckHtml=(q:DirectQuote|null)=>q?.requiresRiskAcknowledgement?'<label class="smart-risk-confirm"><input type="checkbox" data-smart-risk-ack><span><b>'+(q.risk==='late'?'Risiko lewat tinggi':'Risiko kelewatan')+'</b><small>Saya faham barang mungkin sampai selepas tarikh diperlukan dan bersetuju meneruskan tempahan. Tarikh penghantaran tidak dijamin.</small></span></label>':'';
+export function highlightRiskAck(root:HTMLElement){const tick=root.querySelector<HTMLInputElement>('[data-smart-risk-ack]');tick?.closest('label')?.classList.add('needs-ack');tick?.focus();tick?.scrollIntoView({behavior:'smooth',block:'center'});tick?.addEventListener('change',()=>tick.closest('label')?.classList.remove('needs-ack'),{once:true})}
 export const noDateSelected=()=>Boolean(document.querySelector<HTMLInputElement>('#smartNoDate')?.checked);
 const directSlots=new WeakMap<HTMLElement,{key:string}>();
 export function mountDirectQuote(host:HTMLElement|null,items:EtaItem[],delivery:string,address:Address,date:string){
@@ -54,7 +55,12 @@ export function mountDirectQuote(host:HTMLElement|null,items:EtaItem[],delivery:
  const put=(el:Element|null,s:string)=>{if(el&&el.textContent!==s)el.textContent=s};
  const invalidate=()=>{root?.querySelectorAll('[data-smart-item-price],[data-smart-subtotal],[data-smart-total]').forEach(el=>put(el,'—'));put(document.querySelector('[data-smart-place-total]'),'—')};
  invalidate();host.innerHTML='<b>Anggaran jadual tempahan</b><p class="smart-eta-note">Mengira harga dan anggaran…</p>';
- void fetchDirectQuote(items,delivery,address,date).then(q=>{
+ const courierButtons=Array.from(root?.querySelectorAll<HTMLElement>('[data-courier-eta]')||[]);
+ const codes=['spx','jnt','ninja'];
+ const putCourier=(code:string,q:DirectQuote)=>{const el=courierButtons.find(e=>e.dataset.courierEta===code);if(!el)return;if(q.status!=='ok'){el.textContent=q.status==='unknown_address'?'Lengkapkan alamat untuk anggaran':'Anggaran belum tersedia';return}const transit=q.transitDays||[],risk=q.risk==='safe'?'Dijangka sempat':q.risk==='risk'?'Ada risiko lewat':q.risk==='late'?'Risiko lewat tinggi':'';el.innerHTML='<b>Anggaran sampai: '+safe(range(q.arrivalStart,q.arrivalEnd))+'</b>'+(transit.length===2?'<small>Transit biasa '+safe(transit[0]===transit[1]?String(transit[0]):transit.join('–'))+' hari</small>':'')+(risk?'<small class="smart-eta-risk '+safe(q.risk)+'">'+risk+'</small>':'')};
+ for(const el of courierButtons)el.textContent='Mengira anggaran…';
+ const pending=Object.fromEntries(codes.map(code=>[code,fetchDirectQuote(items,code,address,date).then(q=>{if(directSlots.get(host)===request&&host.isConnected)putCourier(code,q);return q}).catch(err=>{if(directSlots.get(host)===request&&host.isConnected)putCourier(code,{status:'unavailable'});if(code===delivery)throw err;return {status:'unavailable'} as DirectQuote})]));
+ void pending[delivery].then(q=>{
   if(directSlots.get(host)!==request||!host.isConnected)return;
   host.innerHTML='<b>Anggaran jadual tempahan</b>'+productEtaHtml(q);
   if(q.status!=='ok'||!q.items)return;

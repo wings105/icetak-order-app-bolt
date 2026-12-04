@@ -242,6 +242,12 @@ Deno.serve(async (request) => {
 
     const draft = await load(token);
     if (draft.status === 'rejected') return out({ ok: false, error: 'Quotation ini telah dibatalkan. Sila hubungi iCetak untuk bantuan.' }, 409);
+    if (body.action === 'courier_quotes') {
+      if (!draft.payment_required || draft.payment_mode!=='prepaid' || !draft.admin_approved_at || draft.order_id) return out({ok:false,error:'eta_unavailable'},409);
+      const customer=allowedCustomer(body.customer||{}),auto=eligibleSmartDraft(draft);
+      const rows=await Promise.all(['spx','jnt','ninja'].map(async delivery=>{try{return [delivery,auto?{quote:await smartQuote(draft,{...body,customer,delivery})}:{eta:await fixedEta(draft,customer,delivery)}]}catch{return [delivery,{error:'eta_unavailable'}]}}));
+      return out({ok:true,quotes:Object.fromEntries(rows)});
+    }
     if (body.action === 'fixed_eta') {
       if (!draft.payment_required || draft.payment_mode!=='prepaid' || !draft.admin_approved_at || draft.order_id) return out({ok:false,error:'eta_unavailable'},409);
       const customer=allowedCustomer(body.customer||{});
@@ -270,9 +276,9 @@ Deno.serve(async (request) => {
       if(!smart && draft.payment_required && draft.payment_mode==='prepaid' && draft.payment_status==='unpaid' && !draft.order_id && !draft.customer_confirmed_at && ['spx','jnt','ninja'].includes(option.code)) {
         if(draft.status!=='ready_customer')return out({ok:false,error:'Draft sedang disemak seller. Sila tunggu link yang dikemas kini.'},409);
         if(draft.working_draft?.smart_scheduling_mode==='auto')return out({ok:false,error:'smart_ineligible_draft'},409);
-        if(!draft.combine_with_order_id && !draft.working_draft?.combine_with_order_id){const eta=await fixedEta(draft,customer,option.code);if(eta?.status==='ok'&&eta.risk==='late')return out({ok:false,error:'fixed_eta_deadline'},409);if(eta?.status==='ok'&&eta.risk==='risk'&&body.risk_ack!==true)return out({ok:false,error:'fixed_eta_risk'},409);}
+        if(!draft.combine_with_order_id && !draft.working_draft?.combine_with_order_id){const eta=await fixedEta(draft,customer,option.code);if(eta?.status==='ok'&&['risk','late'].includes(eta.risk)&&body.risk_ack!==true)return out({ok:false,error:'fixed_eta_risk'},409);}
       }
-      const confirmation = smart ? await db.rpc('icetak_customer_confirm_smart_checkout',{p_customer_token:token,p_customer:customer,p_delivery:option.code,p_expected_version:draft.version,p_schedule:smart.schedule}) : await db.rpc('icetak_customer_confirm_checkout', {
+      const confirmation = smart ? await db.rpc('icetak_customer_confirm_smart_checkout',{p_customer_token:token,p_customer:customer,p_delivery:option.code,p_expected_version:draft.version,p_schedule:{...smart.schedule,riskAcknowledged:body.risk_ack===true}}) : await db.rpc('icetak_customer_confirm_checkout', {
         p_customer_token: token,
         p_customer: customer,
         p_delivery: option.code,
