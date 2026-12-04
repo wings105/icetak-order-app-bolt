@@ -345,7 +345,7 @@ async function beginLoggedCheckout() {
   const payment = shipping === 'pickup' ? document.querySelector<HTMLButtonElement>('.pay-option.active[data-p]')?.dataset.p || 'QR Pay' : 'QR Pay';
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
   const total = subtotal + (SHIPPING[shipping] || 0);
-  let quote:DirectQuote|null=null,etaHtml='';if(shipping!=='pickup'){try{quote=await fetchDirectQuote(cart,shipping,address||null,noDateSelected()?'':date);if(!quote.canConfirm){toast(quote.risk==='late'?'Dijangka tidak sempat. Tukar tarikh atau courier.':'Semak alamat penghantaran.',true);return}etaHtml='<section>'+productEtaHtml(quote)+quoteAckHtml(quote)+'</section>'}catch{toast('Harga dan anggaran tidak tersedia. Cuba semula.',true);return}}
+  let quote:DirectQuote|null=null,etaHtml='';if(shipping!=='pickup'){try{quote=await fetchDirectQuote(cart,shipping,address||null,noDateSelected()?'':date);if(!quote.canConfirm){toast(quote.risk==='late'?'Tarikh penerimaan tidak dapat dijamin. Tukar tarikh atau courier.':'Semak alamat penghantaran.',true);return}etaHtml='<section>'+productEtaHtml(quote)+quoteAckHtml(quote)+'</section>'}catch{toast('Harga dan anggaran tidak tersedia. Cuba semula.',true);return}}
   const itemHtml = cart.map((item,n) => `<article><div><b>${item.qty}× ${esc(item.title)}</b><span>${esc(item.size)} • ${esc(item.style)}</span></div><strong>${quote?quoteMoney(Math.round((quote.items?.[n]?.unitPrice||0)*item.qty*100)):money(item.price * item.qty)}</strong></article>`).join('');
   const wrap = modal(`<button data-ca-close class="ca-x">×</button><h2>Review Order</h2><section class="ca-order-review">
     <div><span>Customer</span><b>${esc(current.customer.displayName)}</b></div>

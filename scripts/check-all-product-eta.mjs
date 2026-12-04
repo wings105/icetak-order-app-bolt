@@ -15,3 +15,5 @@ assert.ok(html.includes('etaLateActions')&&html.includes('fixedBlocks')&&edge.in
 assert.ok(html.includes("api('courier_quotes'")&&html.includes('etaConfirmRisk')&&main.includes('data-courier-eta'));
 
 assert.ok(html.includes('smart_admin_date_suggested===true')&&html.includes('smartDate||null'));
+
+assert.ok(html.includes('Berpotensi sempat')&&html.includes('sameDayHint')&&!html.includes('Dijangka tidak sempat'));

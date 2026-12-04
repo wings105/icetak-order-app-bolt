@@ -25,7 +25,7 @@ export function smartOrderSchedule(input) {
   if(transitDays!==null&&(!Array.isArray(transitDays)||transitDays.length!==2||transitDays.some(x=>!Number.isInteger(x)||x<1||x>60)||transitDays[0]>transitDays[1]))throw Error('invalid_transit_days');
   const transit=delivery==='pickup'?[0,0]:region==='unknown'?null:transitDays||(region==='west'?(delivery==='jnt'?[1,2]:[1,3]):[5,10]);
   const build=service=>{
-    const urgent=service==='express',start=step(base,(urgent?0:2)+extra,shopOpen),end=step(base,(urgent?1:3)+extra+(waitingReview?1:0),shopOpen);
+    const urgent=service==='express',start=step(base,(urgent?0:2)+(urgent&&delivery!=='pickup'&&load==='busy'&&!waitingReview?0:extra),shopOpen),end=step(base,(urgent?1:3)+extra+(waitingReview?1:0),shopOpen);
     const dispatchStart=nextOpen(start,dispatchOpen),dispatchEnd=nextOpen(end,dispatchOpen);
     const arrivalStart=transit?add(dispatchStart,transit[0]):null,arrivalEnd=transit?add(dispatchEnd,transit[1]):null;
     const subtotalSen=items.reduce((n,i)=>n+i.qty*(urgent?i.expressSen:i.standardSen),0);

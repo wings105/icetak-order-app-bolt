@@ -8,6 +8,7 @@ export type ProductEta={status:string;paymentDate?:string;requiredDate?:string;d
 const safe=(s:unknown)=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c));
 const fmt=(d?:string)=>d&&/^\d{4}-\d{2}-\d{2}$/.test(d)?new Date(d+'T12:00:00+08:00').toLocaleDateString('ms-MY',{day:'numeric',month:'short',timeZone:'Asia/Kuala_Lumpur'}):'—';
 const range=(a?:string,b?:string)=>a===b?fmt(a):fmt(a)+' – '+fmt(b);
+const sameDayHint=(q:ProductEta)=>q.dispatchStart===q.paymentDate&&q.transitDays?.[0]===1&&!q.waitingReview&&q.arrivalStart?'<small>Berpotensi sampai seawal '+safe(fmt(q.arrivalStart))+' jika sempat dipos hari ini dan courier beroperasi.</small>':'';
 export const etaItems=(items:EtaItem[])=>items.map(i=>({k:i.k||i.product_type,process:i.process||'Pre-order',review:i.review,review_required:i.review_required===true}));
 export async function fetchProductEta(items:EtaItem[],delivery:string,address:Address,date:string):Promise<ProductEta>{
  if(!address?.postcode||!address?.state)return {status:'unknown_address'};
@@ -17,8 +18,8 @@ export async function fetchProductEta(items:EtaItem[],delivery:string,address:Ad
 }
 export function productEtaHtml(q:ProductEta){
  if(q.status!=='ok')return '<p class="smart-eta-note">'+(q.status==='unknown_address'?'Lengkapkan alamat dan poskod untuk anggaran.':'Anggaran belum tersedia. Sila semak dengan seller jika ada tarikh penting.')+'</p>';
- const status=q.risk==='safe'?'Dijangka sempat':q.risk==='risk'?'Ada risiko sampai lewat':q.risk==='late'?'Risiko lewat tinggi':'Pilih tarikh untuk semak risiko';
- const labels=['Bayar','Anggaran pos','Anggaran sampai','Tarikh perlu'],dates=[fmt(q.paymentDate),range(q.dispatchStart,q.dispatchEnd),range(q.arrivalStart,q.arrivalEnd),fmt(q.requiredDate)],icons=['💳','📦','🚚','📅'];
+ const status=q.risk==='safe'?'Dijangka sempat':q.risk==='risk'?'Berpotensi sempat, tertakluk kepada proses dan courier':q.risk==='late'?'Tarikh penerimaan tidak dijamin':'Pilih tarikh untuk semak risiko';
+ const labels=['Bayar','Sasaran pos','Anggaran sampai','Tarikh perlu'],dates=[fmt(q.paymentDate),range(q.dispatchStart,q.dispatchEnd),range(q.arrivalStart,q.arrivalEnd),fmt(q.requiredDate)],icons=['💳','📦','🚚','📅'];
  return '<div class="smart-eta-grid">'+labels.map((l,i)=>'<div><span>'+icons[i]+'</span><small>'+l+'</small><b>'+safe(dates[i])+'</b></div>').join('')+'</div><p class="smart-eta-risk '+safe(q.risk)+'">'+status+'</p>'+(q.waitingReview?'<p class="smart-eta-note">Pengesahan design yang lewat boleh mengubah anggaran.</p>':'')+'<p class="smart-eta-note">Anggaran jika bayar sekarang, bukan jaminan. Proses segera hanya untuk penyediaan produk, bukan servis penghantaran ekspres.</p>';
 }
 const slots=new WeakMap<HTMLElement,{key:string}>();
@@ -57,7 +58,7 @@ export function mountDirectQuote(host:HTMLElement|null,items:EtaItem[],delivery:
  invalidate();host.innerHTML='<b>Anggaran jadual tempahan</b><p class="smart-eta-note">Mengira harga dan anggaran…</p>';
  const courierButtons=Array.from(root?.querySelectorAll<HTMLElement>('[data-courier-eta]')||[]);
  const codes=['spx','jnt','ninja'];
- const putCourier=(code:string,q:DirectQuote)=>{const el=courierButtons.find(e=>e.dataset.courierEta===code);if(!el)return;if(q.status!=='ok'){el.textContent=q.status==='unknown_address'?'Lengkapkan alamat untuk anggaran':'Anggaran belum tersedia';return}const transit=q.transitDays||[],risk=q.risk==='safe'?'Dijangka sempat':q.risk==='risk'?'Ada risiko lewat':q.risk==='late'?'Risiko lewat tinggi':'';el.innerHTML='<b>Anggaran sampai: '+safe(range(q.arrivalStart,q.arrivalEnd))+'</b>'+(transit.length===2?'<small>Transit biasa '+safe(transit[0]===transit[1]?String(transit[0]):transit.join('–'))+' hari</small>':'')+(risk?'<small class="smart-eta-risk '+safe(q.risk)+'">'+risk+'</small>':'')};
+ const putCourier=(code:string,q:DirectQuote)=>{const el=courierButtons.find(e=>e.dataset.courierEta===code);if(!el)return;if(q.status!=='ok'){el.textContent=q.status==='unknown_address'?'Lengkapkan alamat untuk anggaran':'Anggaran belum tersedia';return}const transit=q.transitDays||[],risk=q.risk==='safe'?'Dijangka sempat':q.risk==='risk'?'Berpotensi sempat':q.risk==='late'?'Tarikh penerimaan tidak dijamin':'';el.innerHTML='<b>Anggaran sampai: '+safe(range(q.arrivalStart,q.arrivalEnd))+'</b>'+(transit.length===2?'<small>Transit biasa '+safe(transit[0]===transit[1]?String(transit[0]):transit.join('–'))+' hari</small>':'')+(risk?'<small class="smart-eta-risk '+safe(q.risk)+'">'+risk+'</small>':'')+sameDayHint(q)};
  for(const el of courierButtons)el.textContent='Mengira anggaran…';
  const pending=Object.fromEntries(codes.map(code=>[code,fetchDirectQuote(items,code,address,date).then(q=>{if(directSlots.get(host)===request&&host.isConnected)putCourier(code,q);return q}).catch(err=>{if(directSlots.get(host)===request&&host.isConnected)putCourier(code,{status:'unavailable'});if(code===delivery)throw err;return {status:'unavailable'} as DirectQuote})]));
  void pending[delivery].then(q=>{
