@@ -27,7 +27,7 @@
     "check:conversation-lifecycle": "node --experimental-strip-types scripts/check-conversation-lifecycle.mjs",
     "check:task-station": "node --experimental-strip-types scripts/check-task-station.mjs",
     "check:acrylic-actions": "node --experimental-strip-types scripts/check-acrylic-actions.mjs",
-    "check:smart-scheduling": "node scripts/check-smart-order-scheduling.mjs && node scripts/check-smart-draft-quote.mjs && node scripts/check-smart-checkout.mjs"
+    "check:smart-scheduling": "node scripts/check-smart-order-scheduling.mjs && node scripts/check-smart-draft-quote.mjs && node scripts/check-smart-checkout.mjs && node scripts/check-all-product-eta.mjs"
   },
   "dependencies": {
     "@cloudflare/puppeteer": "1.4.0",

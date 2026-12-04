@@ -1,5 +1,6 @@
 import { supabase } from './appdeploy-client';
 import './customer-account.css';
+import {mountProductEta,fetchProductEta,productEtaHtml} from './smart-product-eta';
 
 type Address = {
   id: string;
@@ -307,6 +308,9 @@ function enhanceCheckout() {
       ? `<span>📍</span><div><b>${esc(address.label)}${address.isDefault ? ' <small>Default</small>' : ''}</b><p>${esc(address.recipientName)} • ${esc(address.summary)}</p></div><i>›</i>`
       : `<span>📍</span><div><b>Add or confirm delivery address</b><p>Address lama perlu disemak sebelum courier checkout</p></div><i>›</i>`;
   }
+  const etaCart=JSON.parse(localStorage.getItem('cart')||'[]') as CartItem[];
+  const etaDate=main.querySelector<HTMLInputElement>('#date')?.value||'';
+  mountProductEta(main.querySelector<HTMLElement>('[data-product-eta]'),etaCart,shipping,selectedAddress()||null,etaDate);
   if (!main.querySelector('[data-ca-checkout-profile]')) {
     const profile = document.createElement('button');
     profile.type = 'button';
@@ -327,6 +331,7 @@ function injectProfileButtons() {
     hero.append(button);
   }
 }
+document.addEventListener('product-eta-date-change',()=>enhanceCheckout());
 async function beginLoggedCheckout() {
   const current = await loadAccount();
   if (!current) { requireSecureLogin(); return; }
@@ -340,6 +345,7 @@ async function beginLoggedCheckout() {
   const payment = shipping === 'pickup' ? document.querySelector<HTMLButtonElement>('.pay-option.active[data-p]')?.dataset.p || 'QR Pay' : 'QR Pay';
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
   const total = subtotal + (SHIPPING[shipping] || 0);
+  let etaHtml='';if(shipping!=='pickup'){try{etaHtml='<section>'+productEtaHtml(await fetchProductEta(cart,shipping,address||null,date))+'</section>'}catch{etaHtml='<p class="smart-eta-note">Anggaran sementara tidak tersedia.</p>'}}
   const itemHtml = cart.map((item) => `<article><div><b>${item.qty}× ${esc(item.title)}</b><span>${esc(item.size)} • ${esc(item.style)}</span></div><strong>${money(item.price * item.qty)}</strong></article>`).join('');
   const wrap = modal(`<button data-ca-close class="ca-x">×</button><h2>Review Order</h2><section class="ca-order-review">
     <div><span>Customer</span><b>${esc(current.customer.displayName)}</b></div>
@@ -347,7 +353,7 @@ async function beginLoggedCheckout() {
     <div><span>Date</span><b>${esc(date)}</b></div>
     <div><span>${shipping === 'pickup' ? 'Pickup' : 'Delivery'}</span><b>${shipping === 'pickup' ? 'Bandar Baru Pasir Puteh' : esc(address!.summary)}</b></div>
     ${itemHtml}<div class="total"><span>Total</span><b>${money(total)}</b></div></section>
-    <label class="ca-check ca-notify"><input type="checkbox" data-ca-notify checked><span>Terima notifikasi WhatsApp untuk status order</span></label>
+    ${etaHtml}<label class="ca-check ca-notify"><input type="checkbox" data-ca-notify checked><span>Terima notifikasi WhatsApp untuk status order</span></label>
     <button data-ca-confirm-checkout class="ca-primary">Confirm & Place Order</button><button data-ca-close class="ca-secondary">Back to Edit</button>`);
   wrap.querySelector<HTMLButtonElement>('[data-ca-confirm-checkout]')!.onclick = async () => {
     const button = wrap.querySelector<HTMLButtonElement>('[data-ca-confirm-checkout]')!;

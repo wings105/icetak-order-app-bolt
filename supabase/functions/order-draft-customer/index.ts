@@ -247,6 +247,13 @@ Deno.serve(async (request) => {
 
     const draft = await load(token);
     if (draft.status === 'rejected') return out({ ok: false, error: 'Quotation ini telah dibatalkan. Sila hubungi iCetak untuk bantuan.' }, 409);
+    if (body.action === 'fixed_eta') {
+      if (!draft.payment_required || draft.payment_mode!=='prepaid' || !draft.admin_approved_at || draft.order_id) return out({ok:false,error:'eta_unavailable'},409);
+      const customer=allowedCustomer(body.customer||{});
+      const items=(draft.working_draft?.items||[]).map((i:any)=>({k:i.k||i.product_type,process:i.process,review:i.review,review_required:i.review_required===true}));
+      const q=await db.rpc('icetak_checkout_product_eta',{p_items:items,p_delivery:text(body.delivery).toLowerCase(),p_state:customer.state||'',p_postcode:customer.postcode||'',p_required_date:draft.working_draft?.date_need||null});
+      if(q.error)throw q.error;return out({ok:true,eta:q.data});
+    }
     if (body.action === 'smart_quote') {
       if (!eligibleSmartDraft(draft)) return out({ok:false,error:'smart_ineligible_draft'},409);
       return out({ok:true,quote:await smartQuote(draft,body)});
