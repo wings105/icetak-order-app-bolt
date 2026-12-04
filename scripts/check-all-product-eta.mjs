@@ -13,3 +13,5 @@ assert.ok(html.includes('\n.smart-timeline{display:grid;grid-template-columns:re
 assert.ok(html.includes('etaLateActions')&&html.includes('fixedBlocks')&&edge.includes("['risk','late'].includes(eta.risk)")&&edge.includes('fixed_eta_risk'));
 
 assert.ok(html.includes("api('courier_quotes'")&&html.includes('etaConfirmRisk')&&main.includes('data-courier-eta'));
+
+assert.ok(html.includes('smart_admin_date_suggested===true')&&html.includes('smartDate||null'));
