@@ -1,5 +1,5 @@
 import {chatStatus,chatStatusLines} from "./chat-status.ts";
-import {briefAction} from "./lifecycle.ts";
+import {briefAction,tickReviewRequired} from "./lifecycle.ts";
 import {acrylicRules,ACRYLIC_VERSION,ACRYLIC_RULES_REVISION,ACRYLIC_EVIDENCE_POLICY,isDesignInstruction,parseCheckoutUnits,norm,cleanWording,isClearCheckoutWording,type RecordData as Obj} from "./acrylic-rules.ts";
 export type AcrylicDeps = {resolveGroup?:(input:Obj,bridge:string)=>Promise<Obj>;db:(p:string,b?:unknown)=>Promise<any>;clickup:(token:string,p:string,m?:string,b?:unknown)=>Promise<any>;digest:(s:string)=>Promise<string>;safeDownload:(url:string,allow:boolean)=>Promise<any>;clock:(s:any)=>string;rich:(s:string)=>Obj[];inbox:string};
 const CF={name:"7c88d5cf-56e9-4108-86c5-b8e7baaf5bdc",review:"01cec4ef-a30b-443d-a43a-9ab09835b78c",ai:"d84d57b3-41f3-473d-b502-4e7bf45ace0c",confirmed:"afa87c64-3e48-4056-b720-cf8ea9b243e8"};
@@ -310,7 +310,10 @@ export async function processAcrylic(job:Obj,token:string,bridge:string,d:Acryli
    if(commentId)await d.clickup(token,"comment/"+commentId,"PUT",body);
    else {const posted=await d.clickup(token,"task/"+id+"/comment","POST",body);if(!posted.id)throw Error("COMMENT_UNCERTAIN");commentId=String(posted.id);}
   }
-  if(!rules.ready&&!scope.note&&!rules.wording){
+  try{
+    await tickReviewRequired(d.clickup,token,id,"acrylic",commentId,rules.review_requested===true||scope.target.review_required===true);
+   }catch(e){brief.confirmed=false;throw e;}
+   if(!rules.ready&&!scope.note&&!rules.wording){
    brief.followup=await acrylicFollowup(scope,ctx,task,token,bridge,d);
    if(brief.followup.cf)brief.field_receipts.followup=brief.followup.cf;
   }
