@@ -9,8 +9,8 @@ const errorText:Record<string,string>={CLICKUP_NOT_CONNECTED:'API ClickUp belum 
 async function fingerprint(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(n=>n.toString(16).padStart(2,'0')).join('');}
 export function createTaskClickUpHandler({url,key,fetcher=fetch,trustedActor}:{url:string;key:string;fetcher?:typeof fetch;trustedActor?:{username:string;role:string;permissions:string[]}}){
  const service={apikey:key,authorization:`Bearer ${key}`};
- async function db(path:string,body?:unknown,method=body===undefined?'GET':'POST'){
-  const r=await fetcher(url+'/rest/v1/'+path,{method,headers:{...service,'content-type':'application/json',prefer:'return=representation'+(path.includes('on_conflict=')?',resolution=merge-duplicates':'')},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
+ async function db(path:string,body?:unknown,method=body===undefined?'GET':'POST',timeoutMs=15000){
+  const r=await fetcher(url+'/rest/v1/'+path,{method,headers:{...service,'content-type':'application/json',prefer:'return=representation'+(path.includes('on_conflict=')?',resolution=merge-duplicates':'')},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(timeoutMs)});
   const data=await r.json().catch(()=>null);if(!r.ok)throw Error(data?.message||'DATABASE_FAILED');return data;
  }
  const rpc=(name:string,body:Data)=>db('rpc/'+name,body);
@@ -125,7 +125,13 @@ export function createTaskClickUpHandler({url,key,fetcher=fetch,trustedActor}:{u
     if(task.status?.status!==b.expected_status||String(task.date_updated)!==b.expected_updated_at)throw Error('TASK_CHANGED');
     step='status';await patch(actionId,{step});dispatched=true;await provider(token,'task/'+encodeURIComponent(b.task_id),{status:b.status},'PUT');
     const fresh=await liveTask(token,b.task_id);if(fresh.status?.status!==b.status)throw Error('PROVIDER_UNCERTAIN');await project(fresh);
-    const result={status:fresh.status.status,updated_at:String(fresh.date_updated),verified:true};await patch(actionId,{state:'succeeded',step:'verified',result});return response({ok:true,...result});
+    const result={status:fresh.status.status,updated_at:String(fresh.date_updated),verified:true};await patch(actionId,{state:'succeeded',step:'verified',result});
+    if(!trustedActor && String(result.status).toLowerCase()==='print alamat'){
+     try {
+      await db('rpc/sop_gate_observe',{p_request:actionId,p_review:b.sop_review==null?null:typeof b.sop_review==='string'&&b.sop_review.length===36?b.sop_review:'invalid'},'POST',1000);
+     } catch { console.warn('SOP monitor audit unavailable'); }
+    }
+    return response({ok:true,...result});
    }
    if(direct&&directFile){
     const multipart=new FormData();multipart.set('attachment',new File([await directFile.arrayBuffer()],direct.name,{type:direct.mime}));
