@@ -4,7 +4,7 @@ import {formatPrintWording} from "./wording-style.ts";
 import {chatStatus,chatStatusLines} from "./chat-status.ts";
 import {resolveOrderGroup} from "./group-context.ts";
 import {processPrint,loadPrintContext,taskPhone} from "./print-brief.ts";
-import {briefAction,newCustomerMessages} from "./lifecycle.ts";
+import {briefAction,newCustomerMessages,purchasedReview,tickReviewRequired} from "./lifecycle.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {processAcrylic} from "./acrylic.ts";
 // Exact task-scoped, idempotent ClickUp order brief delivery.
@@ -61,7 +61,7 @@ const CF={
  confirmed:"afa87c64-3e48-4056-b720-cf8ea9b243e8"
 };
 const normalized=(s:unknown)=>string(s,4000).toLocaleLowerCase().replace(/\s+/g," ").trim();
-const field=(task:Obj,name:string)=>(task.custom_fields||[]).find((x:Obj)=>String(x.name||"").toLowerCase()===name.toLowerCase());
+const field=(task:Obj,name:string)=>(task.custom_fields||[]).find((x:Obj)=>name.toLowerCase()==="review customer"?x.id===CF.review:String(x.name||"").toLowerCase()===name.toLowerCase());
 const fieldChecked=(x:Obj|undefined)=>x?.value===true||x?.value==="true"||x?.value===1||x?.value==="1";
 function extractInstruction(text:string){
  const match=string(text,600).match(/^\s*(?:nama\s*custom|custom\s*name|wording|nama|name|tulisan|text|ayat|write|tulis)\s*[:=,\-]\s*([\s\S]{2,180})$/i);
@@ -1509,7 +1509,8 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   const primaryConfidence=holdForReview?Number(previous.confidence||0):confidence;
   const primaryImage=holdForReview?string(previous.image,1000):img;
   const primaryBackup=holdForReview?string(previous.image_backup,1100):(backupImage||string(previous.image_backup,3500));
-  const requiresReview=aiConfirmation.review_requested===true||reviewRequested(chronological)||Boolean(previous.review_requested);
+  const exactLocalItem=directScope?orderItems.filter((x:Obj)=>x.local_item_id===directScope.target_item_id):[];
+   const requiresReview=purchasedReview(product.variation)||(exactLocalItem.length===1&&exactLocalItem[0].review_required===true)||requestsDesignPreview(note)||aiConfirmation.review_requested===true||(!context.ambiguous&&!context.truncated&&!context.unavailable&&reviewRequested(chronological))||Boolean(previous.review_requested);
   const followupNote=followupRemark(followup,!!primaryWording&&!followup.defaulted);
   let text=briefText(id,productSku,primaryWording,primaryInstruction,primaryImage,requiresReview,
    holdForReview?true:(verified||existingConfirmed),primaryConfidence,originalNote,proof,product,string(directScope?.order_no||s.order_reference))
@@ -1559,7 +1560,8 @@ async function process(job:Obj,clickupToken:string,bridge:string){
    if(!posted?.id)throw Error("COMMENT_UNCERTAIN");
    commentId=String(posted.id);
   }
-  // Avoid overwriting staff decisions: only apply AI Check to an empty / already-AI Check Review field.
+  await tickReviewRequired(clickup,clickupToken,id,"design editing -topper",commentId,requiresReview);
+   // Avoid overwriting staff decisions: only apply AI Check to an empty / already-AI Check Review field.
   const review=field(task,"Review customer");
   const reviewValue=String(review?.value?.id||review?.value||"");
   const selectedReviewOption=(review?.type_config?.options||[]).find((option:Obj)=>
