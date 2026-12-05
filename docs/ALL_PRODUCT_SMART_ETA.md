@@ -11,3 +11,6 @@ Guest and authenticated website courier checkout now calculate per-item process 
 
 ## Shared production load
 Production backend deployed: all products read one cached Normal/Busy/Peak load from distinct ClickUp production tasks due today/overdue/URGENT; known unpaid tasks and print-batch jobs excluded. Same configurable shared capacity, initially 30 tasks/day. Incomplete snapshots fallback Busy. Actual customer browser/payment/ClickUp provider journey remains unverified.
+
+## Count-based production load
+Admin Settings > Production Load — Semua Produk. Auto defaults: Normal below 40, Busy 40–70 inclusive, Peak above 70. Editable normal_below, busy_max, fallback_load and manual_load; default auto/manual normal/fallback busy. The old capacity key is retained solely for backward compatibility. Incomplete or stale snapshots still use configured fallback, not an optimistic low count. Existing checkout price locks and pickup flows unchanged. SQL tests run in rollback transaction.
