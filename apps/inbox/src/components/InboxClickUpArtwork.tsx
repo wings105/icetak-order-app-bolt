@@ -3,13 +3,14 @@ import { ExternalLink } from 'lucide-react';
 import { safeClickUpFile, type ClickUpAttachment, type ClickUpResult } from '../lib/inboxClickUp';
 
 function Artwork({ attachment }: { attachment: ClickUpAttachment }) {
- const [failed, setFailed] = useState<string[]>([]);
+ const [failedUrl, setFailedUrl] = useState('');
  const url = safeClickUpFile(attachment.url);
- const preview = safeClickUpFile(attachment.preview_url);
+ const isImage = Boolean(safeClickUpFile(attachment.preview_url));
  if (!url) return null;
- const image = preview && [preview, url].find(source => !failed.includes(source));
  return <a href={url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
-  {image && <img src={image} alt={attachment.name || 'Artwork ClickUp'} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(sources => [...sources, image])} className="max-h-48 w-full bg-[var(--surface-muted)] object-contain"/>}
+  {isImage && (failedUrl === url
+   ? <span className="block px-2 pt-2 text-[10px] text-[var(--text-secondary)]">Klik untuk buka gambar asal di ClickUp.</span>
+   : <img src={url} alt={attachment.name || 'Artwork ClickUp'} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedUrl(url)} className="max-h-48 w-full bg-[var(--surface-muted)] object-contain"/>)}
   <span className="flex items-center gap-1.5 px-2 py-1.5 text-[10px] text-[var(--accent)]">
    {attachment.ai_generated && <span className="shrink-0 rounded bg-violet-500/15 px-1.5 py-0.5 font-semibold text-violet-700 dark:text-violet-300">Artwork AI</span>}
    <span className="min-w-0 flex-1 truncate" title={attachment.name}>{attachment.name || 'Buka fail'}</span><ExternalLink size={10} className="shrink-0"/>
