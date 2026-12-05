@@ -1,5 +1,5 @@
 import {chatStatus,chatStatusLines} from "./chat-status.ts";
-import {briefAction} from "./lifecycle.ts";
+import {briefAction,purchasedReview,tickReviewRequired,PRODUCTION_STAGE_ID} from "./lifecycle.ts";
 
 type Data = Record<string, any>;
 type Deps = {
@@ -20,7 +20,7 @@ const version = "edible-wafer-v1";
 const aiCheckOption = "d84d57b3-41f3-473d-b502-4e7bf45ace0c";
 const text = (v:unknown,n=1600) => typeof v==="string" ? v.trim().slice(0,n) : "";
 const norm = (v:unknown) => text(v).toLowerCase().replace(/[″“”"]/g," inch").replace(/\s+/g," ");
-const cf = (t:Data,name:string) => (t.custom_fields||[]).find((f:Data)=>norm(f.name)===norm(name));
+const cf = (t:Data,name:string) => (t.custom_fields||[]).find((f:Data)=>norm(name)==="review customer"?f.id===PRODUCTION_STAGE_ID:norm(f.name)===norm(name));
 const checked = (v:unknown) => [true,"true",1,"1"].includes(v as string);
 const enc = (v:string) => encodeURIComponent(v);
 const exactId = (v:unknown) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(text(v));
@@ -254,7 +254,7 @@ async function loadScope(s:Data,task:Data,profile:string,d:Deps):Promise<Data> {
    phone,allow_whatsapp_phone_fallback:allowWhatsappPhoneFallback,print_line:printLine,
    note:text(o.buyer_message),note_unverified:!o.detail_complete,single_item_scope:items.length===1,
    other_sizes:items.filter((x:Data)=>x.provider_variation_id!==row.provider_variation_id).flatMap((x:Data)=>unitSize(x.variation_name)),
-   target:{profile,purchased_size:row.variation_name,title:row.title,quantity:Number(row.quantity),layer:row.layer||null}};
+   target:{profile,purchased_size:row.variation_name,title:row.title,quantity:Number(row.quantity),layer:row.layer||null,review_required:purchasedReview(row.variation_name)}};
  }
  if(!exactId(s.order_id))throw Error("ORDER_LINK_REQUIRED");
  const scope=await d.db("rpc/icetak_print_brief_direct_scope",{p_order_id:s.order_id,p_task_id:s.task_id});
@@ -456,6 +456,7 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    }
   }
   brief={...brief,comment_id:commentId,comment_hash:hash,checked_message_ids:brief.evidence.map((m:Data)=>m.id)};
+   await tickReviewRequired(d.clickup,token,id,route.initial_status,commentId,result.review_requested===true);
   if(status==="BRIEF_READY") {
    const latest=await d.clickup(token,"task/"+id);
    assertTask(latest,id,route.initial_status);
