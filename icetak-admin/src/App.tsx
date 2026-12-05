@@ -1,3 +1,4 @@
+import SopCompliance from './pages/SopCompliance';
 import { lazy, Suspense, useState } from 'react';
 import { supabase } from './lib/supabase';
 import './order-fulfillment-tracking';
@@ -235,7 +236,7 @@ export default function App({ adminData }: Props) {
       case 'integrations': return <Integrations />;
       case 'staff': return <StaffRoles currentPermissions={permissions} />;
       case 'shopee-monitor': return <Suspense fallback={<p>Memuatkan Shopee Monitor…</p>}><ShopeeOperations/></Suspense>;
-      case 'settings': return <Settings isOwner={adminData?.admin?.role==='owner'} permissions={permissions} onOpenAiLearning={() => navigate('ai-learning')} />;
+      case 'settings': return <>{(adminData?.admin?.role==='owner'||permissions.includes('manage_admins'))&&<SopCompliance/>}<Settings isOwner={adminData?.admin?.role==='owner'} permissions={permissions} onOpenAiLearning={() => navigate('ai-learning')} /></>;
       case 'ai-learning': return permissions.includes('view_finance') || permissions.includes('manage_admins')
         ? <Suspense fallback={<div style={{ padding: 24 }}>Loading AI Learning...</div>}><AiLearningSettings /></Suspense>
         : <Dashboard canViewFinance={permissions.includes('view_finance')} onOpenTarget={openTarget} onOpenFocus={canViewAi?()=>navigate('customer-focus'):undefined} adminOrders={adminData?.orders} onQuickOrder={() => navigate('create-order')} onOpenOrder={openOrder} />;

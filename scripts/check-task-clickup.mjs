@@ -16,7 +16,7 @@ function fixture(){
   const u=new URL(input),method=options.method||'GET',body=typeof options.body==='string'?JSON.parse(options.body):options.body;
   if(u.hostname==='api.clickup.com'){
    state.provider.push({path:u.pathname,method,body});assert.equal(options.headers.authorization,'qa-not-a-real-token');
-   if(u.pathname.endsWith('/list/18375902'))return json({id:'18375902',statuses:[{status:'design edible image'},{status:'review'},{status:'complete',type:'closed'}]});
+   if(u.pathname.endsWith('/list/18375902'))return json({id:'18375902',statuses:[{status:'design edible image'},{status:'review'},{status:'print alamat'},{status:'complete',type:'closed'}]});
    if(u.pathname.includes('/field/')){if(state.rejectField)return json({},400);state.review=method==='DELETE'?null:body.value;state.updated=String(Number(state.updated)+1);return json({});}
    if(u.pathname.endsWith('/attachment')){assert(body instanceof FormData);const file=body.get('attachment');assert.equal(file.name,'final.png');assert.deepEqual(new Uint8Array(await file.arrayBuffer()),png);if(state.attachmentUncertain)return json({},503);const attachment={id:'attachment-1',title:'final.png',url:'https://attachments.clickup.com/qa/final.png'};state.attachments.push(attachment);return json(attachment);}
    if(u.pathname.endsWith('/comment')){
@@ -35,6 +35,10 @@ function fixture(){
   if(u.pathname.endsWith('/rpc/icetak_task_workspace_read'))return json({items:[{task_id:taskId,source_status:'design edible image'}]});
   if(u.pathname.endsWith('/rpc/icetak_project_clickup_work')){state.projected.push(body);return json({ok:true});}
   if(u.pathname.endsWith('/rpc/ingest_clickup_event')){assert.equal(body.p_event.raw_payload.task.id,taskId);state.ingested.push(body.p_event);return json({accepted:true});}
+  if(u.pathname.endsWith('/rpc/sop_gate_observe')){
+   state.audit=body;
+   return state.auditFailure?json({},503):json(null);
+  }
   if(u.pathname.endsWith('/rpc/icetak_claim_task_clickup_action')){
    const existing=state.receipts.get(body.p_request);
    if(existing){if(JSON.stringify(existing.payload)!==JSON.stringify(body.p_payload))return json({message:'REQUEST_CONFLICT'},409);return json({claimed:false,receipt:existing});}
@@ -64,7 +68,7 @@ function fixture(){
 }
 {
  const {state,call}=fixture();const connected=await call({action:'connect',token:'qa-not-a-real-token'});assert.equal(connected.status,200);assert(!JSON.stringify(connected).includes(state.token));
- const options=await call({action:'options',task_id:taskId});assert.equal(options.body.statuses.length,3);assert.equal(options.body.review.id,REVIEW_FIELD);
+ const options=await call({action:'options',task_id:taskId});assert.equal(options.body.statuses.length,4);assert.equal(options.body.review.id,REVIEW_FIELD);
  const payload={action:'status',task_id:taskId,request_id:id(),status:'review',expected_status:'design edible image',expected_updated_at:'old'};
  assert.equal((await call(payload)).status,409);assert.equal(state.provider.filter(c=>c.method==='PUT').length,0);
  payload.expected_updated_at='1000';payload.request_id=id();assert.equal((await call(payload)).body.verified,true);assert.equal((await call(payload)).body.replayed,true);
@@ -114,3 +118,15 @@ for(const url of ['https://evil.test/a','https://user:pass@attachments.clickup.c
 await assert.rejects(originalAttachment(assets[0],async()=>new Response(null,{status:302,headers:{location:'https://127.0.0.1/private'}})),/INVALID_ATTACHMENT_HOST/);
 const native=new Uint8Array([56,66,80,83,0,1]);assert.deepEqual((await originalAttachment(assets.find(a=>a.id==='native'),async()=>new Response(native))).bytes,native);
 console.log('PASS task ClickUp: auth, live dropdowns, review field allowlist/options/clear/stale/readback/replay, Complete task, direct binary upload without Storage, native-file bytes, paged-comment attachment parsing/dedup, thumbnail versus original, download host/redirect limits, existing upload/receipt guards. No live writes.');
+
+for(const evidence of [null,id(),'bad']){
+ for(const auditFailure of [false,true]){
+  const {state,call}=fixture();
+  state.token='qa-not-a-real-token';state.auditFailure=auditFailure;
+  const request_id=id();
+  const result=await call({action:'status',task_id:taskId,status:'print alamat',expected_status:state.status,expected_updated_at:state.updated,request_id,sop_review:evidence});
+  assert.equal(result.status,200);
+  assert.equal(state.receipts.get(request_id).state,'succeeded');
+  assert.deepEqual(state.audit,{p_request:request_id,p_review:evidence==='bad'?'invalid':evidence});
+ }
+}
