@@ -4,8 +4,9 @@ import { Conversation } from '../types';
 import { WindowBadge } from './WindowBadge';
 import { StatusBadge } from './StatusBadge';
 import { OrderSessionBadge } from './OrderSessionBadge';
-import { ChannelBadge } from './ChannelBadge';
-import { Archive, ArchiveRestore, MailOpen, AlertTriangle, PanelsTopLeft, ChevronLeft, CheckCheck, Loader2 } from 'lucide-react';
+import { ChannelBadge, WhatsAppIcon } from './ChannelBadge';
+import { normalizePhone } from '../lib/googleContactCache';
+import { Archive, ArchiveRestore, MailOpen, AlertTriangle, PanelsTopLeft, ChevronLeft, CheckCheck, Loader2, ExternalLink } from 'lucide-react';
 
 interface ChatHeaderProps {
   conversation: Conversation;
@@ -17,6 +18,7 @@ interface ChatHeaderProps {
   showCustomerPanel: boolean;
   onMarkReplied: () => Promise<void>;
   orderOnly?: boolean;
+  orderPhone?: string | null;
 }
 
 function getInitials(name: string): string {
@@ -32,6 +34,14 @@ function avatarColor(id: string): string {
   return AVATAR_COLORS[id.charCodeAt(id.length - 1) % AVATAR_COLORS.length];
 }
 
+function whatsappNumber(phone?: string | null): string {
+  const raw = phone?.trim() ?? '';
+  if (!/^\+?[\d\s().-]+$/.test(raw)) return '';
+  const digits = raw.replace(/\D/g, '');
+  const number = raw.startsWith('+') ? digits : digits.startsWith('00') ? digits.slice(2) : normalizePhone(raw);
+  return /^[1-9]\d{6,14}$/.test(number) ? number : '';
+}
+
 export function ChatHeader({
   conversation,
   onArchiveToggle,
@@ -42,10 +52,12 @@ export function ChatHeader({
   showCustomerPanel,
   onMarkReplied,
   orderOnly = false,
+  orderPhone,
 }: ChatHeaderProps) {
   const { customer, isArchived, isUrgent, lastInboundAt, orderStatus, channel, needsReply } = conversation;
   const [replying, setReplying] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
+  const phone = whatsappNumber(customer.phone) || whatsappNumber(orderPhone);
 
   const subtitle = channel === 'shopee' && customer.shopeeUsername
     ? `@${customer.shopeeUsername}`
@@ -79,8 +91,8 @@ export function ChatHeader({
           </div>
         </button>
 
-        <div className="flex-1 min-w-0">
-        <button onClick={onShowCustomerPanel} className="max-w-full text-left" title="Buka Customer Workspace">
+        <div className="flex flex-1 min-w-0 items-start gap-1">
+        <button onClick={onShowCustomerPanel} className="min-w-0 max-w-full text-left" title="Buka Customer Workspace">
           <div className="flex items-center gap-2 min-w-0">
             <p className="text-sm font-semibold text-[var(--text)] dark:text-[var(--text)] truncate">{customer.name}</p>
             <ChannelBadge channel={channel} size="xs" />
@@ -92,6 +104,14 @@ export function ChatHeader({
             {orderOnly && <span className="rounded-full bg-orange-500/15 px-2 py-0.5 text-[9px] font-semibold text-orange-700 dark:text-orange-300">Order customer · belum ada chat</span>}
           </div>
         </button>
+        {phone && <span className="inline-flex shrink-0 gap-0.5 text-emerald-700 dark:text-emerald-300">
+          <a href={`whatsapp://send?phone=${phone}`} title="Buka aplikasi WhatsApp" aria-label="Buka aplikasi WhatsApp" className="rounded p-1 hover:bg-black/5 dark:hover:bg-white/10">
+            <WhatsAppIcon size={14} />
+          </a>
+          <a href={`https://wa.me/${phone}`} target="_blank" rel="noopener noreferrer" title="Buka WhatsApp melalui wa.me" aria-label="Buka WhatsApp melalui wa.me" className="rounded p-1 hover:bg-black/5 dark:hover:bg-white/10">
+            <ExternalLink size={14} aria-hidden="true" />
+          </a>
+        </span>}
         </div>
         <div className="basis-full sm:hidden" aria-hidden="true" />
         <ConversationLifecycleBadge conversation={conversation} />

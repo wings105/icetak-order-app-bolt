@@ -64,7 +64,7 @@ function buildOrderOnlyConversation(order: ExternalOrderSummary, messages: Messa
     customer: {
       id: `order-buyer:${order.shopee_buyer_id || order.customer_phone_normalized || order.id}`,
       name: customerName,
-      phone: order.customer_phone || order.customer_phone_normalized || undefined,
+      phone: order.customer_phone_normalized || order.customer_phone || undefined,
       address: order.delivery_address || undefined,
       shopeeUsername: order.shopee_username || undefined,
       notes: order.buyer_message || undefined,
@@ -309,7 +309,7 @@ function InboxApp() {
     <RealtimeReloader channelName="icetak-inbox-realtime" onConversationChange={reload} onMessageChange={handleRealtimeMessageChange} />
     <div className={`flex-shrink-0 w-full sm:w-[300px] lg:w-[320px] xl:w-[340px] border-r border-[var(--border)] ${mobileView === 'list' ? 'flex' : 'hidden sm:flex'} flex-col h-full`}><UnifiedInboxList conversations={mergedConversations} selectedId={selectedId} selectedOrderId={selectedOrder?.id ?? null} onSelect={handleSelect} onOrderSelect={(orderId, conversationId) => { void handleOrderSelect(orderId, conversationId); }} searchQuery={searchQuery} onSearchChange={setSearchQuery} /></div>
     <div className={`flex flex-1 min-w-0 h-full ${mobileView === 'chat' ? 'flex' : 'hidden sm:flex'}`}>
-      <div className="flex flex-col flex-1 min-w-0"><ChatArea conversation={activeConversation} messagesLoading={selectedId ? msgsLoading : false} orderOnly={Boolean(selectedOrder && !selectedOrderConversationId)} onArchiveToggle={handleArchiveToggle} onMarkUnread={handleMarkUnread} onUrgentToggle={handleUrgentToggle} onShowCustomerPanel={() => {if (!showCustomerPanel || confirmDesignNavigation()) setShowCustomerPanel(value=>!value);}} onBack={mobileView === 'chat' ? handleBackToList : undefined} showCustomerPanel={showCustomerPanel} composerText={composerText} onComposerChange={setComposerText} onSend={handleSend} searchQuery={searchQuery} initialMatchMessageId={initialMatchMessageId} onMarkReplied={handleMarkReplied} /></div>
+      <div className="flex flex-col flex-1 min-w-0"><ChatArea conversation={activeConversation} messagesLoading={selectedId ? msgsLoading : false} orderOnly={Boolean(selectedOrder && !selectedOrderConversationId)} orderPhone={selectedOrder && selectedOrderConversationId === activeConversation?.id ? selectedOrder.customer_phone_normalized || selectedOrder.customer_phone : undefined} onArchiveToggle={handleArchiveToggle} onMarkUnread={handleMarkUnread} onUrgentToggle={handleUrgentToggle} onShowCustomerPanel={() => {if (!showCustomerPanel || confirmDesignNavigation()) setShowCustomerPanel(value=>!value);}} onBack={mobileView === 'chat' ? handleBackToList : undefined} showCustomerPanel={showCustomerPanel} composerText={composerText} onComposerChange={setComposerText} onSend={handleSend} searchQuery={searchQuery} initialMatchMessageId={initialMatchMessageId} onMarkReplied={handleMarkReplied} /></div>
       {showCustomerPanel && (activeConversation || selectedOrder) && (
         <div className="fixed inset-0 z-[110] h-full w-full flex-shrink-0 overflow-hidden lg:relative lg:inset-auto lg:z-auto lg:w-[320px] xl:w-[360px]">
           {selectedOrder ? (

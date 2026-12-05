@@ -30,6 +30,7 @@ interface ChatAreaProps {
   searchQuery?: string;
   initialMatchMessageId?: string;
   orderOnly?: boolean;
+  orderPhone?: string | null;
 }
 
 interface ChatScrollState {
@@ -109,6 +110,7 @@ export function ChatArea({
   searchQuery = '',
   initialMatchMessageId,
   orderOnly = false,
+  orderPhone,
 }: ChatAreaProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -459,7 +461,7 @@ export function ChatArea({
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-[var(--chat-bg)] dark:bg-[var(--canvas)]">
 
-      <ChatHeader conversation={conversation} onArchiveToggle={() => onArchiveToggle(conversation.id)} onMarkUnread={() => onMarkUnread(conversation.id)} onUrgentToggle={() => onUrgentToggle(conversation.id)} onShowCustomerPanel={onShowCustomerPanel} onBack={onBack} showCustomerPanel={showCustomerPanel} onMarkReplied={() => onMarkReplied(conversation.id)} orderOnly={orderOnly} />
+      <ChatHeader conversation={conversation} onArchiveToggle={() => onArchiveToggle(conversation.id)} onMarkUnread={() => onMarkUnread(conversation.id)} onUrgentToggle={() => onUrgentToggle(conversation.id)} onShowCustomerPanel={onShowCustomerPanel} onBack={onBack} showCustomerPanel={showCustomerPanel} onMarkReplied={() => onMarkReplied(conversation.id)} orderOnly={orderOnly} orderPhone={orderPhone} />
 
       {conversation.channel === 'whatsapp' && <div className="sm:hidden px-4 py-2 bg-[#f0f2f5] dark:bg-[var(--surface-muted)]"><WindowBadge lastInboundAt={conversation.lastInboundAt} /></div>}
 
