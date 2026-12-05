@@ -213,7 +213,7 @@ async function smartQuote(draft: any, body: any) {
   const customer = allowedCustomer(body.customer || {});
   const delivery = text(body.delivery).toLowerCase();
   const date = body.required_date === null ? null : text(body.required_date);
-  const q=await db.rpc('icetak_smart_all_draft_plan',{p_work:draft.working_draft,p_delivery:delivery,p_state:customer.state||'',p_postcode:customer.postcode||'',p_date:date});
+  const q=await db.rpc('icetak_smart_all_draft_plan',{p_work:{...draft.working_draft,customer_force_urgent:body.force_urgent===true},p_delivery:delivery,p_state:customer.state||'',p_postcode:customer.postcode||'',p_date:date});
   if(q.error)throw q.error;
   const schedule=q.data;
   const priced = await db.rpc('icetak_smart_priced_work',{p_work:draft.working_draft,p_schedule:schedule});

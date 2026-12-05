@@ -360,11 +360,11 @@ async function beginLoggedCheckout() {
     const riskAck=Boolean(wrap.querySelector<HTMLInputElement>('[data-smart-risk-ack]')?.checked);if(quote?.requiresRiskAcknowledgement&&!riskAck){highlightRiskAck(wrap);toast('Sila sahkan risiko kelewatan',true);return}
     button.disabled = true; button.textContent = 'Creating…';
     try {
-      const payload={items:cart,date_need:quote?(quote.requiredDate||null):date,delivery:shipping,payment,total:quote?(quote.totalSen||0)/100:total,address_id:shipping==='pickup'?null:address!.id,consent:true,notify_whatsapp:wrap.querySelector<HTMLInputElement>('[data-ca-notify]')!.checked};
+      const payload={items:cart,...(quote?{force_urgent:quote.urgentUpgradeApplied===true}:{}),date_need:quote?(quote.requiredDate||null):date,delivery:shipping,payment,total:quote?(quote.totalSen||0)/100:total,address_id:shipping==='pickup'?null:address!.id,consent:true,notify_whatsapp:wrap.querySelector<HTMLInputElement>('[data-ca-notify]')!.checked};
       const result=quote?await rpc<Record<string,any>>('icetak_direct_account_checkout_confirm',{p_value:sessionValue(),p_payload:{...payload,checkout_request_id:await smartRequestId({...payload,total:undefined,account:current.customer.id})},p_fingerprint:quote.fingerprint,p_risk_ack:riskAck}):await rpc<Record<string,any>>('icetak_customer_checkout',{p_value:sessionValue(),p_payload:payload});
       localStorage.setItem('customer_token', String(result.customer_token || current.customer.customerToken));
       localStorage.setItem('cart', '[]');
-      sessionStorage.removeItem('need_date');sessionStorage.removeItem('smart_no_date');sessionStorage.removeItem('smart_direct_request');
+      sessionStorage.removeItem('need_date');sessionStorage.removeItem('smart_no_date');sessionStorage.removeItem('smart_force_urgent');sessionStorage.removeItem('smart_direct_request');
       wrap.remove();
       showOrderCreated(result, payment, current.customer.phone);
     } catch (error) { button.disabled = false; button.textContent = 'Confirm & Place Order'; toast(error instanceof Error ? error.message : 'Order gagal disimpan', true); }

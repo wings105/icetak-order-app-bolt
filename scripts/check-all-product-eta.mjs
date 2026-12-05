@@ -15,3 +15,7 @@ assert.ok(html.includes('etaLateActions')&&html.includes('fixedBlocks')&&edge.in
 assert.ok(html.includes("api('courier_quotes'")&&html.includes('etaConfirmRisk')&&main.includes('data-courier-eta'));
 
 assert.ok(html.includes('smart_admin_date_suggested===true')&&html.includes('smartDate||null'));
+
+assert.ok(html.includes('smartUrgent')&&html.includes('force_urgent:smart.schedule.urgentUpgradeApplied===true'));
+assert.ok(main.includes('force_urgent:quote.urgentUpgradeApplied===true')&&account.includes('force_urgent:quote.urgentUpgradeApplied===true'));
+assert.ok(read('src/smart-product-eta.ts').includes('icetak_direct_checkout_quote_v2')&&edge.includes('customer_force_urgent:body.force_urgent===true'));
