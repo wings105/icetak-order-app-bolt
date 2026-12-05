@@ -1,5 +1,5 @@
 import {chatStatus,chatStatusLines} from "./chat-status.ts";
-import {briefAction} from "./lifecycle.ts";
+import {briefAction,customerReviewDecision,hasReviewRequired,tickReviewRequired} from "./lifecycle.ts";
 import {acrylicRules,ACRYLIC_VERSION,ACRYLIC_RULES_REVISION,ACRYLIC_EVIDENCE_POLICY,isDesignInstruction,parseCheckoutUnits,norm,cleanWording,isClearCheckoutWording,type RecordData as Obj} from "./acrylic-rules.ts";
 export type AcrylicDeps = {resolveGroup?:(input:Obj,bridge:string)=>Promise<Obj>;db:(p:string,b?:unknown)=>Promise<any>;clickup:(token:string,p:string,m?:string,b?:unknown)=>Promise<any>;digest:(s:string)=>Promise<string>;safeDownload:(url:string,allow:boolean)=>Promise<any>;clock:(s:any)=>string;rich:(s:string)=>Obj[];inbox:string};
 const CF={name:"7c88d5cf-56e9-4108-86c5-b8e7baaf5bdc",review:"01cec4ef-a30b-443d-a43a-9ab09835b78c",ai:"d84d57b3-41f3-473d-b502-4e7bf45ace0c",confirmed:"afa87c64-3e48-4056-b720-cf8ea9b243e8"};
@@ -149,7 +149,7 @@ function commentText(id:string,scope:Obj,r:Obj,ctx:Obj,ai:Obj|null,state:string,
   "Saiz dibeli: "+r.size,"Tarikh diperlukan / due: "+(scope.due_at||"—"),"Status AutoBrief: "+state,
   "confirm: "+(r.ready?"✅ detail lengkap":"⏳ semakan diperlukan"),"keyakinan: "+r.confidence+"%",
   ...(ctx.checkout_only&&r.ready?["Sumber confirm: Nota checkout buyer. Sesi chat belum dipadankan."]:[]),
-  "review: "+(r.review_requested||scope.target.review_required?"Yes":"No"),
+  "review: "+(r.review_requested?"Yes ✅":"No ❌"),"Sebab review: "+(r.review_reason||"No explicit customer-review evidence"),
   "Analisis: "+(ai?.ok?"OpenAI "+ai.mode+" (pembuat keputusan utama)":"Aturan dalaman"),
   ...(ai?.ok?["Sebab keputusan AI: "+short(ai.reason,900),"Bukti AI disahkan: "+(r.ai_evidence?.verified?"Ya":"Tidak")+" · minimum confidence 90%","ID bukti AI: "+(r.ai_evidence?.units||[]).flatMap((u:Obj)=>u.evidence_ids||[]).join(", ")]:[]),
   "instruction: "+(r.instruction||"—"),"Kurang: "+(r.missing.join(", ")||"—"),"Konflik: "+(r.conflicts.join(", ")||ctx.reason||"—"),
@@ -262,7 +262,9 @@ export async function processAcrylic(job:Obj,token:string,bridge:string,d:Acryli
   const placeholder=/^custom\s*\d*\s*(?:inch|inci|kek)/i.test(currentWord);
   const revision=previous.wording&&norm(previous.wording)!==norm(rules.wording);
   if(revision&&previous.confirmed){rules.ready=false;rules.conflicts.push("CHANGE_AFTER_CONFIRM");}
-  const status=blocked?(ctx.truncated?"CHAT_TRUNCATED":"CHAT_UNAVAILABLE"):
+  const reviewDecision=customerReviewDecision({required:scope.target.review_required===true,variation:scope.target.variation_name||scope.target.variation||scope.target.style,title:scope.target.title,note:(!grouped.grouped&&(scope.single_item_scope||scope.items?.length===1)||grouped.analysis?.ok===true)?scope.note:"",messages:!blocked&&(scope.single_item_scope||scope.items?.length===1||grouped.analysis?.ok===true)?(rules.messages||[]).filter((m:Obj)=>m.direction==="inbound"&&!m.is_history).map((m:Obj)=>m.text_content||m.caption):[],existing:hasReviewRequired(task)});
+   rules.review_requested=reviewDecision.required;rules.review_reason=reviewDecision.reason;
+   const status=blocked?(ctx.truncated?"CHAT_TRUNCATED":"CHAT_UNAVAILABLE"):
    rules.conflicts.includes("PRODUCTION_STARTED")?"PRODUCTION_STARTED":
    rules.corrections.length||rules.conflicts.includes("CHANGE_AFTER_CONFIRM")?"CHANGE_AFTER_CONFIRM":
    ai&&!ai.ok&&rules.needs_vision?"MEDIA_OR_AI_UNAVAILABLE":rules.ready?"BRIEF_READY":
@@ -310,7 +312,10 @@ export async function processAcrylic(job:Obj,token:string,bridge:string,d:Acryli
    if(commentId)await d.clickup(token,"comment/"+commentId,"PUT",body);
    else {const posted=await d.clickup(token,"task/"+id+"/comment","POST",body);if(!posted.id)throw Error("COMMENT_UNCERTAIN");commentId=String(posted.id);}
   }
-  if(!rules.ready&&!scope.note&&!rules.wording){
+  try{
+    await tickReviewRequired(d.clickup,token,id,"acrylic",commentId,rules.review_requested===true);
+   }catch(e){brief.confirmed=false;throw e;}
+   if(!rules.ready&&!scope.note&&!rules.wording){
    brief.followup=await acrylicFollowup(scope,ctx,task,token,bridge,d);
    if(brief.followup.cf)brief.field_receipts.followup=brief.followup.cf;
   }
