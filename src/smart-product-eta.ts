@@ -33,10 +33,12 @@ export function mountProductEta(host:HTMLElement|null,items:EtaItem[],delivery:s
  void fetchProductEta(items,delivery,address,date).then(q=>{if(slots.get(host)===request&&host.isConnected)host.innerHTML='<b>Anggaran jadual tempahan</b>'+productEtaHtml(q);}).catch(()=>{if(slots.get(host)===request&&host.isConnected)host.innerHTML='<b>Anggaran jadual tempahan</b><p class="smart-eta-note">Anggaran sementara tidak tersedia.</p>';});
 }
 
-export type DirectQuote=ProductEta&{fingerprint?:string;canConfirm?:boolean;requiresRiskAcknowledgement?:boolean;totalSen?:number;subtotalSen?:number;items?:{unitPrice:number;process:string;qty:number;catalogFixed:boolean}[]};
-export async function fetchDirectQuote(items:EtaItem[],delivery:string,address:Address,date:string):Promise<DirectQuote>{
+export type DirectQuote=ProductEta&{urgentUpgradeAvailable?:boolean;urgentUpgradeApplied?:boolean;urgentUpgradeAdditionalSen?:number;service?:string;fingerprint?:string;canConfirm?:boolean;requiresRiskAcknowledgement?:boolean;totalSen?:number;subtotalSen?:number;items?:{unitPrice:number;process:string;qty:number;catalogFixed:boolean}[]};
+export const urgentSelected=()=>sessionStorage.getItem('smart_force_urgent')==='1';
+export const clearUrgentSelection=()=>sessionStorage.removeItem('smart_force_urgent');
+export async function fetchDirectQuote(items:EtaItem[],delivery:string,address:Address,date:string,forceUrgent=urgentSelected()):Promise<DirectQuote>{
  if(!address?.postcode||!address?.state)return {status:'unknown_address'};
- const {data,error}=await supabase.rpc('icetak_direct_checkout_quote' as any,{p_items:items,p_delivery:delivery,p_state:address.state,p_postcode:address.postcode,p_date:date||null} as any);
+ const {data,error}=await supabase.rpc('icetak_direct_checkout_quote_v2' as any,{p_items:items,p_delivery:delivery,p_state:address.state,p_postcode:address.postcode,p_date:date||null,p_force_urgent:forceUrgent} as any);
  if(error)throw new Error(error.message);
  return data as DirectQuote;
 }
@@ -47,11 +49,11 @@ export function highlightRiskAck(root:HTMLElement){const tick=root.querySelector
 export const noDateSelected=()=>Boolean(document.querySelector<HTMLInputElement>('#smartNoDate')?.checked);
 const directSlots=new WeakMap<HTMLElement,{key:string}>();
 export function mountDirectQuote(host:HTMLElement|null,items:EtaItem[],delivery:string,address:Address,date:string){
- if(!host)return;if(delivery==='pickup'||!items.length){host.hidden=true;directSlots.delete(host);return;}host.hidden=false;
- const key=JSON.stringify([items,delivery,address?.state,address?.postcode,date]);
+ if(!host)return;const root=host.closest('main.checkout');const oldUpgrade=root?.querySelector('[data-urgent-upgrade]');if(delivery==='pickup'||!items.length){host.hidden=true;directSlots.delete(host);oldUpgrade?.remove();clearUrgentSelection();return;}host.hidden=false;const forceUrgent=urgentSelected();
+ const key=JSON.stringify([items,delivery,address?.state,address?.postcode,date,forceUrgent]);
  if(directSlots.get(host)?.key===key)return;
  const request={key};directSlots.set(host,request);
- const root=host.closest('main.checkout');
+ oldUpgrade?.remove();
  const put=(el:Element|null,s:string)=>{if(el&&el.textContent!==s)el.textContent=s};
  const invalidate=()=>{root?.querySelectorAll('[data-smart-item-price],[data-smart-subtotal],[data-smart-total]').forEach(el=>put(el,'—'));put(document.querySelector('[data-smart-place-total]'),'—')};
  invalidate();host.innerHTML='<b>Anggaran jadual tempahan</b><p class="smart-eta-note">Mengira harga dan anggaran…</p>';
@@ -59,11 +61,15 @@ export function mountDirectQuote(host:HTMLElement|null,items:EtaItem[],delivery:
  const codes=['spx','jnt','ninja'];
  const putCourier=(code:string,q:DirectQuote)=>{const el=courierButtons.find(e=>e.dataset.courierEta===code);if(!el)return;if(q.status!=='ok'){el.textContent=q.status==='unknown_address'?'Lengkapkan alamat untuk anggaran':'Anggaran belum tersedia';return}const transit=q.transitDays||[],risk=q.risk==='safe'?'Dijangka sempat':q.risk==='risk'?'Ada risiko lewat':q.risk==='late'?'Risiko lewat tinggi':'';el.innerHTML='<b>Anggaran sampai: '+safe(range(q.arrivalStart,q.arrivalEnd))+'</b>'+(transit.length===2?'<small>Transit biasa '+safe(transit[0]===transit[1]?String(transit[0]):transit.join('–'))+' hari</small>':'')+(risk?'<small class="smart-eta-risk '+safe(q.risk)+'">'+risk+'</small>':'')};
  for(const el of courierButtons)el.textContent='Mengira anggaran…';
- const pending=Object.fromEntries(codes.map(code=>[code,fetchDirectQuote(items,code,address,date).then(q=>{if(directSlots.get(host)===request&&host.isConnected)putCourier(code,q);return q}).catch(err=>{if(directSlots.get(host)===request&&host.isConnected)putCourier(code,{status:'unavailable'});if(code===delivery)throw err;return {status:'unavailable'} as DirectQuote})]));
+ const pending=Object.fromEntries(codes.map(code=>[code,fetchDirectQuote(items,code,address,date,forceUrgent).then(q=>{if(directSlots.get(host)===request&&host.isConnected)putCourier(code,q);return q}).catch(err=>{if(directSlots.get(host)===request&&host.isConnected)putCourier(code,{status:'unavailable'});if(code===delivery)throw err;return {status:'unavailable'} as DirectQuote})]));
  void pending[delivery].then(q=>{
   if(directSlots.get(host)!==request||!host.isConnected)return;
   host.innerHTML='<b>Anggaran jadual tempahan</b>'+productEtaHtml(q);
   if(q.status!=='ok'||!q.items)return;
+  if(forceUrgent&&!q.urgentUpgradeApplied){clearUrgentSelection();mountDirectQuote(host,items,delivery,address,date);return;}
+  const dateAnchor=root?.querySelector('#smartNoDate')?.closest('label')||root?.querySelector('#dateNeedRow');
+  if(dateAnchor&&q.urgentUpgradeAvailable){const label=document.createElement('label');label.className='smart-urgent-upgrade';label.dataset.urgentUpgrade='1';label.innerHTML='<input type="checkbox" '+(q.urgentUpgradeApplied?'checked':'')+'><span><b>⚡ Upgrade ke Proses Segera (Urgent)</b><small>Utamakan tempahan untuk diproses lebih awal. '+((q.urgentUpgradeAdditionalSen||0)>0?'Caj tambahan '+quoteMoney(q.urgentUpgradeAdditionalSen||0)+'.':'Tiada caj produk tambahan.')+' Harga dan ETA dikira semula.</small></span>';dateAnchor.after(label);label.querySelector('input')!.onchange=ev=>{sessionStorage.setItem('smart_force_urgent',(ev.target as HTMLInputElement).checked?'1':'0');mountDirectQuote(host,items,delivery,address,date)};}
+  else if(dateAnchor&&q.service==='express'){const note=document.createElement('small');note.dataset.urgentUpgrade='1';note.className='smart-eta-note';note.textContent='Proses segera dipilih secara automatik berdasarkan jadual tempahan.';dateAnchor.after(note);}
   root?.querySelectorAll('.checkout-item').forEach((el,i)=>{const row=q.items?.[i];if(!row)return;put(el.querySelector('[data-smart-item-price]'),quoteMoney(Math.round(row.unitPrice*100)));put(el.querySelector('[data-smart-item-process]'),processText(row.process)+(row.catalogFixed?' · Harga katalog':''))});
   put(root?.querySelector('[data-smart-subtotal]')||null,quoteMoney(q.subtotalSen||0));put(root?.querySelector('[data-smart-total]')||null,quoteMoney(q.totalSen||0));put(document.querySelector('[data-smart-place-total]'),quoteMoney(q.totalSen||0));
  }).catch(()=>{if(directSlots.get(host)===request&&host.isConnected)host.innerHTML='<b>Anggaran jadual tempahan</b><p class="smart-eta-note">Harga dan anggaran sementara tidak tersedia. Sila semak semula sebelum meneruskan.</p>';});
