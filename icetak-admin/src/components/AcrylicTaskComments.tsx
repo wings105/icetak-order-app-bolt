@@ -1,9 +1,10 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
+import WhatsAppShortcuts from './command-center/WhatsAppShortcuts';
 import {clickupRequest} from '../lib/taskDashboard';
 
 type Comment = {id:string;date:string;author:string;text:string};
 type Cursor = {date:string;id:string};
-type CommentPage = {comments:Comment[];next_cursor:Cursor|null};
+type CommentPage = {comments:Comment[];next_cursor:Cursor|null;phone?:string|null;comments_unavailable?:boolean};
 
 function CommentEntry({comment}:{comment:Comment}) {
  const timestamp = Number(comment.date);
@@ -29,12 +30,14 @@ export default function AcrylicTaskComments({taskId,updatedAt}:{taskId:string;up
   setLoading(true);
   setError('');
   try {
-   const result:CommentPage = await clickupRequest({action:'comments',task_id:taskId,...(cursor ? {cursor} : {})});
+   const result:CommentPage = await clickupRequest({action:cursor?'comments':'card_details',task_id:taskId,...(cursor ? {cursor} : {})});
    if (sequence !== request.current) return;
    setPage(current => cursor && current ? {
-    ...result,
+    ...current,
+    next_cursor:result.next_cursor,
     comments:[...current.comments,...result.comments.filter(comment=>!current.comments.some(existing=>existing.id===comment.id))],
    } : result);
+   if (result.comments_unavailable) setError('Komen ClickUp gagal dimuat.');
   } catch {
    if (sequence === request.current) setError('Komen ClickUp gagal dimuat.');
   } finally {
@@ -64,9 +67,9 @@ export default function AcrylicTaskComments({taskId,updatedAt}:{taskId:string;up
 
  const latest = page?.comments[0];
  return <section className="acp-comments" ref={section} aria-label="Komen terakhir">
-  <strong>Komen terakhir</strong>
+  <div className="acp-comment-heading"><strong>Komen terakhir</strong><WhatsAppShortcuts phone={page?.phone} name="customer"/></div>
   {latest ? <CommentEntry comment={latest}/> : <p>{error || (page ? 'Tiada komen.' : 'Memuatkan komen…')}</p>}
-  {error && !page && <button type="button" disabled={loading} onClick={()=>void load()}>Cuba semula</button>}
+  {error && !latest && <button type="button" disabled={loading} onClick={()=>void load()}>Cuba semula</button>}
   {latest && <button type="button" onClick={()=>dialog.current?.showModal()}>Lihat semua komen</button>}
   <dialog className="acp-comment-dialog" ref={dialog} aria-label="Komen ClickUp" onClick={event=>{
    if(event.target === event.currentTarget) event.currentTarget.close();

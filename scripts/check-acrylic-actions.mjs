@@ -10,7 +10,7 @@ const reviewId='ecf21a74-be74-4126-b288-c2f3c4ff72b2',otherReview='b1970996-4d58
 const reviewOptions=[{id:reviewId,name:'FINISHED product Printed',orderindex:0,color:'#000'},{id:otherReview,name:'AWB/address printed',orderindex:1,color:'#ee00ee'}];
 async function fixture(){
  const capability='ap_'+ 'a'.repeat(64),digest=await acrylicDigest(capability);
- const state={role:'staff',permissions:['view_orders','edit_order'],token:'qa-not-a-real-token',enabled:true,active:true,inScope:true,receipts:new Map(),provider:[],projected:[],ingested:[],comments:[],status:'acrylic',review:null,updated:'1000',failVerify:false,failTaskRead:false,rejectField:false,attachmentUncertain:false,invalidFile:false,unauthorized:false,attachments:[]};
+ const state={role:'staff',permissions:['view_orders','edit_order'],token:'qa-not-a-real-token',enabled:true,active:true,inScope:true,phone:'012-345 6789',receipts:new Map(),provider:[],projected:[],ingested:[],comments:[],status:'acrylic',review:null,updated:'1000',failVerify:false,failTaskRead:false,rejectField:false,attachmentUncertain:false,invalidFile:false,unauthorized:false,attachments:[]};
  const png=new Uint8Array([137,80,78,71,13,10,26,10]);
  const json=(data,status=200)=>Response.json(data,{status});
  const fetcher=async(input,options={})=>{
@@ -35,7 +35,7 @@ async function fixture(){
   if(u.pathname.endsWith('/rpc/icetak_acrylic_production_snapshot'))return json({rows:state.inScope?[{task_id:taskId,title:'1x Gold,A7',status:'acrylic',jobs:['Acrylic cake topper'],sets:[],order_reference:'QA',updated_at:new Date().toISOString()}]:[]});
   if(u.pathname.endsWith('/private_runtime_settings')&&u.searchParams.get('setting_key')==='eq.acrylic_production_station')return json([{setting_value:JSON.stringify({enabled:state.enabled,digest,actor:'acrylic_station_12345678'})}]);
   if(u.pathname.endsWith('/private_runtime_settings')){if(method==='POST'){assert(options.headers.prefer.includes('resolution=merge-duplicates'));state.token=body[0].setting_value;return json(body);}return json(state.token?[{setting_value:state.token}]:[]);}
-  if(u.pathname.endsWith('/rpc/icetak_task_workspace_read'))return json({items:[{task_id:taskId,source_status:'acrylic'}]});
+  if(u.pathname.endsWith('/rpc/icetak_task_workspace_read'))return json({items:[{task_id:taskId,source_status:'acrylic',phone:state.phone,customer:'private fixture'}]});
   if(u.pathname.endsWith('/rpc/icetak_project_clickup_work')){state.projected.push(body);return json({ok:true});}
   if(u.pathname.endsWith('/rpc/ingest_clickup_event')){assert.equal(body.p_event.raw_payload.task.id,taskId);state.ingested.push(body.p_event);return json({accepted:true});}
   if(u.pathname.endsWith('/rpc/icetak_claim_task_clickup_action')){
@@ -68,6 +68,15 @@ for(const action of ['connect','comment','direct_upload','attachments'])assert.e
 state.inScope=false;assert.equal((await call({action:'options',task_id:taskId})).status,409);state.inScope=true;
 const readComments={action:'comments',task_id:taskId};
 assert.equal((await call(readComments,false)).status,401);
+const cardDetails={action:'card_details',task_id:taskId};
+assert.equal((await call(cardDetails,false)).status,401);
+state.inScope=false;assert.equal((await call(cardDetails)).status,409);state.inScope=true;
+const detail=await call(cardDetails);
+assert.deepEqual(detail.body,{ok:true,phone:'012-345 6789',comments:[],next_cursor:null});
+state.failVerify=true;
+assert.deepEqual((await call(cardDetails)).body,{ok:true,phone:'012-345 6789',comments:[],next_cursor:null,comments_unavailable:true});
+state.phone='masked-phone';assert.equal((await call(cardDetails)).body.phone,null);
+
 assert.equal((await call({...readComments,cursor:{date:'invalid',id:'25'}})).status,400);
 state.inScope=false;assert.equal((await call(readComments)).status,409);state.inScope=true;
 state.comments=Array.from({length:25},(_,i)=>({

@@ -30,7 +30,7 @@ export function createAcrylicActionsHandler({url,key,fetcher=fetch,clickup=creat
    let bytes=0,text='';const decoder=new TextDecoder();
    while(true){const chunk=await reader.read();if(chunk.done)break;bytes+=chunk.value.length;if(bytes>8192){await reader.cancel();return reply({ok:false,error:'REQUEST_TOO_LARGE'},413);}text+=decoder.decode(chunk.value,{stream:true});}
    let input;try{input=JSON.parse(text+decoder.decode());}catch{return reply({ok:false,error:'INVALID_REQUEST'},400);}
-   if(!input||!['options','comments','field','status','receipt'].includes(input.action)||!/^[-a-zA-Z0-9_]{1,80}$/.test(input.task_id||''))return reply({ok:false,error:'INVALID_ACTION'},400);
+   if(!input||!['options','comments','card_details','field','status','receipt'].includes(input.action)||!/^[-a-zA-Z0-9_]{1,80}$/.test(input.task_id||''))return reply({ok:false,error:'INVALID_ACTION'},400);
    const actor={username:admin.username,role:'staff',permissions:['view_orders','edit_order']};
    const handler=clickup({url,key,fetcher,trustedActor:actor});
    const invoke=(body:unknown)=>handler(new Request(req.url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}));
