@@ -68,7 +68,7 @@ export function createTaskClickUpHandler({url,key,fetcher=fetch,trustedActor}:{u
     await db('private_runtime_settings?on_conflict=setting_key',[{setting_key:'clickup_designer_api_token',setting_value:token,updated_at:new Date().toISOString()},{setting_key:'clickup_designer_connection',setting_value:JSON.stringify({by:admin.username,at:new Date().toISOString(),list_id:'18375902'}),updated_at:new Date().toISOString()}],'POST');
     return response({ok:true,configured:true,can_manage:manage,can_edit:edit,statuses:[]});
    }
-   if(!['options','attachments','asset','status','field','comment','direct_upload','receipt'].includes(action)||!validTask(b.task_id))return response({ok:false,error:'INVALID_ACTION'},400);
+   if(!['options','comments','attachments','asset','status','field','comment','direct_upload','receipt'].includes(action)||!validTask(b.task_id))return response({ok:false,error:'INVALID_ACTION'},400);
    const snapshot=await rpc('icetak_task_workspace_read',{p_task_id:b.task_id});if(!snapshot.items?.length)throw Error('TASK_NOT_ACTIVE');
    const source=snapshot.items[0];
    if(action==='options'&&!token)return response({ok:true,configured:false,can_manage:manage,can_edit:edit,status:source.source_status,statuses:[]});
@@ -76,6 +76,17 @@ export function createTaskClickUpHandler({url,key,fetcher=fetch,trustedActor}:{u
    if(action==='options'){
     const [task,list]=await Promise.all([liveTask(token,b.task_id),provider(token,'list/18375902')]);
     return response({ok:true,configured:true,can_manage:manage,can_edit:edit,status:task.status?.status,updated_at:String(task.date_updated),task_url:task.url,statuses:(list.statuses||[]).map((s:Data)=>({status:s.status,color:s.color,type:s.type})),review:reviewField(task),fields:panelFields(task),attachments:taskAttachments(task)});
+   }
+   if(action==='comments'){
+    if(b.cursor&&(!/^\d{10,16}$/.test(String(b.cursor.date))||!/^[-a-zA-Z0-9_]{1,100}$/.test(String(b.cursor.id))))return response({ok:false,error:'INVALID_CURSOR'},400);
+    const {rows,next_cursor}=await comments(token,b.task_id,b.cursor);
+    return response({ok:true,next_cursor,comments:rows.map((row:Data)=>({
+     id:String(row.id),
+     date:String(row.date||''),
+     author:String(row.user?.username||''),
+     text:String(row.comment_text||(!Array.isArray(row.comment)?'':row.comment.map((part:Data)=>typeof part.text==='string'?part.text:'').join('')))
+      .split(/\r?\n/).filter(line=>!/^\[iCetak:[a-f0-9-]{36}\]$/i.test(line.trim())).join('\n').trim(),
+    }))});
    }
    if(action==='attachments'||action==='asset'){
     if(b.cursor&&(!/^\d{10,16}$/.test(String(b.cursor.date))||!/^[-a-zA-Z0-9_]{1,100}$/.test(String(b.cursor.id))))return response({ok:false,error:'INVALID_CURSOR'},400);
