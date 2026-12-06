@@ -1,6 +1,6 @@
 import {createRoot} from 'react-dom/client';
 import AcrylicProduction,{type Snapshot} from './pages/AcrylicProduction';
-import {configureTaskStation} from './lib/taskTransport';
+import {configureTaskStation,isTaskStation} from './lib/taskTransport';
 import './index.css';
 import './acrylic-production-display.css';
 
@@ -16,4 +16,4 @@ async function readDisplaySnapshot():Promise<Snapshot>{
  const data=await r.json();if(!r.ok)throw Error(data?.error||'Data production gagal dimuat.');return data as Snapshot;
 }
 document.title='iCetak — Acrylic Production';
-createRoot(document.getElementById('production-root')!).render(<main className="acp-standalone"><AcrylicProduction readSnapshot={readDisplaySnapshot}/></main>);
+createRoot(document.getElementById('production-root')!).render(<main className="acp-standalone"><AcrylicProduction readSnapshot={readDisplaySnapshot} showComments={isTaskStation()}/></main>);

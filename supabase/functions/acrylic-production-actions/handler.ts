@@ -23,14 +23,14 @@ export function createAcrylicActionsHandler({url,key,fetcher=fetch,clickup=creat
    const admin=admins[0];if(!admin||admin.role!=='staff'||admin.auth_user_id)return reply({ok:false,error:'Akses PC produksi telah ditutup.'},403);
    const permissions=await db('admin_permissions?username=eq.'+encodeURIComponent(admin.username)+'&select=permissions&limit=1');
    if(!['view_orders','edit_order'].every(p=>(permissions[0]?.permissions||[]).includes(p)))return reply({ok:false,error:'Akses PC produksi telah ditutup.'},403);
-   // Bounded JSON only; this capability cannot upload, comment, manage keys,
+   // Bounded JSON only; this capability can read comments, but cannot post comments, upload, manage keys,
    // use Task Workspace, or change unrelated review/status values.
    if(!req.headers.get('content-type')?.startsWith('application/json'))return reply({ok:false,error:'JSON_REQUIRED'},415);
    const reader=req.body?.getReader();if(!reader)return reply({ok:false,error:'INVALID_REQUEST'},400);
    let bytes=0,text='';const decoder=new TextDecoder();
    while(true){const chunk=await reader.read();if(chunk.done)break;bytes+=chunk.value.length;if(bytes>8192){await reader.cancel();return reply({ok:false,error:'REQUEST_TOO_LARGE'},413);}text+=decoder.decode(chunk.value,{stream:true});}
    let input;try{input=JSON.parse(text+decoder.decode());}catch{return reply({ok:false,error:'INVALID_REQUEST'},400);}
-   if(!input||!['options','field','status','receipt'].includes(input.action)||!/^[-a-zA-Z0-9_]{1,80}$/.test(input.task_id||''))return reply({ok:false,error:'INVALID_ACTION'},400);
+   if(!input||!['options','comments','field','status','receipt'].includes(input.action)||!/^[-a-zA-Z0-9_]{1,80}$/.test(input.task_id||''))return reply({ok:false,error:'INVALID_ACTION'},400);
    const actor={username:admin.username,role:'staff',permissions:['view_orders','edit_order']};
    const handler=clickup({url,key,fetcher,trustedActor:actor});
    const invoke=(body:unknown)=>handler(new Request(req.url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}));

@@ -16,7 +16,7 @@ async function fixture(){
  const fetcher=async(input,options={})=>{
   const u=new URL(input),method=options.method||'GET',body=typeof options.body==='string'?JSON.parse(options.body):options.body;
   if(u.hostname==='api.clickup.com'){
-   state.provider.push({path:u.pathname,method,body});assert.equal(options.headers.authorization,'qa-not-a-real-token');
+   state.provider.push({path:u.pathname,query:u.search,method,body});assert.equal(options.headers.authorization,'qa-not-a-real-token');
    if(u.pathname.endsWith('/list/18375902'))return json({id:'18375902',statuses:[{status:'acrylic'},{status:'review'},{status:'complete',type:'closed'}]});
    if(u.pathname.includes('/field/')){if(state.rejectField)return json({},400);state.review=method==='DELETE'?null:body.value;state.updated=String(Number(state.updated)+1);return json({});}
    if(u.pathname.endsWith('/attachment')){assert(body instanceof FormData);const file=body.get('attachment');assert.equal(file.name,'final.png');assert.deepEqual(new Uint8Array(await file.arrayBuffer()),png);if(state.attachmentUncertain)return json({},503);const attachment={id:'attachment-1',title:'final.png',url:'https://attachments.clickup.com/qa/final.png'};state.attachments.push(attachment);return json(attachment);}
@@ -66,6 +66,24 @@ state.active=false;assert.equal((await call({action:'options',task_id:taskId})).
 state.permissions=['view_orders'];assert.equal((await call({action:'options',task_id:taskId})).status,403);state.permissions=['view_orders','edit_order'];
 for(const action of ['connect','comment','direct_upload','attachments'])assert.equal((await call({action,task_id:taskId})).status,400);
 state.inScope=false;assert.equal((await call({action:'options',task_id:taskId})).status,409);state.inScope=true;
+const readComments={action:'comments',task_id:taskId};
+assert.equal((await call(readComments,false)).status,401);
+assert.equal((await call({...readComments,cursor:{date:'invalid',id:'25'}})).status,400);
+state.inScope=false;assert.equal((await call(readComments)).status,409);state.inScope=true;
+state.comments=Array.from({length:25},(_,i)=>({
+ id:String(25-i),date:String(1796600000000-i),user:{username:'Tester',email:'private@example.com'},
+ comment_text:i===0?'Latest comment\n[iCetak:bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb]':'Earlier comment',
+}));
+const history=await call(readComments);
+assert.deepEqual(history.body.comments[0],{id:'25',date:'1796600000000',author:'Tester',text:'Latest comment'});
+assert.deepEqual(history.body.next_cursor,{date:'1796599999976',id:'1'});
+state.comments=[{id:'older',date:'1796599999900',comment:[{text:'Older comment'}]}];
+const next=await call({...readComments,cursor:history.body.next_cursor});
+assert.equal(next.body.comments[0].text,'Older comment');
+assert.equal(next.body.next_cursor,null);
+assert.equal(state.provider.at(-1).query,'?start=1796599999976&start_id=1');
+assert(state.provider.every(entry=>entry.method==='GET'));
+state.comments=[];
 let options=await call({action:'options',task_id:taskId});assert.equal(options.status,200);assert.equal(options.body.can_edit,true);assert.equal(options.body.fields,undefined);assert.equal(options.body.attachments,undefined);
 for(const value of [reviewId,otherReview]){
  options=(await call({action:'options',task_id:taskId})).body;
