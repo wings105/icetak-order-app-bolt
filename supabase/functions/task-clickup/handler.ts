@@ -42,6 +42,16 @@ export function createTaskClickUpHandler({url,key,fetcher=fetch,trustedActor}:{u
   const rows=page.comments||[],last=rows.at(-1);
   return {rows,next_cursor:rows.length>=25&&last?.id&&last?.date?{date:String(last.date),id:String(last.id)}:null};
  }
+ async function readComments(token:string,taskId:string,cursor?:Data){
+  const {rows,next_cursor}=await comments(token,taskId,cursor);
+  return {next_cursor,comments:rows.map((row:Data)=>({
+     id:String(row.id),
+     date:String(row.date||''),
+     author:String(row.user?.username||''),
+     text:String(row.comment_text||(!Array.isArray(row.comment)?'':row.comment.map((part:Data)=>typeof part.text==='string'?part.text:'').join('')))
+      .split(/\r?\n/).filter(line=>!/^\[iCetak:[a-f0-9-]{36}\]$/i.test(line.trim())).join('\n').trim(),
+    }))};
+ }
  async function verifyComment(token:string,id:string,commentId:string,marker:string){
   const data=await provider(token,'task/'+encodeURIComponent(id)+'/comment');
   return (data.comments||[]).find((c:Data)=>(!commentId||String(c.id)===commentId)&&String(c.comment_text||JSON.stringify(c.comment||[])).includes(marker));
@@ -68,10 +78,19 @@ export function createTaskClickUpHandler({url,key,fetcher=fetch,trustedActor}:{u
     await db('private_runtime_settings?on_conflict=setting_key',[{setting_key:'clickup_designer_api_token',setting_value:token,updated_at:new Date().toISOString()},{setting_key:'clickup_designer_connection',setting_value:JSON.stringify({by:admin.username,at:new Date().toISOString(),list_id:'18375902'}),updated_at:new Date().toISOString()}],'POST');
     return response({ok:true,configured:true,can_manage:manage,can_edit:edit,statuses:[]});
    }
-   if(!['options','comments','attachments','asset','status','field','comment','direct_upload','receipt'].includes(action)||!validTask(b.task_id))return response({ok:false,error:'INVALID_ACTION'},400);
+   if(!['options','comments','card_details','attachments','asset','status','field','comment','direct_upload','receipt'].includes(action)||!validTask(b.task_id))return response({ok:false,error:'INVALID_ACTION'},400);
    const snapshot=await rpc('icetak_task_workspace_read',{p_task_id:b.task_id});if(!snapshot.items?.length)throw Error('TASK_NOT_ACTIVE');
    const source=snapshot.items[0];
    if(action==='options'&&!token)return response({ok:true,configured:false,can_manage:manage,can_edit:edit,status:source.source_status,statuses:[]});
+   if(action==='card_details'){
+    const phone=typeof source.phone==='string'&&/^\+?[\d ().-]{8,24}$/.test(source.phone.trim())?source.phone.trim():null;
+    try{
+     if(!token)throw Error('CLICKUP_NOT_CONNECTED');
+     return response({ok:true,phone,...await readComments(token,b.task_id)});
+    }catch{
+     return response({ok:true,phone,comments:[],next_cursor:null,comments_unavailable:true});
+    }
+   }
    if(!token)throw Error('CLICKUP_NOT_CONNECTED');
    if(action==='options'){
     const [task,list]=await Promise.all([liveTask(token,b.task_id),provider(token,'list/18375902')]);
@@ -79,14 +98,7 @@ export function createTaskClickUpHandler({url,key,fetcher=fetch,trustedActor}:{u
    }
    if(action==='comments'){
     if(b.cursor&&(!/^\d{10,16}$/.test(String(b.cursor.date))||!/^[-a-zA-Z0-9_]{1,100}$/.test(String(b.cursor.id))))return response({ok:false,error:'INVALID_CURSOR'},400);
-    const {rows,next_cursor}=await comments(token,b.task_id,b.cursor);
-    return response({ok:true,next_cursor,comments:rows.map((row:Data)=>({
-     id:String(row.id),
-     date:String(row.date||''),
-     author:String(row.user?.username||''),
-     text:String(row.comment_text||(!Array.isArray(row.comment)?'':row.comment.map((part:Data)=>typeof part.text==='string'?part.text:'').join('')))
-      .split(/\r?\n/).filter(line=>!/^\[iCetak:[a-f0-9-]{36}\]$/i.test(line.trim())).join('\n').trim(),
-    }))});
+    return response({ok:true,...await readComments(token,b.task_id,b.cursor)});
    }
    if(action==='attachments'||action==='asset'){
     if(b.cursor&&(!/^\d{10,16}$/.test(String(b.cursor.date))||!/^[-a-zA-Z0-9_]{1,100}$/.test(String(b.cursor.id))))return response({ok:false,error:'INVALID_CURSOR'},400);
