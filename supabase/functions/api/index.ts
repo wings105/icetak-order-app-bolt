@@ -133,8 +133,33 @@ function attachmentKey(value: unknown) {
 }
 
 function customerPreview(value: unknown, orderToken: string, type: 'items' | 'components', id: string, taskId: string) {
-  if (!attachmentKey(value) || !taskId) return text(value);
+  if (!taskId) return text(value);
   return `${url}/functions/v1/api/orders/${encodeURIComponent(orderToken)}/${type}/${encodeURIComponent(id)}/design-image`;
+}
+
+const previewMimeTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'];
+
+function designAttachment(entry: any) {
+  const name = text(entry.title || entry.name);
+  const image = previewMimeTypes.includes(text(entry.mimetype).toLowerCase()) ||
+    /\.(png|jpe?g|webp|gif|avif)$/i.test(name);
+  return image && !/(^|[^a-z0-9])(awb|waybill|shipping.?label|proof|reference|rujukan|resit|receipt|buyer|customer|packing|parcel)([^a-z0-9]|$)/i.test(name);
+}
+
+function selectDesignAttachment(attachments: any[], target: string) {
+  const eligible = attachments.filter(designAttachment);
+  const selected = eligible.find((entry) => target &&
+    (text(entry.id).toLowerCase().split('.')[0] === target ||
+      [entry.url, entry.url_w_query, entry.thumbnail_large].some((candidate) => attachmentKey(candidate) === target)));
+  const latest = eligible.sort((first, second) => Number(second.date || 0) - Number(first.date || 0))[0];
+  return selected && Number(selected.date || 0) >= Number(latest?.date || 0) ? selected : latest;
+}
+
+function noDesignPreview() {
+  return new Response(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120"><rect width="240" height="120" rx="10" fill="#f3f4f6"/><text x="120" y="64" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#475467">Gambar belum tersedia</text></svg>',
+    { headers: { ...cors, 'content-type': 'image/svg+xml', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' } },
+  );
 }
 
 async function serveDesignImage(orderToken: string, type: string, id: string) {
@@ -148,14 +173,15 @@ async function serveDesignImage(orderToken: string, type: string, id: string) {
   if (type === 'components' && !component) return fail('Design image not found', 404);
   const itemId = component?.order_item_id || id;
   const item = (await db(`order_items?order_id=eq.${order.id}&id=eq.${itemId}&limit=1`))?.[0];
-  const target = attachmentKey(component?.preview_url || item?.design_preview_url);
-  if (!target) return fail('Design image not found', 404);
+  if (!item) return fail('Design image not found', 404);
+  const storedPreview = component?.preview_url || item.design_preview_url;
+  const target = attachmentKey(storedPreview);
 
   const linked = component ? [component] : await db(
-    `production_components?order_id=eq.${order.id}&order_item_id=eq.${itemId}&select=preview_url,clickup_task_id`,
+    `production_components?order_id=eq.${order.id}&order_item_id=eq.${itemId}&select=preview_url,clickup_task_id&order=id.asc`,
   );
   const taskId = (linked || []).find((row: any) => attachmentKey(row.preview_url) === target && row.clickup_task_id)?.clickup_task_id
-    || component?.clickup_task_id;
+    || (linked || []).find((row: any) => row.clickup_task_id)?.clickup_task_id;
   if (!taskId) return fail('Design image not found', 404);
 
   const credential = (await db('private_runtime_settings?setting_key=eq.clickup_designer_api_token&select=setting_value&limit=1'))?.[0]?.setting_value;
@@ -165,22 +191,20 @@ async function serveDesignImage(orderToken: string, type: string, id: string) {
     redirect: 'error',
     signal: AbortSignal.timeout(8000),
   });
+  if (taskResponse.status === 404) return noDesignPreview();
   if (!taskResponse.ok) return fail('Design image temporarily unavailable', 502);
   const task = await taskResponse.json();
-  const attachment = (task.attachments || []).find((entry: any) =>
-    text(entry.id).toLowerCase().split('.')[0] === target ||
-    [entry.url, entry.url_w_query, entry.thumbnail_large].some((candidate) => attachmentKey(candidate) === target),
-  );
-  if (!attachment) return fail('Design image not found', 404);
+  const attachment = selectDesignAttachment(Array.isArray(task.attachments) ? task.attachments : [], target);
+  if (!attachment) return noDesignPreview();
 
   const candidates = [attachment.url_w_query, attachment.url, attachment.thumbnail_large]
     .map(clickupImageUrl).filter((candidate): candidate is URL => Boolean(candidate));
   for (const candidate of new Map(candidates.map((image) => [image.href, image])).values()) {
     const image = await fetch(candidate, { redirect: 'manual', signal: AbortSignal.timeout(8000) }).catch(() => null);
     const mime = image?.headers.get('content-type')?.split(';')[0] || '';
-    if (image?.ok && image.body && ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'].includes(mime)) {
+    if (image?.ok && image.body && previewMimeTypes.includes(mime)) {
       return new Response(image.body, {
-        headers: { ...cors, 'content-type': mime, 'cache-control': 'private, max-age=120', 'x-content-type-options': 'nosniff' },
+        headers: { ...cors, 'content-type': mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' },
       });
     }
     await image?.body?.cancel();
@@ -227,8 +251,7 @@ async function shapeOrder(order: any) {
       workflow: customerWorkflow(item.workflow, delivery),
       reviewRequired: Boolean(item.review_required),
       previewUrl: customerPreview(item.design_preview_url, order.public_token, 'items', item.id,
-        itemComponents.find((entry: any) => entry.clickup_task_id &&
-          attachmentKey(entry.preview_url) === attachmentKey(item.design_preview_url))?.clickup_task_id),
+        itemComponents.find((entry: any) => entry.clickup_task_id)?.clickup_task_id),
       components: itemComponents.map((component: any) => ({
         id: component.id,
         type: component.component_type || item.k || item.product_type,
