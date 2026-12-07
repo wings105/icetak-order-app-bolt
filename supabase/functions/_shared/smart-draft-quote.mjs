@@ -5,9 +5,15 @@ const sizes={acrylic:Object.keys(prices),mirror:Object.keys(prices),printed:['1 
 export const eligibleAllProductItem=i=>{const k=i.k||i.product_type;if(!kinds.includes(k)||i.is_custom_item||i.customization?.manual_custom_item||i.product_id||i.product_variant_id||i.catalog_slug||i.catalogSlug||(i.seller_deal_price!=null&&i.seller_deal_price!=='')||!Number.isSafeInteger(Number(i.qty))||Number(i.qty)<1||Number(i.qty)>9999)return false;if(k==='burnaway'){const l=i.customization?.layers;return !!l&&sizes.edible.slice(0,10).includes(l.edible?.size)&&sizes.wafer.slice(0,11).includes(l.wafer?.size)&&['Round / Bulat','Square / Petak','Love Shape / Hati'].includes(i.customization?.shape||i.style)}return sizes[k]?.includes(i.size)};
 const courierFee={spx:450,jnt:590,ninja:690};
 const text=v=>String(v??'').trim();
+export function isPublishedCheckoutDraft(d) {
+ return !!d?.admin_approved_at && (
+  d.status==='ready_customer' ||
+  (d.status==='pending_admin' && d.customer_status==='ready')
+ );
+}
 export function eligibleSmartDraft(d) {
  const w=d?.working_draft||{}, items=w.items;
- return d?.payment_required===true && d.payment_mode==='prepaid' && d.payment_status==='unpaid' && d.source_type!=='qrpay_payment' && !d.order_id && !!d.admin_approved_at && d.status==='ready_customer' && ['ready','not_sent'].includes(d.customer_status) && w.smart_scheduling_mode==='auto' && !w.combine_with_order_id && ['spx','jnt','ninja'].includes(w.delivery) && Array.isArray(items) && items.length>0 && items.every(eligibleAllProductItem);
+ return d?.payment_required===true && d.payment_mode==='prepaid' && d.payment_status==='unpaid' && d.source_type!=='qrpay_payment' && !d.order_id && isPublishedCheckoutDraft(d) && ['ready','not_sent'].includes(d.customer_status) && w.smart_scheduling_mode==='auto' && !w.combine_with_order_id && ['spx','jnt','ninja'].includes(w.delivery) && Array.isArray(items) && items.length>0 && items.every(eligibleAllProductItem);
 }
 export function smartRegion(customer) {
  const state=text(customer?.state).toLowerCase().replace(/[^a-z]/g,'');
