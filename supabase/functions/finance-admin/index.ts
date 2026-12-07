@@ -153,6 +153,14 @@ Deno.serve(async (req) => {
         }),
       } });
     }
+    if (action === "qrpay_bulk_candidates") {
+      const transactionId = String(body.transaction_id || "").trim();
+      if (!transactionId) return json({ success: false, error: "QRPay transaction is required" }, 400);
+      return json({ success: true, data: await rpc("finance_admin_qrpay_bulk_candidates", {
+        p_transaction_id: transactionId,
+        p_query: String(body.query || "").trim().slice(0,200) || null,
+      }) });
+    }
     if (action === "qrpay_match_candidates") {
       const transactionId = String(body.transaction_id || "").trim();
       if (!transactionId) return json({ success: false, error: "QRPay transaction is required" }, 400);
@@ -308,6 +316,29 @@ Deno.serve(async (req) => {
       if (!transactionId || !name || !phone) return json({ success: false, error: "Transaction, customer name and phone are required" }, 400);
       if (name.length > 200 || phone.length > 30) return json({ success: false, error: "Customer contact is too long" }, 400);
       return json({ success: true, data: await rpc("finance_admin_qrpay_identity_update", { p_transaction_id: transactionId, p_name: name, p_phone: phone, p_update_order: body.update_order === true, p_actor: admin.username }) });
+    }
+    if (action === "qrpay_bulk_unmatch") {
+      const checkoutId = String(body.checkout_id || "").trim();
+      const reason = String(body.reason || "").trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(checkoutId) || !reason || reason.length > 500)
+        return json({ success: false, error: "Valid bundle and unmatch reason required" }, 400);
+      const data = await rpc("finance_admin_qrpay_bulk_unmatch", {
+        p_checkout_id: checkoutId, p_reason: reason, p_actor: admin.username,
+      });
+      return json({ success: data?.success === true, data });
+    }
+    if (action === "qrpay_bulk_match") {
+      const transactionId = String(body.transaction_id || "").trim();
+      const ids = Array.isArray(body.order_ids) ? body.order_ids.map(String) : [];
+      if (!transactionId || ids.length < 2 || ids.length > 200 || new Set(ids).size !== ids.length ||
+          ids.some(id => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) ||
+          body.confirm_customer !== true) {
+        return json({ success: false, error: "Select at least two unique orders and confirm customer" }, 400);
+      }
+      const data = await rpc("finance_admin_qrpay_bulk_match", {
+        p_transaction_id: transactionId, p_order_ids: ids, p_actor: admin.username, p_confirm_customer: true,
+      });
+      return json({ success: data?.success === true, data });
     }
     if (action === "qrpay_manual_match") {
       const transactionId = String(body.transaction_id || "").trim();

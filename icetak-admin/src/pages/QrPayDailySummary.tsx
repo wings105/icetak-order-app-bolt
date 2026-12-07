@@ -203,6 +203,7 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
   const [error,setError]=useState<string|null>(null);
   const [success,setSuccess]=useState<string|null>(null);
   const [matchRow,setMatchRow]=useState<Row|null>(null);
+  const [bulkMode,setBulkMode]=useState(false);
   const [matchQuery,setMatchQuery]=useState('');
   const [candidateData,setCandidateData]=useState<CandidateData|null>(null);
   const [selected,setSelected]=useState<Candidate|null>(null);
@@ -275,9 +276,23 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
     finally{setMatchLoading(false);}
   },[]);
 
+  const undoBulkMatch=async(row:Row)=>{
+    if(!row.bundle_checkout_id||orderActionKey)return;
+    const reason=window.prompt('Sebab Undo Bulk Match (transaksi bank akan kekal sebagai unmatched):');
+    if(!reason?.trim()||!window.confirm('Unmatch semua order dalam bundle ini? Order dan transaksi bank tidak dipadam.'))return;
+    setOrderActionKey(row.transaction_id+':bulk_unmatch');setError(null);setSuccess(null);
+    try{
+      const result=await invokeFinance<{success:boolean;orderCount:number}>({action:'qrpay_bulk_unmatch',checkout_id:row.bundle_checkout_id,reason:reason.trim()});
+      if(!result.success)throw new Error('Undo Bulk Match failed');
+      setSuccess(`${row.transaction_id} kembali ke unmatched. ${result.orderCount||row.bundle_order_count} order dilepaskan.`);
+      await load();
+    }catch(e){setError(e instanceof Error?e.message:'Undo Bulk Match failed');}
+    finally{setOrderActionKey(null);}
+  };
+
   const openMatch=(row:Row)=>{
     const query=row.phone||'';
-    setMatchRow(row);setMatchQuery(query);setCandidateData(null);setSelected(null);setMatchError(null);setConfirmProcessed(false);setCancelSource(false);
+    setBulkMode(false);setMatchRow(row);setMatchQuery(query);setCandidateData(null);setSelected(null);setMatchError(null);setConfirmProcessed(false);setCancelSource(false);
     void searchCandidates(row,'');
   };
   const closeMatch=()=>{if(!matchLoading){setMatchRow(null);setCandidateData(null);setSelected(null);setMatchError(null);setConfirmProcessed(false);setCancelSource(false);}};
@@ -471,7 +486,7 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
                   <td className="qrpay-remark-cell">{row.review_remark?<><span>{row.review_remark}</span><small>{row.review_updated_by||'admin'} · {dateTime(row.review_updated_at)}</small></>:<span className="cell-sub">—</span>}</td>
                   <td><div className="qrpay-proceed-actions">
                     {Number(row.bundle_order_count||0)>0
-                      ?<div className="qrpay-bundle-actions"><b>{row.bundle_checkout_no}</b>{(row.bundle_orders||[]).map((order)=><button key={order.id} className="finance-order-link" onClick={()=>onOpenOrder?.(order.orderNo)}>{order.orderNo}</button>)}</div>
+                      ?<div className="qrpay-bundle-actions"><b>{row.bundle_checkout_no}</b>{(row.bundle_orders||[]).map((order)=><button key={order.id} className="finance-order-link" onClick={()=>onOpenOrder?.(order.orderNo)}>{order.orderNo}</button>)}{canManage&&Number(row.bundle_order_count||0)>1&&!Number(row.bundle_collected_count||0)&&<button className="btn btn-outline btn-sm" disabled={orderActionKey!==null} onClick={()=>void undoBulkMatch(row)}>{orderActionKey===row.transaction_id+':bulk_unmatch'?'Updating…':'Undo Bulk Match'}</button>}</div>
                       :row.order_no
                       ?<><button className="finance-order-link" onClick={()=>onOpenOrder?.(row.order_no!)}>{row.order_no}</button>{canManage&&<button className="btn btn-outline btn-sm" onClick={()=>openMatch(row)}>Manage Match</button>}{canManage&&progress&&!progress.production_approved&&Boolean(progress.approval_blockers?.length)&&<button className="btn btn-outline btn-sm" onClick={()=>onOpenOrder?.(row.order_no!)}>Fix Order</button>}{canManage&&progress?.available_actions.map((action)=><button key={action} className="btn btn-primary btn-sm" disabled={orderActionKey!==null} onClick={()=>void runOrderAction(row,action)}>{orderActionKey===`${row.transaction_id}:${action}`?'Updating…':actionLabels[action]}</button>)}</>
                       :row.draft_id
@@ -491,6 +506,8 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
     </>}
     {matchRow&&<div className="qrpay-match-backdrop" role="presentation" onMouseDown={(event)=>{if(event.target===event.currentTarget)closeMatch();}}><section className="qrpay-match-dialog" role="dialog" aria-modal="true" aria-labelledby="qrpay-match-title">
       <div className="qrpay-match-head"><div><h2 id="qrpay-match-title">{matchRow.order_no?'Manage QRPay Match':'Match QRPay ke Order'}</h2><p>{matchRow.transaction_id} · {money(matchRow.amount)} · {matchRow.phone||'phone belum jumpa'}</p></div><button className="qrpay-match-close" onClick={closeMatch} aria-label="Close">×</button></div>
+      {!matchRow.order_no&&!matchRow.bundle_order_count&&!candidateData?.already_matched&&<div className="qrpay-bulk-tabs"><button type="button" className={bulkMode?'btn btn-outline':'btn btn-primary'} disabled={matchLoading} onClick={()=>setBulkMode(false)}>Single Order</button><button type="button" className={bulkMode?'btn btn-primary':'btn btn-outline'} disabled={matchLoading} onClick={()=>setBulkMode(true)}>Bulk Match · Pickup</button></div>}
+      {bulkMode?<BulkMatchPanel key={matchRow.transaction_id} row={matchRow} initialQuery={matchQuery} onBusy={setMatchLoading} onDone={async(count,checkout)=>{setSuccess(`${matchRow.transaction_id} matched to ${count} orders · ${checkout}.`);setMatchRow(null);setBulkMode(false);setCandidateData(null);setSelected(null);await load();}}/>:<>
       <form className="qrpay-match-search" onSubmit={submitSearch}><input autoFocus value={matchQuery} onChange={(event)=>setMatchQuery(event.target.value)} placeholder="Order ID, phone atau nama customer"/><button className="btn btn-outline" disabled={matchLoading}>Cari</button></form>
       {matchError&&<div className="finance-alert"><b>Match error</b><span>{matchError}</span></div>}
       {matchLoading&&!candidateData?<div className="loading"><span className="spinner"/> Mencari order…</div>:candidateData&&<div className="qrpay-match-body">
@@ -504,6 +521,7 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
           <div className="qrpay-correction-actions"><button className="btn btn-outline" disabled={matchLoading||(candidateData.current_order.requires_processed_confirmation&&!confirmProcessed)} onClick={()=>void correctMatch('unmatch')}>Unmatch Only</button>{onCreateOrder&&<button className="btn btn-primary" disabled={matchLoading||(candidateData.current_order.requires_processed_confirmation&&!confirmProcessed)} onClick={()=>void correctMatch('unmatch_create')}>Unmatch & Create New Order</button>}</div>
         </div>}
       </div>}
+      </>}
     </section></div>}
     {reviewRow&&<div className="qrpay-match-backdrop" role="presentation" onMouseDown={(event)=>{if(event.target===event.currentTarget)closeReview();}}><section className="qrpay-match-dialog qrpay-review-dialog" role="dialog" aria-modal="true" aria-labelledby="qrpay-review-title">
       <div className="qrpay-match-head"><div><h2 id="qrpay-review-title">{reviewRow.workflow_status==='ignored'?'Review Ignored Payment':'QRPay Remark & Disposition'}</h2><p>{reviewRow.transaction_id} · {money(reviewRow.amount)} · {statusInfo(reviewRow).label}</p></div><button className="qrpay-match-close" onClick={closeReview} aria-label="Close">×</button></div>
@@ -551,5 +569,90 @@ function BundleProgressCell({row}:{row:Row}){
     <span className="badge badge-success">Pickup bundle linked</span>
     <b>{row.bundle_checkout_no} · {count} orders</b>
     <small>{collected}/{count} collected · {ready}/{count} ready</small>
+  </div>;
+}
+
+
+type BulkCandidate={order_id:string;order_no:string;amount:number|string;status:string;created_at:string;customer_master_id:string;customer_name:string;phone:string|null};
+const cents=(amount:number|string)=>Math.round(Number(amount)*100);
+// Suggest only an unambiguous exact-total selection for the same customer.
+function exactBulkSuggestion(rows:BulkCandidate[],target:number):string[]{
+  if(rows.length<2)return [];
+  if(rows.reduce((sum,r)=>sum+cents(r.amount),0)===target)return rows.map(r=>r.order_id);
+  if(rows.length>25||target<=0)return [];
+  const sums=new Map<number,string[]|null>([[0,[]]]);
+  for(const r of rows){
+    const price=cents(r.amount);
+    if(price<=0||price>target)continue;
+    for(const [sum,ids] of [...sums]){
+      const next=sum+price;
+      if(next>target)continue;
+      if(sums.has(next)||ids===null)sums.set(next,null);
+      else sums.set(next,[...ids,r.order_id]);
+    }
+    if(sums.size>20000)return [];
+  }
+  const ids=sums.get(target);
+  return ids&&ids.length>=2?ids:[];
+}
+function BulkMatchPanel({row,initialQuery,onBusy,onDone}:{row:Row;initialQuery:string;onBusy:(value:boolean)=>void;onDone:(count:number,checkout:string)=>Promise<void>}){
+  const [query,setQuery]=useState(initialQuery);
+  const [rows,setRows]=useState<BulkCandidate[]>([]);
+  const [chosen,setChosen]=useState<string[]>([]);
+  const [confirmed,setConfirmed]=useState(false);
+  const [searching,setSearching]=useState(false);
+  const [submitting,setSubmitting]=useState(false);
+  const [error,setError]=useState<string|null>(null);
+  const seq=useRef(0);
+  const target=cents(row.amount);
+  const searchBulk=useCallback(async(value:string)=>{
+    const request=++seq.current;
+    setSearching(true);setError(null);setChosen([]);setConfirmed(false);setRows([]);
+    try{
+      const data=await invokeFinance<{candidates:BulkCandidate[]}>({action:'qrpay_bulk_candidates',transaction_id:row.transaction_id,query:value.trim()||null});
+      if(request===seq.current)setRows(data.candidates||[]);
+    }catch(e){if(request===seq.current)setError(e instanceof Error?e.message:'Bulk order search failed');}
+    finally{if(request===seq.current)setSearching(false);}
+  },[row.transaction_id]);
+  useEffect(()=>{void searchBulk(initialQuery);return()=>{seq.current++;};},[searchBulk,initialQuery]);
+  const groups=useMemo(()=>{
+    const map=new Map<string,BulkCandidate[]>();
+    rows.forEach(r=>{const group=map.get(r.customer_master_id)||[];group.push(r);map.set(r.customer_master_id,group);});
+    return [...map.entries()];
+  },[rows]);
+  const picked=rows.filter(r=>chosen.includes(r.order_id));
+  const master=picked[0]?.customer_master_id;
+  const total=picked.reduce((sum,r)=>sum+cents(r.amount),0);
+  const valid=chosen.length>=2&&picked.length===chosen.length&&picked.every(r=>r.customer_master_id===master)&&total===target;
+  const busy=searching||submitting;
+  const change=(ids:string[])=>{setChosen(ids);setConfirmed(false);setError(null);};
+  const confirm=async()=>{
+    if(!valid||!confirmed||busy)return;
+    setSubmitting(true);onBusy(true);setError(null);
+    try{
+      const result=await invokeFinance<{success:boolean;orderCount:number;checkoutNo:string}>({action:'qrpay_bulk_match',transaction_id:row.transaction_id,order_ids:chosen,confirm_customer:true});
+      if(!result.success)throw new Error('Bulk match failed');
+      await onDone(result.orderCount,result.checkoutNo);
+    }catch(e){setError(e instanceof Error?e.message:'Bulk match failed');}
+    finally{setSubmitting(false);onBusy(false);}
+  };
+  return <div className="qrpay-match-body qrpay-bulk-panel">
+    <p className="cell-sub">Satu QR untuk beberapa order pickup customer yang sama. Pilih order sedia ada; tiada order baru akan dicipta.</p>
+    <form className="qrpay-match-search" onSubmit={e=>{e.preventDefault();void searchBulk(query);}}><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Nama customer, phone atau Order ID" disabled={submitting}/><button className="btn btn-outline" disabled={busy}>Cari</button></form>
+    {error&&<div className="finance-alert"><b>Bulk match</b><span>{error}</span></div>}
+    {searching?<div className="loading"><span className="spinner"/> Mencari unpaid pickup orders…</div>:groups.length===0?<div className="empty"><div className="empty-title">Tiada unpaid pickup order dijumpai.</div><div className="cell-sub">Cari menggunakan phone atau Order ID penuh.</div></div>:groups.map(([id,items])=>{
+      const suggested=exactBulkSuggestion(items,target);
+      const disabled=busy||Boolean(master&&master!==id);
+      const all=items.every(r=>chosen.includes(r.order_id));
+      return <div className="qrpay-bulk-group" key={id}>
+        <div className="qrpay-bulk-group-head"><div><b>{items[0].customer_name}</b><div className="cell-sub">{items[0].phone||'Phone tiada'} · {items.length} unpaid pickup orders</div></div><label className="qrpay-check"><input type="checkbox" checked={all} disabled={disabled} onChange={e=>change(e.target.checked?items.map(r=>r.order_id):[])}/><span>Select All</span></label></div>
+        {suggested.length>0&&<button className="btn btn-outline btn-sm" disabled={disabled} onClick={()=>change(suggested)}>Cadangan: {suggested.length} orders · {money(row.amount)}</button>}
+        <div className="qrpay-candidate-list">{items.map(r=><label key={r.order_id} className={'qrpay-bulk-order '+(chosen.includes(r.order_id)?'active':'')}><input type="checkbox" checked={chosen.includes(r.order_id)} disabled={disabled} onChange={e=>change(e.target.checked?[...chosen,r.order_id]:chosen.filter(x=>x!==r.order_id))}/><div><b>{r.order_no}</b><div className="cell-sub">{r.status} · {paymentDateTime(r.created_at)}</div></div><b>{money(r.amount)}</b></label>)}</div>
+      </div>;
+    })}
+    <div className="qrpay-match-confirm"><div className={valid?'qrpay-match-ok':'qrpay-match-warning'}><b>{chosen.length} orders · {money(total/100)} / {money(row.amount)}</b><span>{total===target?'Jumlah bayaran sepadan':total<target?`Baki belum dipadankan: ${money((target-total)/100)}`:`Lebihan dipilih: ${money((total-target)/100)}`}</span></div>
+      <label className="qrpay-check"><input type="checkbox" checked={confirmed} disabled={!valid||busy} onChange={e=>setConfirmed(e.target.checked)}/><span><b>Saya sahkan transaksi ini milik customer tersebut.</b><small>Semak bukti bayaran dan semua order yang dipilih. Notifikasi bayaran biasa mungkin dihantar.</small></span></label>
+      <button className="btn btn-primary" disabled={!valid||!confirmed||busy} onClick={()=>void confirm()}>{submitting?'Matching…':`Confirm Match (${chosen.length} Orders)`}</button>
+    </div>
   </div>;
 }

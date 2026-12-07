@@ -154,3 +154,15 @@
 .qrpay-bundle-progress>b,.qrpay-bundle-actions>b{font-size:12px}
 .qrpay-bundle-progress small{color:#667085;font-size:11px}
 .qrpay-bundle-actions .finance-order-link{text-align:left}
+
+.qrpay-bulk-tabs { display:flex; flex-wrap:wrap; gap:8px; padding: 0 16px 12px; }
+.qrpay-bulk-panel { display:flex; flex-direction:column; gap:12px; }
+.qrpay-bulk-group { border:1px solid var(--border, #d1d5db); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:9px; }
+.qrpay-bulk-group-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.qrpay-bulk-group .qrpay-candidate-list { max-height:320px; overflow:auto; }
+.qrpay-bulk-order { display:flex; gap:10px; align-items:center; padding:10px; border:1px solid var(--border, #d1d5db); border-radius:8px; cursor:pointer; }
+.qrpay-bulk-order.active { border-color:#2563eb; background:rgba(37,99,235,.07); }
+.qrpay-bulk-order > div { flex:1; min-width:0; }
+.qrpay-bulk-order > b { white-space:nowrap; }
+.qrpay-bulk-order input { width:16px; height:16px; flex-shrink:0; accent-color:#2563eb; }
+.qrpay-bulk-panel .qrpay-match-confirm { position:sticky; bottom:0; z-index:1; }
