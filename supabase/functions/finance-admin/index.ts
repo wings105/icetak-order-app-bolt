@@ -317,6 +317,16 @@ Deno.serve(async (req) => {
       if (name.length > 200 || phone.length > 30) return json({ success: false, error: "Customer contact is too long" }, 400);
       return json({ success: true, data: await rpc("finance_admin_qrpay_identity_update", { p_transaction_id: transactionId, p_name: name, p_phone: phone, p_update_order: body.update_order === true, p_actor: admin.username }) });
     }
+    if (action === "qrpay_bulk_unmatch") {
+      const checkoutId = String(body.checkout_id || "").trim();
+      const reason = String(body.reason || "").trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(checkoutId) || !reason || reason.length > 500)
+        return json({ success: false, error: "Valid bundle and unmatch reason required" }, 400);
+      const data = await rpc("finance_admin_qrpay_bulk_unmatch", {
+        p_checkout_id: checkoutId, p_reason: reason, p_actor: admin.username,
+      });
+      return json({ success: data?.success === true, data });
+    }
     if (action === "qrpay_bulk_match") {
       const transactionId = String(body.transaction_id || "").trim();
       const ids = Array.isArray(body.order_ids) ? body.order_ids.map(String) : [];
