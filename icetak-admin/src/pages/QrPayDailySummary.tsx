@@ -276,6 +276,20 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
     finally{setMatchLoading(false);}
   },[]);
 
+  const undoBulkMatch=async(row:Row)=>{
+    if(!row.bundle_checkout_id||orderActionKey)return;
+    const reason=window.prompt('Sebab Undo Bulk Match (transaksi bank akan kekal sebagai unmatched):');
+    if(!reason?.trim()||!window.confirm('Unmatch semua order dalam bundle ini? Order dan transaksi bank tidak dipadam.'))return;
+    setOrderActionKey(row.transaction_id+':bulk_unmatch');setError(null);setSuccess(null);
+    try{
+      const result=await invokeFinance<{success:boolean;orderCount:number}>({action:'qrpay_bulk_unmatch',checkout_id:row.bundle_checkout_id,reason:reason.trim()});
+      if(!result.success)throw new Error('Undo Bulk Match failed');
+      setSuccess(`${row.transaction_id} kembali ke unmatched. ${result.orderCount||row.bundle_order_count} order dilepaskan.`);
+      await load();
+    }catch(e){setError(e instanceof Error?e.message:'Undo Bulk Match failed');}
+    finally{setOrderActionKey(null);}
+  };
+
   const openMatch=(row:Row)=>{
     const query=row.phone||'';
     setBulkMode(false);setMatchRow(row);setMatchQuery(query);setCandidateData(null);setSelected(null);setMatchError(null);setConfirmProcessed(false);setCancelSource(false);
@@ -472,7 +486,7 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
                   <td className="qrpay-remark-cell">{row.review_remark?<><span>{row.review_remark}</span><small>{row.review_updated_by||'admin'} · {dateTime(row.review_updated_at)}</small></>:<span className="cell-sub">—</span>}</td>
                   <td><div className="qrpay-proceed-actions">
                     {Number(row.bundle_order_count||0)>0
-                      ?<div className="qrpay-bundle-actions"><b>{row.bundle_checkout_no}</b>{(row.bundle_orders||[]).map((order)=><button key={order.id} className="finance-order-link" onClick={()=>onOpenOrder?.(order.orderNo)}>{order.orderNo}</button>)}</div>
+                      ?<div className="qrpay-bundle-actions"><b>{row.bundle_checkout_no}</b>{(row.bundle_orders||[]).map((order)=><button key={order.id} className="finance-order-link" onClick={()=>onOpenOrder?.(order.orderNo)}>{order.orderNo}</button>)}{canManage&&Number(row.bundle_order_count||0)>1&&!Number(row.bundle_collected_count||0)&&<button className="btn btn-outline btn-sm" disabled={orderActionKey!==null} onClick={()=>void undoBulkMatch(row)}>{orderActionKey===row.transaction_id+':bulk_unmatch'?'Updating…':'Undo Bulk Match'}</button>}</div>
                       :row.order_no
                       ?<><button className="finance-order-link" onClick={()=>onOpenOrder?.(row.order_no!)}>{row.order_no}</button>{canManage&&<button className="btn btn-outline btn-sm" onClick={()=>openMatch(row)}>Manage Match</button>}{canManage&&progress&&!progress.production_approved&&Boolean(progress.approval_blockers?.length)&&<button className="btn btn-outline btn-sm" onClick={()=>onOpenOrder?.(row.order_no!)}>Fix Order</button>}{canManage&&progress?.available_actions.map((action)=><button key={action} className="btn btn-primary btn-sm" disabled={orderActionKey!==null} onClick={()=>void runOrderAction(row,action)}>{orderActionKey===`${row.transaction_id}:${action}`?'Updating…':actionLabels[action]}</button>)}</>
                       :row.draft_id
