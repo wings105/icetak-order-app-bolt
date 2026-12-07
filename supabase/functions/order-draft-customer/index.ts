@@ -1,7 +1,7 @@
 // @ts-nocheck
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { eligibleSmartDraft, quoteFingerprint } from '../_shared/smart-draft-quote.mjs';
+import { eligibleSmartDraft, isPublishedCheckoutDraft, quoteFingerprint } from '../_shared/smart-draft-quote.mjs';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
@@ -274,7 +274,7 @@ Deno.serve(async (request) => {
         if (body.expected_version!==draft.version || body.quote_fingerprint!==smart.fingerprint) return out({ok:false,error:'quote_changed'},409);
       }
       if(!smart && draft.payment_required && draft.payment_mode==='prepaid' && draft.payment_status==='unpaid' && !draft.order_id && !draft.customer_confirmed_at && ['spx','jnt','ninja'].includes(option.code)) {
-        if(draft.status!=='ready_customer')return out({ok:false,error:'Draft sedang disemak seller. Sila tunggu link yang dikemas kini.'},409);
+        if(!isPublishedCheckoutDraft(draft))return out({ok:false,error:'Draft sedang disemak seller. Sila tunggu link yang dikemas kini.'},409);
         if(draft.working_draft?.smart_scheduling_mode==='auto')return out({ok:false,error:'smart_ineligible_draft'},409);
         if(!draft.combine_with_order_id && !draft.working_draft?.combine_with_order_id){const eta=await fixedEta(draft,customer,option.code);if(eta?.status==='ok'&&['risk','late'].includes(eta.risk)&&body.risk_ack!==true)return out({ok:false,error:'fixed_eta_risk'},409);}
       }
