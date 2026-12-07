@@ -492,3 +492,21 @@ explicit lowercase intent, cache reuse and invalid output/provider failures.
 Live mixed-order preview verified title-cased ordinary wording and the original
 names at 96% confidence. Previously confirmed briefs follow their existing
 lifecycle and are not backfilled by this release.
+
+
+## Superseded and duplicate wording evidence — 7 December 2026
+
+Glossy source grounding verifies every model quote against bound inbound messages
+or the exact checkout note. When OpenAI cites both an earlier note and corrected
+chat, or repeats wording across sources, the verifier may use an ordered subset
+of those complete validated spans to support the final model wording. With at most
+six spans, this bounded check examines at most 63 subsets. It never drops words
+inside a quoted span or invents wording. Name/age, source identity, current model
+input, confidence, scope and protected staff-edit guards continue to apply.
+
+The selected spans and excluded contextual spans are retained separately in the
+confirmation audit. The model prompt requests final wording quotes only and uses
+other evidence IDs for correction context. Cached high-confidence decisions can
+be verified again without another model request. Controlled real-worker tests
+cover stale-note/replacement-chat, duplicate and split quotes, invalid evidence,
+changed names/ages and existing staff edits.

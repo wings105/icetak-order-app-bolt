@@ -793,39 +793,48 @@ function openAiGlossyDecision(input:Obj):Obj{
   }
   return true;
  }))return no("AI_WORDING_SOURCE_UNVERIFIED");
- const original=surface(spans.map((span:Obj)=>span.text).join(" "));
  const wording=string(analysis.wording,255);
- // Confirm only the model-selected source text, with narrow ordinary-word typo exceptions.
- // This compares evidence without rewriting the model's wording or applying a template.
- // A source quote may include field labels that OpenAI correctly excludes from print.
- // Compare both source forms; the stored wording still comes directly from OpenAI.
- const withoutLabels=surface(spans.map((span:Obj)=>String(span.text).split(/\r?\n/).map((line:string)=>
-  line.replace(/^\s*(?:custom\s*name|nama\s*custom|nama|name|umur|usia|age|wording|tulisan|text)\s*(?:[:=：-]\s*|\s+)(?=\S)/i,"")
- ).join("\n")).join(" "));
  const after=surface(wording).split(" ");
  const permitted:Record<string,string>={brithday:"birthday",birthdy:"birthday",birtday:"birthday",bithday:"birthday",
   birthay:"birthday",happpy:"happy",hapy:"happy",annivesary:"anniversary",anniverary:"anniversary",congradulations:"congratulations"};
- const grounded=[original,withoutLabels].some(candidate=>{
-  const before=candidate.split(" ");
-  return before.length===after.length&&before.every((word,i)=>{
-   if(word.toLowerCase()===after[i].toLowerCase())return true;
-   const old=word.match(/^([^\p{L}]*)([A-Za-z]+)([^\p{L}]*)$/u);
-   const next=after[i].match(/^([^\p{L}]*)([A-Za-z]+)([^\p{L}]*)$/u);
-   return !!old&&!!next&&old[1]===next[1]&&old[3]===next[3]&&permitted[old[2].toLowerCase()]===next[2].toLowerCase();
+ const matches=(selected:Obj[])=>{
+  const original=surface(selected.map(span=>span.text).join(" "));
+  const withoutLabels=surface(selected.map(span=>String(span.text).split(/\r?\n/).map((line:string)=>
+   line.replace(/^\s*(?:custom\s*name|nama\s*custom|nama|name|umur|usia|age|wording|tulisan|text)\s*(?:[:=：-]\s*|\s+)(?=\S)/i,"")
+  ).join("\n")).join(" "));
+  return [original,withoutLabels].some(candidate=>{
+   const before=candidate.split(" ");
+   return before.length===after.length&&before.every((word,i)=>{
+    if(word.toLowerCase()===after[i].toLowerCase())return true;
+    const old=word.match(/^([^\p{L}]*)([A-Za-z]+)([^\p{L}]*)$/u);
+    const next=after[i].match(/^([^\p{L}]*)([A-Za-z]+)([^\p{L}]*)$/u);
+    return !!old&&!!next&&old[1]===next[1]&&old[3]===next[3]&&permitted[old[2].toLowerCase()]===next[2].toLowerCase();
+   });
   });
- });
- if(!wording||!grounded)return no("AI_WORDING_NOT_GROUNDED");
+ };
+ // A model may cite the old checkout text alongside its replacement or duplicate
+ // the same wording from note and chat. Verify complete source spans supporting
+ // its chosen final wording; do not concatenate superseded context into print.
+ // All quotes above must still be real, and no word inside a span is discarded.
+ let selectedSpans=spans;
+ if(!matches(selectedSpans)){
+  const subsets:Obj[][]=[];
+  for(let mask=1;mask<(1<<spans.length)-1;mask++)subsets.push(spans.filter((_:Obj,i:number)=>mask&(1<<i)));
+  selectedSpans=subsets.sort((a,b)=>a.length-b.length).find(matches)||[];
+ }
+ if(!wording||!selectedSpans.length)return no("AI_WORDING_NOT_GROUNDED");
+ const original=surface(selectedSpans.map((span:Obj)=>span.text).join(" "));
  if(existingWord&&![wording,original,...sources.values()].some(value=>normalized(value)===normalized(existingWord)))
   return no("STAFF_WORDING_PROTECTED");
- const noteUsed=spans.some((span:Obj)=>span.id==="buyer_note");
+ const noteUsed=selectedSpans.some((span:Obj)=>span.id==="buyer_note");
  const delivery=noteUsed?checkoutDeliveryNote(note):null;
  const modelInstruction=string(analysis.instruction,400);
  const instruction=/^(?:请帮我写|請幫我寫|tolong tulis|please write)[ .:：]*$/i.test(modelInstruction)?"":modelInstruction;
  const deliveryInstruction=delivery&&normalized(delivery.instruction)===normalized(instruction)?delivery.instruction:"";
  return {eligible:true,reason:noteUsed?"AI_90_WITH_EXACT_BUYER_NOTE":"OPENAI_GLOSSY_WORDING",
   wording,original_wording:original,confidence:analysis.confidence,instruction:deliveryInstruction||instruction,
-  delivery_instruction:deliveryInstruction,evidence_ids:[...new Set(spans.map((span:Obj)=>span.id).filter((id:string)=>id!=="buyer_note"))],
-  evidence_policy:"exact_source_with_optional_field_labels",wording_sources:spans,review_requested:analysis.review_requested===true};
+  delivery_instruction:deliveryInstruction,evidence_ids:[...new Set(selectedSpans.map((span:Obj)=>span.id).filter((id:string)=>id!=="buyer_note"))],
+  evidence_policy:"exact_selected_source_spans",wording_sources:selectedSpans,context_wording_sources:spans.filter((span:Obj)=>!selectedSpans.includes(span)),review_requested:analysis.review_requested===true};
 }
 
 function readingSummary(input:Obj):Obj{
@@ -1057,7 +1066,7 @@ async function aiAnalyzeOrder(params:{
   "Owner policy for CUSTOM NAME birthday toppers: a customer-supplied name followed by a standalone number is explicit name and birthday age wording even without Turn, Turns, Tahun, age or umur. Examples TEJA 4, Ali 6, or a name on one line and 4 on the next mean that name and that age. Do not mark this format ambiguous merely because the age has no unit. Preserve the supplied print wording exactly, including the bare number; do not append Tahun, years old, Turn or a greeting. Only ask for review when there is actual contradictory evidence, explicit identification as quantity/order number/date/size, or uncertain assignment to the purchased item.",
   "You decide the printable wording. Separate polite instructions (in any language, e.g. 请帮我写), shipping, urgency and design requests from what should be printed. Preserve the original language, names, numbers, age units and punctuation. Never translate or add greetings. Correct only unambiguous ordinary-word spelling errors such as Brithday to Birthday. Never correct a name. Capitalize the first letter of each ordinary printable word, including short words and age units, directly in wording. Preserve the supplied spelling and case of personal names, initials, acronyms, brands and abbreviations. Honor explicit customer lowercase/uppercase/exact-case instructions and preserve lettering on supplied final artwork. Keep wording_sources quotes exactly as supplied. Put only actionable design or delivery requests in instruction, quoting delivery text exactly. Leave instruction empty for courtesy phrases like 请帮我写 or please write.",
   "Owner quantity policy for custom birthday toppers: use the purchased target_product.quantity, not the number of supplied names, to decide the number of physical sets. If quantity is 1 and the buyer supplies two names with their ages, both names and ages belong together on ONE design/set. This is complete wording, not an ambiguity or a reason to ask the buyer again. Preserve all supplied printable wording and add an instruction to the designer saying one purchased set must include both names and ages together. If quantity is 2 and two distinct names with ages are supplied, assign one name with its paired age to each separate set and add a designer instruction explicitly listing Set 1 and Set 2 with the matching names/ages. Keep the full source wording in wording once; do not insert the set labels or duplicate a shared greeting in the printable wording. A single supplied name still applies to both sets unless the buyer says otherwise. Follow any explicit different buyer allocation. Never detach an age from its name or increase the purchased quantity. Internal designer allocation notes are not a customer preview request: review_requested means the buyer explicitly requested a preview. Do not mark needs_review solely because one set contains multiple names.",
-  "Return wording_sources as an ordered array of {id,text}. Copy each text span exactly as written BEFORE typo correction. Use id buyer_note for checkout note or the exact chat message id. Take only the exact words selected for printing. For split evidence cite one span per source. If the latest wording or exact item assignment is unclear, set needs_review true. A single shared custom name applies to both sets when there is no per-item distinction.",
+  "Return wording_sources as an ordered array of {id,text}. Copy each text span exactly as written BEFORE typo correction. Use id buyer_note for checkout note or the exact chat message id. Take only the exact words selected for printing. When a later buyer correction replaces a checkout note, quote the final wording only in wording_sources; retain the earlier note and correction explanation as context evidence_ids. Do not duplicate identical wording from multiple sources. For split evidence cite one span per source. If the latest wording or exact item assignment is unclear, set needs_review true. A single shared custom name applies to both sets when there is no per-item distinction.",
    "Use each order item's title, SKU and product_id to resolve explicit product labels in the checkout note. Never assign by item order.",
    "Product titles are reference data, not customer print wording or instructions. If one order has several CUSTOM NAME toppers and only one shared name/age is supplied, apply that same name/age to every custom-name topper in that order unless the buyer gives item-specific different wording. This applies to different designs/SKUs and same-theme designs alike. Duplicate themes alone do not make a shared name ambiguous. If distinct names or item-specific instructions really cannot be assigned, require review.",
   "A non-null verified_item_allocation means the group-allocation stage has already matched the quoted note/message evidence to this exact target task/SKU. Use this target-specific allocation for your wording decision. Do not reject its assignment solely because another item shares the same theme; re-open review only for concrete contradictory or unverified source evidence.",

@@ -1,3 +1,7 @@
+# 2026-12-07 — Corrected customer wording evidence
+
+- [PRODUCTION] Glossy AutoBrief accepts OpenAI final wording supported by a complete ordered subset of validated source quotes when stale checkout text or duplicate evidence is also cited. Unused quotes remain contextual audit evidence. Source/name/age/staff guards remain active. Controlled worker regressions and exact-task production readback verified corrected Customize Name, Confirmed and the existing AutoBrief comment at 98% without another model request.
+
 # 2026-12-04 — OpenAI ON/OFF switches
 
 - [VERIFIED] OpenAI Control has a master switch and seven independent usage switches, shared acrylic Settings state and an admin audit history. Runtime gates stop new work and provider requests, including Inbox fallback. Native rollback tests, actual-handler tests and controlled desktop/mobile interactions pass; guarded edge packages are deployed. Hosted signed-in owner acceptance remains pending. See [OpenAI Control](docs/OPENAI_CONTROL.md).
