@@ -7,7 +7,7 @@ const source=readFileSync(path,'utf8').replace(/^import .*;\n/gm,'');
 const lifecycle=existsSync(dirname(path)+'/lifecycle.ts')?readFileSync(dirname(path)+'/lifecycle.ts','utf8').replaceAll('export ',''):'';
 const group=existsSync(dirname(path)+'/group-context.ts')?readFileSync(dirname(path)+'/group-context.ts','utf8').replaceAll('export ',''):'';
 const chat=readFileSync(dirname(path)+'/chat-status.ts','utf8').replaceAll('export ','');
-const load=fetcher=>new Function('Deno','fetch',stripTypeScriptTypes(lifecycle+'\n'+group+'\n'+chat+'\n'+source)+';return {aiEvidenceConfirmation,openAiGlossyDecision,readingSummary,process};')({env:{get:k=>({SUPABASE_URL:'https://order.test',SUPABASE_SERVICE_ROLE_KEY:'test',OPENAI_API_KEY:'synthetic'})[k]||''},serve:()=>{}},fetcher);
+const load=fetcher=>new Function('Deno','fetch','installOpenAiTelemetry','openAiPauseResponse',stripTypeScriptTypes(lifecycle+'\n'+group+'\n'+chat+'\n'+source)+';return {aiEvidenceConfirmation,openAiGlossyDecision,readingSummary,process};')({env:{get:k=>({SUPABASE_URL:'https://order.test',SUPABASE_SERVICE_ROLE_KEY:'test',OPENAI_API_KEY:'synthetic'})[k]||''},serve:()=>{}},fetcher,()=>{},()=>null);
 const items=[{item_sku:'CN1001',title:'Custom Name Alpha Hero Topper',provider_item_id:'1111111111',quantity:1},{item_sku:'CN1002',title:'Custom Name Beta United Topper',provider_item_id:'2222222222',quantity:1}];
 const catalogue=items.map((i,n)=>({item_id:i.provider_item_id,product_id:`00000000-0000-4000-8000-00000000000${n}`,sku:i.item_sku,title:i.title}));
 items.splice(1);
@@ -163,8 +163,31 @@ const ageLabels={...labelledAnalysis,wording:'Sample Child\n5 Tahun',
  wording_sources:[{id:'buyer_note',text:'Name: Sample Child\nUmur: 5 Tahun'}]};
 assert.equal(api.openAiGlossyDecision({...labelledCase,note:'Name: Sample Child\nUmur: 5 Tahun',messages:[],analysis:ageLabels}).wording,ageLabels.wording);
 
+// Superseded note plus complete corrected chat, and duplicated/split evidence.
+const correctionNote='(SAMPLE CHILD)\nTURN 1';
+const correctionMessages=[{...messages[1],id:'correct1',text_content:'Hi .. SAMPLE CHILD\nTURNS 1'},
+ {...messages[2],id:'correct2',text_content:'TURN—> TURNS .. td kat message lupa tulis S'}];
+const correctionAnalysis={...analysis,confidence:98,wording:'SAMPLE CHILD\nTURNS 1',instruction:'',needs_review:false,
+ evidence_ids:['correct1','correct2'],wording_sources:[{id:'buyer_note',text:correctionNote},{id:'correct1',text:'SAMPLE CHILD\nTURNS 1'}]};
+const correctionCase={...labelledCase,note:correctionNote,existingWord:correctionNote,messages:correctionMessages,analysis:correctionAnalysis};
+const correctionDecision=api.openAiGlossyDecision(correctionCase);
+assert.equal(correctionDecision.eligible,true);
+assert.equal(correctionDecision.wording,correctionAnalysis.wording);
+assert.deepEqual(correctionDecision.wording_sources,[correctionAnalysis.wording_sources[1]]);
+assert.deepEqual(correctionDecision.context_wording_sources,[correctionAnalysis.wording_sources[0]]);
+for(const wording of ['OTHER CHILD\nTURNS 1','SAMPLE CHILD\nTURNS 2','Happy Birthday SAMPLE CHILD\nTURNS 1'])
+ assert.equal(api.openAiGlossyDecision({...correctionCase,analysis:{...correctionAnalysis,wording}}).eligible,false);
+assert.equal(api.openAiGlossyDecision({...correctionCase,existingWord:'Staff approved wording'}).eligible,false);
+assert.equal(api.openAiGlossyDecision({...correctionCase,analysis:{...correctionAnalysis,confidence:89}}).eligible,false);
+assert.equal(api.openAiGlossyDecision({...correctionCase,analysis:{...correctionAnalysis,wording_sources:[...correctionAnalysis.wording_sources,{id:'foreign',text:'SAMPLE CHILD'}]}}).eligible,false);
+const duplicateAnalysis={...labelledAnalysis,wording_sources:[{id:'buyer_note',text:labelledAnalysis.wording},...labelledAnalysis.wording_sources]};
+assert.equal(api.openAiGlossyDecision({...labelledCase,note:labelledAnalysis.wording,analysis:duplicateAnalysis}).eligible,true);
+const splitDuplicate={...labelledAnalysis,wording_sources:[{id:'label1',text:'Nama Sample Child'},{id:'label1',text:'Nama Sample Child'},{id:'label2',text:'Turn 5'}]};
+assert.equal(api.openAiGlossyDecision({...labelledCase,analysis:splitDuplicate}).wording,labelledAnalysis.wording);
+
 // Exercise the worker paths with actual field/comment writes and an unavailable model.
 for(const fixture of [
+ {note:correctionNote,messages:correctionMessages,expected:correctionAnalysis.wording,analysis:correctionAnalysis},
  {note:'',messages:labelledMessages,expected:labelledAnalysis.wording,analysis:labelledAnalysis},
  {note,messages,expected:wording,analysis:{...analysis,wording_sources:[{id:'m3',text:wording}]}},
  {note,messages:directMessages,expected:directWording,analysis:{...directAnalysis,wording:directWording,wording_sources:[{id:'m3',text:directWording}]}},

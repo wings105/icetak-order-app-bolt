@@ -1,3 +1,10 @@
+# 2026-12-07 — Customer wording corrections
+
+AutoBrief worker v132 validates final OpenAI wording against complete selected
+source spans instead of requiring concatenation of stale notes and corrected
+chat. Exact-task production confirmation and comment/field readback passed.
+See [AutoBrief product context](AUTOBRIEF_PRODUCT_CONTEXT.md).
+
 # 2026-12-04 — OpenAI usage controls
 
 The OpenAI portal adds a master switch and seven function switches with audited,
