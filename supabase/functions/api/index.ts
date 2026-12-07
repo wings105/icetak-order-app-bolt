@@ -114,6 +114,80 @@ const findOrder = async (token: string) => (await db(`orders?public_token=eq.${e
 const latestPayment = async (orderId: string) => latest(await db(`payment_sessions?order_id=eq.${orderId}&order=created_at.desc`).catch(() => []));
 const latestPaymentTransaction = async (orderId: string) => latest(await db(`payment_transactions?order_id=eq.${orderId}&order=paid_at.desc.nullslast,created_at.desc&limit=1`).catch(() => []));
 
+function clickupImageUrl(value: unknown): URL | null {
+  try {
+    const image = new URL(text(value));
+    const host = image.hostname;
+    if (image.protocol === 'https:' && !image.username && !image.password && !image.port &&
+      (host.endsWith('.clickup-attachments.com') || host === 'attachments.clickup.com')) return image;
+  } catch {
+    // Preview fields can be empty or contain a non-ClickUp reference.
+  }
+  return null;
+}
+
+function attachmentKey(value: unknown) {
+  return clickupImageUrl(value)?.pathname.match(
+    /(?:^|\/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?=[/_.-]|$)/i,
+  )?.[1].toLowerCase() || '';
+}
+
+function customerPreview(value: unknown, orderToken: string, type: 'items' | 'components', id: string, taskId: string) {
+  if (!attachmentKey(value) || !taskId) return text(value);
+  return `${url}/functions/v1/api/orders/${encodeURIComponent(orderToken)}/${type}/${encodeURIComponent(id)}/design-image`;
+}
+
+async function serveDesignImage(orderToken: string, type: string, id: string) {
+  if (!/^[a-z0-9_-]+$/i.test(id)) return fail('Design image not found', 404);
+  const order = await findOrder(orderToken);
+  if (!order) return fail('Design image not found', 404);
+
+  const component = type === 'components'
+    ? (await db(`production_components?order_id=eq.${order.id}&id=eq.${id}&limit=1`))?.[0]
+    : null;
+  if (type === 'components' && !component) return fail('Design image not found', 404);
+  const itemId = component?.order_item_id || id;
+  const item = (await db(`order_items?order_id=eq.${order.id}&id=eq.${itemId}&limit=1`))?.[0];
+  const target = attachmentKey(component?.preview_url || item?.design_preview_url);
+  if (!target) return fail('Design image not found', 404);
+
+  const linked = component ? [component] : await db(
+    `production_components?order_id=eq.${order.id}&order_item_id=eq.${itemId}&select=preview_url,clickup_task_id`,
+  );
+  const taskId = (linked || []).find((row: any) => attachmentKey(row.preview_url) === target && row.clickup_task_id)?.clickup_task_id
+    || component?.clickup_task_id;
+  if (!taskId) return fail('Design image not found', 404);
+
+  const credential = (await db('private_runtime_settings?setting_key=eq.clickup_designer_api_token&select=setting_value&limit=1'))?.[0]?.setting_value;
+  if (!credential) return fail('Design image temporarily unavailable', 503);
+  const taskResponse = await fetch(`https://api.clickup.com/api/v2/task/${encodeURIComponent(taskId)}`, {
+    headers: { authorization: credential },
+    redirect: 'error',
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!taskResponse.ok) return fail('Design image temporarily unavailable', 502);
+  const task = await taskResponse.json();
+  const attachment = (task.attachments || []).find((entry: any) =>
+    text(entry.id).toLowerCase().split('.')[0] === target ||
+    [entry.url, entry.url_w_query, entry.thumbnail_large].some((candidate) => attachmentKey(candidate) === target),
+  );
+  if (!attachment) return fail('Design image not found', 404);
+
+  const candidates = [attachment.url_w_query, attachment.url, attachment.thumbnail_large]
+    .map(clickupImageUrl).filter((candidate): candidate is URL => Boolean(candidate));
+  for (const candidate of new Map(candidates.map((image) => [image.href, image])).values()) {
+    const image = await fetch(candidate, { redirect: 'manual', signal: AbortSignal.timeout(8000) }).catch(() => null);
+    const mime = image?.headers.get('content-type')?.split(';')[0] || '';
+    if (image?.ok && image.body && ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'].includes(mime)) {
+      return new Response(image.body, {
+        headers: { ...cors, 'content-type': mime, 'cache-control': 'private, max-age=120', 'x-content-type-options': 'nosniff' },
+      });
+    }
+    await image?.body?.cancel();
+  }
+  return fail('Design image temporarily unavailable', 502);
+}
+
 async function shapeOrder(order: any) {
   const [items, components, shipments, schedules] = await Promise.all([
     db(`order_items?order_id=eq.${order.id}&order=updated_at.asc`).catch(() => []),
@@ -152,7 +226,9 @@ async function shapeOrder(order: any) {
       price: Number(item.price || 0),
       workflow: customerWorkflow(item.workflow, delivery),
       reviewRequired: Boolean(item.review_required),
-      previewUrl: item.design_preview_url || '',
+      previewUrl: customerPreview(item.design_preview_url, order.public_token, 'items', item.id,
+        itemComponents.find((entry: any) => entry.clickup_task_id &&
+          attachmentKey(entry.preview_url) === attachmentKey(item.design_preview_url))?.clickup_task_id),
       components: itemComponents.map((component: any) => ({
         id: component.id,
         type: component.component_type || item.k || item.product_type,
@@ -162,7 +238,8 @@ async function shapeOrder(order: any) {
         progressPercent: Number(component.progress_percent ?? 0),
         reviewRequired: Boolean(component.review_required),
         reviewStatus: component.review_status || (component.review_required ? 'pending' : 'not_required'),
-        previewUrl: component.preview_url || item.design_preview_url || '',
+        previewUrl: customerPreview(component.preview_url || item.design_preview_url, order.public_token,
+          component.legacy ? 'items' : 'components', component.id, component.clickup_task_id),
         clickupTaskId: component.clickup_task_id || '',
         clickupStatus: component.clickup_status || '',
         lastSyncedAt: millis(component.last_synced_at),
@@ -378,6 +455,11 @@ Deno.serve(async (request) => {
 
     if (request.method === 'GET' && path === '/supabase/status') {
       return output({ configured: true, projectRef: 'buivecgahhmrhlmfujgt', bridge: 'api', reachable: true });
+    }
+
+    match = path.match(/^\/orders\/([^/]+)\/(items|components)\/([^/]+)\/design-image$/);
+    if (request.method === 'GET' && match) {
+      return await serveDesignImage(decodeURIComponent(match[1]), match[2], decodeURIComponent(match[3]));
     }
 
     match = path.match(/^\/orders\/([^/]+)$/);
