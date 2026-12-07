@@ -684,7 +684,8 @@ async function process(job:Obj,clickupToken:string,bridge:string){
    commentId=String(posted.id);
   }
   // Avoid overwriting staff decisions: only apply AI Check to an empty / already-AI Check Review field.
-  const review=field(task,"Review customer");
+  const stageFields=(Array.isArray(task?.custom_fields)?task.custom_fields:[]).filter((f:Obj)=>f?.id===CF.review&&f?.type==="drop_down");
+  const review=stageFields.length===1?stageFields[0]:undefined;
   const reviewValue=String(review?.value?.id||review?.value||"");
   const selectedReviewOption=(review?.type_config?.options||[]).find((option:Obj)=>
    String(option.id)===reviewValue||String(option.orderindex)===reviewValue);
