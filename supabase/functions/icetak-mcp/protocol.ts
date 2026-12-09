@@ -1,4 +1,4 @@
-export const VERSION = '1.2.2';
+export const VERSION = '1.2.3';
 export const ORIGIN = 'https://icetak-mcp.msg-ebye.workers.dev';
 export const SCOPES = ['orders:read','briefs:read','comments:write','events:subscribe'];
 export const IMAGE_SCOPE = 'whatsapp:image:send';
