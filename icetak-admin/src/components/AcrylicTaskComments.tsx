@@ -7,13 +7,19 @@ type Cursor = {date:string;id:string};
 type CommentPage = {comments:Comment[];next_cursor:Cursor|null;phone?:string|null;comments_unavailable?:boolean};
 const isProductionNote = (comment:Comment) => /(?<![#\p{L}\p{N}_])#nota(?![\p{L}\p{N}_])/iu.test(comment.text);
 
-function CommentEntry({comment}:{comment:Comment}) {
+function CommentEntry({comment,productionNote=false}:{comment:Comment;productionNote?:boolean}) {
+ const legacyApproval=/^Design Acrylic diluluskan oleh [^\r\n]+\./i.test(comment.text);
+ let text=legacyApproval?comment.text.replace(/^Fail diluluskan:[ \t]+https:\/\/\S+[ \t]*$/gim,'').trim():comment.text;
+ if(productionNote){
+  if(legacyApproval)text=text.replace(/^Design Acrylic diluluskan oleh [^\r\n]+\.\r?\n*/i,'');
+  text=text.replace(/(^|\s)#nota(?=\s|$)/giu,'$1').trim();
+ }
  const timestamp = Number(comment.date);
  return <div className="acp-comment-entry">
   <small>{comment.author || 'ClickUp'}{timestamp > 0 && <> · {new Date(timestamp).toLocaleString('en-MY', {
    timeZone:'Asia/Kuala_Lumpur', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit',
   })}</>}</small>
-  <p>{comment.text || 'Komen tanpa teks. Semak lampiran di ClickUp.'}</p>
+  <p>{text || 'Komen tanpa teks. Semak lampiran di ClickUp.'}</p>
  </div>;
 }
 
@@ -86,7 +92,7 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh}:{taskId:s
  return <section className="acp-comments" ref={section} aria-label="Komen ClickUp">
   {note && <aside className="acp-production-note" aria-label="NOTA PRODUKSI">
    <strong>NOTA PRODUKSI</strong>
-   <CommentEntry comment={note}/>
+   <CommentEntry comment={note} productionNote/>
   </aside>}
   {(hasHistory || page?.phone || error) && <div className="acp-comment-tools">
    {hasHistory && <button type="button" onClick={()=>dialog.current?.showModal()}>Lihat semua komen</button>}

@@ -140,7 +140,7 @@ state.task.attachments.push(manual);
 assert.equal((await run('edit',{base_path:null,original_attachment:manual.id,reference_mime:null,
  id:'cccc0000-1111-4222-8333-444444444444'})).state,'succeeded');
 assert.equal(state.edits.at(-1).files[0].type,'image/jpeg');
-const approve={action:'approve',task_id:taskId,id,base_id:version2,source_attachment_id:original.id,updated_at:updated,note:'Potong dua unit'};
+const approve={action:'approve',task_id:taskId,id,base_id:version2,source_attachment_id:original.id,updated_at:updated,note:'Potong dua unit #nota'};
 assert.equal((await call(approve)).status,202);
 const approvedPath='review/'+taskId+'/'+version2+'.png';
 state.loseStatusResponse=true;
@@ -152,7 +152,7 @@ state.loseStatusResponse=false;
 assert.equal((await run('approve',{base_path:approvedPath,receipt})).state,'succeeded');
 assert.equal(state.uploads,1);
 assert.equal(state.comments.length,1);
-assert.match(state.comments[0].comment_text,/#NOTA\nPotong dua unit/);
+assert.equal(state.comments[0].comment_text,'#NOTA\nPotong dua unit\n\n[iCetak:'+id+']');
 assert.equal(state.releases,1);
 assert.equal(state.task.status.status,'cake topper - printing');
 assert.equal(state.projection.at(-1).p_event.raw_payload.history_items[0].comment.comment[0].image.id,'uploaded-version');
