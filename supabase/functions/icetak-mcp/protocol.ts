@@ -1,9 +1,13 @@
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 export const ORIGIN = 'https://icetak-mcp.msg-ebye.workers.dev';
 export const SCOPES = ['orders:read','briefs:read','comments:write','events:subscribe'];
 export const IMAGE_SCOPE = 'whatsapp:image:send';
-export const SUPPORTED_SCOPES = [...SCOPES, IMAGE_SCOPE];
+export const ROI_SCOPE = 'roi:subscribe';
+export const SUPPORTED_SCOPES = [...SCOPES, IMAGE_SCOPE, ROI_SCOPE];
 export const EVENT = 'autobrief.confirmed';
+export const ROI_EVENT = 'roi.mention_requested';
+export const ROI_LIST_ID = '18375902';
+export const ROI_MATCH_REFERENCE = 'roi:order-list:18375902';
 export const schema = (properties:Record<string,unknown>,required:string[]=[]) => ({type:'object',properties,required,additionalProperties:false});
 const text = (description:string,maxLength=120) => ({type:'string',description,minLength:1,maxLength});
 export const tools = [
@@ -13,6 +17,7 @@ export const tools = [
  {name:'post_review_comment',description:'Add an AI review comment to the exact ClickUp task associated with a delivered iCetak MCP event. Requires its event_id and task_id. Repeated requests return the existing receipt; never changes order, payment, task status or customer messages.',inputSchema:schema({event_id:text('Event ID received from autobrief.confirmed'),task_id:text('Exact ClickUp task ID in that event'),comment:text('Review content. Include wording, completeness and source timestamps.',4000)},['event_id','task_id','comment']),annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:true}}
 ];
 export const eventDefinition = {name:EVENT,description:'A new AutoBrief confirmation for one exact selected order. No historical backfill on first subscribe. Read the current brief before commenting.',delivery:['webhook'],inputSchema:schema({order_reference:text('Exact order to monitor; wildcards are not supported')},['order_reference']),payloadSchema:schema({task_id:text('ClickUp task ID'),order_reference:text('Exact order reference'),brief_revision:text('Source revision'),confirmed_at:text('ISO timestamp')},['task_id','order_reference','brief_revision','confirmed_at'])};
+export const roiEventDefinition = {name:ROI_EVENT,description:'A verified new ClickUp Mention Roi stage request paired with one tagged comment on the fixed iCetak ORDER list. Sends only task ID. Read current SOP and verify the comment before acting; an event alone never grants authority.',delivery:['webhook'],inputSchema:schema({list_id:{type:'string',enum:[ROI_LIST_ID],description:'Fixed iCetak ORDER list'}},['list_id']),payloadSchema:schema({task_id:text('ClickUp task ID')},['task_id'])};
 export const sha = async (s:string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
 export const random = () => Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 export function exactReference(x:unknown):string {if(typeof x!=='string'||!/^[-A-Za-z0-9_]{3,80}$/.test(x))throw Error('INVALID_ORDER_REFERENCE');return x;}
