@@ -96,3 +96,24 @@
  margin-bottom: .65rem;
  text-decoration: underline;
 }
+
+.acp-ai-review { display:grid; grid-template-columns:minmax(220px,300px) minmax(0,1fr); gap:18px; align-items:start; }
+.acp-ai-tasks,.acp-ai-main { min-width:0; padding:1rem; background:#fff; border:1px solid #e1e6e9; border-radius:13px; }
+.acp-ai-tasks header,.acp-ai-main header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.acp-ai-review h2 { font-size:1.08rem; margin:0 0 .4rem; }
+.acp-ai-tasks ul { display:grid; gap:.4rem; list-style:none; padding:0; margin:.8rem 0 0; }
+.acp-ai-tasks li button { display:grid; width:100%; gap:.25rem; padding:.65rem; text-align:left; color:#26313b; background:#fff; border:1px solid #e1e6e9; border-radius:8px; cursor:pointer; overflow-wrap:anywhere; }
+.acp-ai-tasks li button[aria-pressed=true] { background:#fbf7ed; border-color:#b09251; }
+.acp-ai-tasks li span,.acp-ai-tasks li small,.acp-ai-reference>span { color:#596773; font-size:.8rem; }
+.acp-ai-versions,.acp-ai-decisions { margin:.9rem 0; }
+.acp-ai-artwork { display:grid; place-items:center; overflow:hidden; border:1px solid #e5e7eb; border-radius:8px; background:#fff; }
+.acp-ai-artwork img { display:block; max-width:100%; width:auto; height:auto; max-height:min(50vh,520px); object-fit:contain; }
+.acp-ai-version-note { white-space:pre-wrap; overflow-wrap:anywhere; padding:.65rem; background:#fbf7ed; border-radius:8px; }
+.acp-ai-form { display:grid; justify-items:start; gap:.6rem; }
+.acp-ai-form textarea { width:100%; min-height:90px; resize:vertical; border:1px solid #cbd5e1; border-radius:8px; padding:.65rem; font:inherit; }
+.acp-ai-reference { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; }
+.acp-ai-reference>div { display:flex; align-items:center; gap:.5rem; width:100%; overflow-wrap:anywhere; }
+.acp-ai-reference img { width:64px; height:54px; object-fit:contain; border:1px solid #e5e7eb; }
+.acp-ai-submit { padding:.7rem 1rem; font-weight:700; border:0; border-radius:8px; background:#236951; color:#fff; cursor:pointer; }
+.acp-ai-submit:disabled { opacity:.55; cursor:default; }
+@media(max-width:700px){.acp-ai-review{grid-template-columns:1fr}}
