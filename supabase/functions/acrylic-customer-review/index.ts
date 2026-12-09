@@ -17,6 +17,13 @@ async function db(path:string,body?:unknown,method=body===undefined?'GET':'POST'
  return r.json();
 }
 const rpc=(name:string,body:unknown)=>db('rpc/'+name,body);
+async function reviewArtwork(taskId:string){
+ const detail=await rpc('icetak_acrylic_design_review',{p_action:'detail',p_data:{task_id:taskId}});
+ const action=detail.action;
+ if(action?.operation==='manual'&&(['queued','running'].includes(action.state)||(action.state==='failed'&&action.release_started)))
+  throw Error('Design manual belum disahkan. Tunggu preview terkini sebelum hantar.');
+ return detail;
+}
 const setting=async(name:string)=>(await db('private_runtime_settings?setting_key=eq.'+name+'&select=setting_value&limit=1'))[0]?.setting_value;
 async function actor(req:Request){
  const a=req.headers.get('authorization');if(!a)return '';
@@ -119,14 +126,14 @@ Deno.serve(async req=>{
    let original='',download='',version:string|null=null;
    if(b.version_id){
     if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(b.version_id))return out({ok:false},400);
-    const d=await rpc('icetak_acrylic_design_review',{p_action:'detail',p_data:{task_id:id}});
+    const d=await reviewArtwork(id);
     if(d.selected!==b.version_id||d.original_attachment!==b.source_attachment_id)throw Error('Versi design berubah. Refresh sebelum hantar.');
     version=d.selected; original=d.original_attachment;
    }else{
     const expected=previewItem(row).images[0]?.url;
     let manual;
     if(b.source_attachment_id){
-     const d=await rpc('icetak_acrylic_design_review',{p_action:'detail',p_data:{task_id:id}});
+     const d=await reviewArtwork(id);
      if(d.selected||d.original_attachment!==b.source_attachment_id||clickUpAssetUrl(d.original_url)!==clickUpAssetUrl(b.image_url))
       throw Error('Versi design berubah. Refresh sebelum hantar.');
      manual=current.attachments?.find((a:any)=>String(a.id)===b.source_attachment_id&&clickUpAssetUrl(a.url)===clickUpAssetUrl(b.image_url));

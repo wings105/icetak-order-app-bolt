@@ -12,6 +12,7 @@ const id='acrylicQA', field='01cec4ef-a30b-443d-a43a-9ab09835b78c', asset='https
 const json=Response.json;
 const current={id,list:{id:'18375902'},date_updated:'1234567890123',name:'QA',status:{status:'acrylic'},custom_fields:[{id:field,value:null,type_config:{options:[{id:'waiting',name:'Review by customer',orderindex:9}]}}],attachments:[{id:'art',url:asset,title:'Artwork.png'}]};
 const cards={[id]:{stage:'acrylic',review_required:false}};
+let designAction=null;
 let receipt=null,provider='unknown', delivered=0, writes=0, failStatus=false, open=true, verifyFailure=false;
 globalThis.fetch=async(input,init={})=>{
  const u=new URL(input), body=typeof init.body==='string'?JSON.parse(init.body):init.body;
@@ -22,6 +23,7 @@ globalThis.fetch=async(input,init={})=>{
   if(n==='private_runtime_settings')return json([{setting_value:'fixture'}]);
   if(n==='whatsapp_settings')return json([{text_value:'true'}]);
   if(n==='icetak_acrylic_review_cards')return json(cards);
+  if(n==='icetak_acrylic_design_review')return json({action:designAction,original_attachment:'art',selected:null,original_url:asset});
   if(n==='icetak_acrylic_production_snapshot')return json({rows:[{task_id:id,attachments:current.attachments}]});
   if(n==='icetak_project_clickup_work'||n==='ingest_clickup_event')return json({});
   if(n==='ai_clickup_work_snapshots')return json([{list_id:'18375902',order_id:'QA',order_reference:'Customer display name',mapping_status:'webapp_id'}]);
@@ -68,6 +70,10 @@ assert.equal((await post({action:'channels'},false)).status,403);
 const channels=(await post({action:'channels'})).data.channels;
 assert.ok(channels.whatsapp.expires_at);assert.equal(channels.whatsapp.phone,undefined);
 const send={action:'send',channel:'shopee',image_url:asset};
+designAction={operation:'manual',state:'running'};
+assert.match((await post({...send,source_attachment_id:'art'})).data.error,/Design manual belum disahkan/);
+assert.equal(delivered,0);
+designAction=null;
 open=false;
 assert.equal((await post(send)).status,409);assert.equal(delivered,0);assert.equal(writes,0);
 open=true;provider='failed';

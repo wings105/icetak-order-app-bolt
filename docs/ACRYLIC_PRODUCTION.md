@@ -89,6 +89,8 @@ Open **Semak AI** in Acrylic Production with an owner account or active staff wi
 
 The original design is V1. **Minta edit AI** accepts text and an optional PNG, JPG or WebP pasted into the instruction field. The queue has a due-date filter, and each review includes the Order ID copy control, WhatsApp shortcuts and ClickUp comment history. The worker edits the selected design using the same image model and daily limit as Acrylic automation. Edit requests have their own switch under OpenAI Control and use the main OpenAI switch. A completed edit appears as a new version. Versions can be opened at full size, and only the latest can be submitted for approval.
 
+**Manual edit** accepts a pasted PNG, JPG or WebP up to 8 MB, plus an optional ClickUp comment. It uploads the original bytes to the task and confirms that the new attachment is the latest preview. The current artwork and in-flight upload are checked before review sending is enabled. Staff send the confirmed design through the existing ShopeeChat or WhatsApp buttons or approve it for printing.
+
 **Lulus & masuk printing** verifies the exact version and current ClickUp task. It posts the approval, includes the optional production note with `#NOTA`, and moves the task to **Cake Topper – Printing**. The worker verifies the final status and associates the approved attachment with the production snapshot. A disrupted release can be resumed with its existing receipt. A generation with an uncertain outcome is never charged again automatically.
 
 Checks use the actual gateway and worker with controlled ClickUp and OpenAI responses, a PostgreSQL queue fixture, and desktop/mobile browser flows. No customer task is edited for testing.
