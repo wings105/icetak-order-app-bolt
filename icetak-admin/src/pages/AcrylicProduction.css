@@ -139,3 +139,34 @@
 .acp-review-channel{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .acp-customer-review button{padding:.28rem .45rem}
 .acp-review-channel small{color:#4b5563}
+.acp-review-channel .acp-review-send {
+  min-height: 44px;
+  padding: .55rem .85rem;
+  border: 1px solid var(--review-color);
+  border-radius: 8px;
+  background: var(--review-color);
+  color: #fff;
+  font-size: .875rem;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.acp-review-send[data-channel="shopee"] {
+  --review-color: #c23d13;
+  --review-tint: #fff0e8;
+}
+.acp-review-send[data-channel="whatsapp"] {
+  --review-color: #087444;
+  --review-tint: #e7f6ed;
+}
+.acp-review-channel .acp-review-send:hover:not(:disabled) {
+  filter: brightness(.88);
+}
+.acp-review-channel .acp-review-send:disabled {
+  background: var(--review-tint);
+  color: var(--review-color);
+  border-style: dashed;
+  opacity: 1;
+  cursor: not-allowed;
+}
