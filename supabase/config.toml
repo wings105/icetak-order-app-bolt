@@ -115,3 +115,7 @@ verify_jwt = false
 # Private bridge token / service authorization is enforced by the function body.
 [functions.shopee-financial-enrich]
 verify_jwt = false
+
+[functions.acrylic-design-review]
+# The handler checks active admin JWTs or the private scheduler token.
+verify_jwt = false

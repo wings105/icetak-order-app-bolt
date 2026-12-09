@@ -82,3 +82,13 @@ Cloudflare build `a5be8348-c92f-4954-9966-5570dabcfd63` and Public Domain Guard 
 The capability only admits options, the two exact production Review Customer options, Complete status, and actor-scoped receipt reconciliation. Task membership must match the current Acrylic/Artpaper projection before reads/writes; completed tasks retain receipt recovery. It cannot use Task Workspace, connect keys, change unrelated statuses/fields, comment, upload or access other jobs. No raw credential is checked in. Disable `acrylic_production_station` or its device actor to revoke the link. The private link must be bookmarked on the production PC; ordinary bare links require the existing admin session.
 
 Real shared handler tests verify both Review options and Complete with provider readback, projection/audit, receipt after removal, auth/permission/revocation, exact scope, option/status guards and redaction. Existing task-clickup/acrylic regressions and root+Inbox build pass. Live gateway v1 exact source readback matches; real ClickUp options return configured/can_edit true and 17 review options. An invalid live status is rejected before any write. Real customer-task mutations are deliberately unexercised. Lost-response mutations on the dedicated transport surface receipt recovery rather than a blind retry.
+
+## Admin review of acrylic AI designs
+
+Open **Semak AI** in Acrylic Production with an owner account or active staff with permission to approve production. The office link opens the same tab and offers the Admin sign-in link when needed. The queue uses the stored outputs from the existing Acrylic AI generator on active Acrylic tasks.
+
+The original design is V1. **Minta edit AI** accepts text and an optional pasted or uploaded PNG, JPG or WebP. The worker edits the selected design using the same image model and daily limit as Acrylic automation. Edit requests have their own switch under OpenAI Control and use the main OpenAI switch. A completed edit appears as a new version. Versions can be opened at full size, and only the latest can be submitted for approval.
+
+**Lulus & masuk printing** verifies the exact version and current ClickUp task. It posts the approval, includes the optional production note with `#NOTA`, and moves the task to **Cake Topper – Printing**. The worker verifies the final status and associates the approved attachment with the production snapshot. A disrupted release can be resumed with its existing receipt. A generation with an uncertain outcome is never charged again automatically.
+
+Checks use the actual gateway and worker with controlled ClickUp and OpenAI responses, a PostgreSQL queue fixture, and desktop/mobile browser flows. No customer task is edited for testing.

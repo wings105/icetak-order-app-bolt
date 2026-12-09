@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import {createAcrylicDesignReview} from '../supabase/functions/acrylic-design-review/handler.ts';
+
+const taskId='qa-acrylic', id='aaaa0000-1111-4222-8333-444444444444';
+const version2='bbbb0000-1111-4222-8333-444444444444';
+const updated='1796822400000', path=taskId+'/'+('a'.repeat(32))+'.png';
+const url='https://fixture.supabase.co';
+const bytes=Buffer.alloc(40);
+Buffer.from('89504e470d0a1a0a','hex').copy(bytes);
+bytes.writeUInt32BE(1760,16);bytes.writeUInt32BE(1280,20);
+const storage=new Map([['acrylic-ai-output/'+path,bytes]]);
+const original={id:'original-file',title:'Acrylic_AI_'+taskId+'.png',url:'https://attachments.clickup.com/original.png'};
+const state={openAI:true,approver:true,task:{id:taskId,name:'QA Acrylic',status:{status:'acrylic'},list:{id:'18375902'},
+ date_updated:updated,attachments:[original]}, detail:{original_attachment:original.id,original_path:path,versions:[],selected:null,action:null},
+ job:null,requests:[],edits:[],comments:[],uploads:0,releases:0,projection:[],records:[],loseStatusResponse:false};
+const json=(value,status=200)=>Response.json(value,{status});
+const fetcher=async (target,init={})=>{
+ const u=new URL(target), method=init.method||'GET';
+ const body=typeof init.body==='string'?JSON.parse(init.body):init.body;
+ if(u.hostname==='fixture.supabase.co') {
+  if(u.pathname==='/auth/v1/user')return init.headers.authorization==='Bearer qa-admin'?json({id:'qa-user'}):json({},401);
+  if(u.pathname.endsWith('/admin_users'))return json([{role:'staff',username:'tester'}]);
+  if(u.pathname.endsWith('/admin_permissions'))return json([{permissions:state.approver?['approve_production']:['view_orders']}]);
+  if(u.pathname.endsWith('/private_runtime_settings'))return json([{setting_value:u.search.includes('order_brief_worker_token')?'worker-qa':'clickup-qa'}]);
+  if(u.pathname.endsWith('/icetak_openai_access'))return json({allowed:state.openAI});
+  if(u.pathname.endsWith('/icetak_acrylic_design_review')) {
+   if(body.p_action==='list')return json({ok:true,items:[{task_id:taskId}],edit_enabled:state.openAI});
+   if(body.p_action==='detail')return json(state.detail);
+   if(body.p_action==='submit'){state.requests.push(body.p_data);return json({ok:true,state:'queued'});}
+   if(body.p_action==='retry')return json({ok:true,state:'queued'});
+   if(body.p_action==='claim')return json(state.job);
+   if(body.p_action==='state'){state.records.push(body.p_data);return json({ok:true});}
+   if(body.p_action==='reserve')return json(state.openAI?{ok:true,model:'qa-image'}:{ok:false,error:'OPENAI_PAUSED'});
+  }
+  if(u.pathname.includes('/storage/v1/object/sign/'))return json({signedURL:u.pathname.replace('/storage/v1','')+'?token=qa'});
+  if(u.pathname.includes('/storage/v1/object/')){
+   const key=u.pathname.split('/storage/v1/object/')[1];
+   if(method==='POST'){
+    if(storage.has(key))return json({},409);
+    storage.set(key,Buffer.from(await body.arrayBuffer()));return json({});
+   }
+   return storage.has(key)?new Response(storage.get(key)):json({},404);
+  }
+  if(u.pathname.endsWith('/icetak_project_clickup_work')||u.pathname.endsWith('/ingest_clickup_event')){
+   state.projection.push(body);return json({ok:true});
+  }
+ }
+ if(u.hostname==='api.openai.com'){
+  assert.equal(u.pathname,'/v1/images/edits');
+  state.edits.push({files:body.getAll('image[]'),prompt:body.get('prompt')});
+  return json({data:[{b64_json:bytes.toString('base64')}]});
+ }
+ if(u.hostname==='api.clickup.com'){
+  if(u.pathname.endsWith('/list/18375902'))return json({statuses:[{status:'cake topper - printing'}]});
+  if(u.pathname.endsWith('/attachment')){
+   state.uploads++;
+   const title=body.get('attachment').name;
+   state.task.attachments.push({id:'uploaded-version',title,url:'https://attachments.clickup.com/revised.png'});
+   return json({id:'uploaded-version'});
+  }
+  if(u.pathname.endsWith('/comment')){
+   if(method==='POST')state.comments.unshift({id:'qa-comment',date:updated,comment_text:body.comment_text});
+   return json(method==='POST'?{id:'qa-comment'}:{comments:state.comments});
+  }
+  if(u.pathname.endsWith('/task/'+taskId)){
+   if(method==='PUT'){
+    state.releases++;state.task.status.status=body.status;
+    if(state.loseStatusResponse)throw Error('network');
+   }
+   return json(state.task);
+  }
+ }
+ throw Error('Unexpected test request '+u.pathname);
+};
+const handler=createAcrylicDesignReview({url,key:'test-service',aiKey:'test-ai',fetcher});
+const call=async (body,{worker=false,admin=true}={})=>{
+ const form=body instanceof FormData;
+ const auth=worker?{'x-order-brief-token':'worker-qa'}:admin?{authorization:'Bearer qa-admin'}:{};
+ const r=await handler(new Request(url,{method:'POST',headers:{...auth,...(!form?{'content-type':'application/json'}:{})},body:form?body:JSON.stringify(body)}));
+ return {status:r.status,data:await r.json()};
+};
+assert.equal((await call({action:'list'},{admin:false})).status,403);
+state.approver=false;
+assert.equal((await call({action:'list'})).status,403);
+state.approver=true;
+assert.equal((await call({action:'list'})).data.items.length,1);
+assert.match((await call({action:'detail',task_id:taskId})).data.image_url,/\?token=qa$/);
+const asInput={task_id:taskId,id,base_id:null,updated_at:updated,note:'Rapatkan nama'};
+state.openAI=false;
+assert.equal((await call({action:'edit',...asInput})).data.code,'OPENAI_PAUSED');
+state.openAI=true;
+assert.equal((await call({action:'edit',...asInput})).status,202);
+assert.equal(state.requests.at(-1).reference_mime,null);
+
+const makeForm=()=>{
+ const form=new FormData();
+ for(const [name,value] of Object.entries({action:'edit',...asInput,id:version2}))form.set(name,value||'');
+ form.set('reference',new File([bytes],'reference.png',{type:'image/png'}));
+ return form;
+};
+assert.equal((await call(makeForm())).status,202);
+assert.equal(state.requests.at(-1).reference_mime,'image/png');
+const run=async (operation,extras={})=>{
+ state.records=[];
+ state.job={...state.requests.at(-1),operation,lease:id,expected_task_updated:updated,receipt:{},
+  original_attachment:original.id,base_path:path,...extras};
+ assert.equal((await call({action:'run'},{worker:true})).status,200);
+ return state.records.at(-1);
+};
+assert.equal((await run('edit')).state,'succeeded');
+assert.equal(state.edits[0].files.length,2);
+assert.match(state.edits[0].prompt,/Rapatkan nama/);
+assert.equal((await run('edit',{receipt:{generation_started:true}})).state,'succeeded');
+assert.equal(state.edits.length,1);
+assert.equal((await run('edit',{id,receipt:{generation_started:true}})).error,'GENERATION_UNKNOWN');
+assert.equal((await run('edit',{id,reference_mime:null})).state,'succeeded');
+assert.equal(state.edits.at(-1).files.length,1);
+assert.equal((await run('approve',{expected_task_updated:'0000000000000'})).error,'TASK_CHANGED');
+assert.equal(state.releases,0);
+
+state.detail.versions=[{id:version2,note:'Rapatkan nama'}];state.detail.selected=version2;
+assert.equal((await call({action:'detail',task_id:taskId,version_id:'original'})).data.viewed,null);
+assert.equal((await call({action:'detail',task_id:taskId})).data.viewed,version2);
+const approve={action:'approve',task_id:taskId,id,base_id:version2,updated_at:updated,note:'Potong dua unit'};
+assert.equal((await call(approve)).status,202);
+const approvedPath='review/'+taskId+'/'+version2+'.png';
+state.loseStatusResponse=true;
+assert.equal((await run('approve',{base_path:approvedPath})).state,'failed');
+assert.equal(state.releases,1);
+const receipt=Object.assign({},...state.records.map(record=>record.receipt));
+assert.equal(receipt.status_started,true);
+state.loseStatusResponse=false;
+assert.equal((await run('approve',{base_path:approvedPath,receipt})).state,'succeeded');
+assert.equal(state.uploads,1);
+assert.equal(state.comments.length,1);
+assert.match(state.comments[0].comment_text,/#NOTA\nPotong dua unit/);
+assert.equal(state.releases,1);
+assert.equal(state.task.status.status,'cake topper - printing');
+assert.equal(state.projection.at(-1).p_event.raw_payload.history_items[0].comment.comment[0].image.id,'uploaded-version');
+console.log('Acrylic review worker and gateway: admin permissions, original and revised preview, text/image edits, AI pause, uncertain generation, stale approval, note, correct attachment, verified ClickUp printing and receipt recovery passed.');

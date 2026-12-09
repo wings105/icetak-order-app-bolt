@@ -1,3 +1,7 @@
+# 2026-12-09 — Acrylic AI review
+
+- [VERIFIED] The Semak AI tab previews the current Acrylic AI design, accepts edit instructions with optional pasted artwork, and preserves versions. Admin approval publishes the exact approved design and optional production note to ClickUp and moves the task to printing. Controlled worker, PostgreSQL and desktop/mobile review flows passed. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).
+
 # 2026-12-09 — Acrylic production notes
 
 - [VERIFIED] Acrylic and Artpaper cards highlight the newest ClickUp comment tagged `#NOTA` in the Nota Produksi box. The tag is case-insensitive, older comment pages are searched as needed, and cards without a tagged comment omit the box. Controlled desktop and mobile checks passed for the standalone entry, manual refresh and comment history. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).
