@@ -263,7 +263,7 @@ export async function handle(req:Request):Promise<Response>{
   }
   try{return reply({content:[{type:'text',text:JSON.stringify(await tool(p,input.name,input.arguments||{}))}]});}catch(e){return reply({isError:true,content:[{type:'text',text:e instanceof Error?e.message:'TOOL_FAILED'}]});}
  }
- if(rpc.method==='events/list'){requireScope(p,'events:subscribe');return reply({events:[eventDefinition,...(p.client_id!=='owner-admin-session'&&String(p.scope).split(' ').includes(ROI_SCOPE)?[roiEventDefinition]:[])]});}
+ if(rpc.method==='events/list'){requireScope(p,'events:subscribe');return reply({events:[eventDefinition,roiEventDefinition]});}
  if(rpc.method==='events/subscribe')return reply(await subscribe(p,input));
  if(rpc.method==='events/unsubscribe'){
  const order=matchEventSubscription(p,input);
