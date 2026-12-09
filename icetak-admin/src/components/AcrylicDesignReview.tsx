@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import type {ClipboardEvent,FormEvent} from 'react';
+import AcrylicCustomerReview,{ApprovedBadge,type ReviewCard} from './AcrylicCustomerReview';
 import {CopyValue} from './TaskPanelControls';
 import AcrylicTaskComments from './AcrylicTaskComments';
 import {dueDateMatches,dueFilters,type DueFilter} from '../lib/acrylicDueDates';
@@ -44,7 +45,7 @@ const issues:Record<string,string>={
 };
 const pending=(action:Action|null|undefined)=>action?.state==='queued'||action?.state==='running';
 
-export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefresh=true}:{onReleased:()=>void;refreshSignal?:number;autoRefresh?:boolean}) {
+export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefresh=true,reviewCards={},onCustomerReviewChanged=onReleased}:{onReleased:()=>void;refreshSignal?:number;autoRefresh?:boolean;reviewCards?:Record<string,ReviewCard>;onCustomerReviewChanged?:()=>void}) {
  const [tasks,setTasks]=useState<Task[]>([]);
  const [selection,setSelection]=useState('');
  const [detail,setDetail]=useState<Detail|null>(null);
@@ -210,7 +211,7 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
    </div>
    {loading&&!tasks.length?<p role="status">Memuatkan design…</p>:visible.length===0?<p>{tasks.length?'Tiada design untuk tarikh ini.':'Tiada design AI menunggu semakan.'}</p>:<ul>
     {visible.map(item=><li key={item.task_id}><button type="button" disabled={busy} aria-pressed={selection===item.task_id} onClick={()=>changeTask(item.task_id)}>
-     <strong>{item.title}</strong><span>{item.order_reference||item.task_id}</span>
+     <strong>{item.title} <ApprovedBadge card={reviewCards[item.task_id]}/></strong><span>{item.order_reference||item.task_id}</span>
      <small>{item.due_at?'Due '+dueLabel(item.due_at):'Tiada due date'}</small>
      {(item.state==='queued'||item.state==='running')&&<small>{item.operation==='edit'?'Edit sedang diproses':'Kelulusan sedang diproses'}</small>}
     </button></li>)}
@@ -221,7 +222,8 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
    {(error||listError||detailError)&&<p className="acp-alert" role="alert">{error||listError||detailError}</p>}
    {!task&&<p>{tasks.length?'Pilih task untuk lihat design.':''}</p>}
    {task&&<>
-    <header><div><h2>{task.title}</h2>
+    <header><div><h2>{task.title} <ApprovedBadge card={reviewCards[task.task_id]}/></h2>
+     {reviewCards[task.task_id]?.stage&&<p className="acp-production-stage">{reviewCards[task.task_id].stage}{reviewCards[task.task_id].production_stage?' · '+reviewCards[task.task_id].production_stage:''}</p>}
      <div className="acp-order"><span>{task.order_reference||'Order ID belum tersedia'}</span>{task.order_reference&&<CopyValue value={task.order_reference} label="Order ID"/>}</div>
      <a href={'https://app.clickup.com/t/'+task.task_id} target="_blank" rel="noreferrer">Buka task ClickUp ↗</a>
     </div><div className="acp-ai-meta"><strong>Versi {Math.max(viewedIndex+1,1)}</strong><span>{task.due_at?<time dateTime={task.due_at}>Due {dueLabel(task.due_at)}</time>:'Tiada due date'}</span></div></header>
@@ -238,6 +240,9 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
      }}/>
     </a>
     </AcrylicTaskComments>
+    <AcrylicCustomerReview key={'review:'+task.task_id} card={reviewCards[task.task_id]} taskId={task.task_id} image={original}
+      version={detail?.viewed} sourceAttachment={detail?.source_attachment_id}
+      canUseImage={Boolean(detail&&detail.viewed===detail.selected&&imageReady&&!changingVersion)} onChanged={onCustomerReviewChanged}/>
     {!detail&&!detailError&&<p role="status">Memuatkan versi design…</p>}
     {detail&&<>
     {pending(action)&&<p role="status">{action?.operation==='edit'?'OpenAI sedang siapkan versi baharu…':'Menunggu pengesahan ClickUp untuk masuk printing…'}</p>}
