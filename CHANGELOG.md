@@ -1,3 +1,7 @@
+# 2026-12-09 — Acrylic production notes
+
+- [VERIFIED] Acrylic and Artpaper cards highlight the newest ClickUp comment tagged `#NOTA` in the Nota Produksi box. The tag is case-insensitive, older comment pages are searched as needed, and cards without a tagged comment omit the box. Controlled desktop and mobile checks passed for the standalone entry, manual refresh and comment history. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).
+
 # 2026-12-07 — Corrected customer wording evidence
 
 - [PRODUCTION] Glossy AutoBrief accepts OpenAI final wording supported by a complete ordered subset of validated source quotes when stale checkout text or duplicate evidence is also cited. Unused quotes remain contextual audit evidence. Source/name/age/staff guards remain active. Controlled worker regressions and exact-task production readback verified corrected Customize Name, Confirmed and the existing AutoBrief comment at 98% without another model request.
