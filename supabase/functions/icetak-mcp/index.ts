@@ -134,7 +134,21 @@ async function subscribe(p:Obj,input:Obj){
  if(!delivery||delivery.mode!=='webhook'||typeof delivery.url!=='string'||!callbackAllowed(delivery.url))throw Error('INVALID_CALLBACK');
  const secret=String(delivery.secret||''),id='sub_'+(await sha(p.owner_id+'|'+p.client_id+'|'+delivery.url+'|'+order)).slice(0,40);
  const challenge=random(),body=JSON.stringify({type:'verification',challenge});
- const checked=await callbackPost(delivery.url,await signedHeaders(secret,'verify_'+random(),body,id),body);
+ let checked:{status:number;body:string};
+ try{
+  const signature=await signedHeaders(secret,'verify_'+random(),body,id);
+  try{checked=await callbackPost(delivery.url,signature,body);}
+  catch(e){
+   const safeCodes=['ERR_NOT_IMPLEMENTED','ERR_INVALID_ARG_TYPE','ERR_INVALID_ARG_VALUE','ENOTFOUND','EAI_AGAIN','ECONNREFUSED','ECONNRESET','ETIMEDOUT','ERR_TLS_CERT_ALTNAME_INVALID','UNABLE_TO_VERIFY_LEAF_SIGNATURE','UND_ERR_CONNECT_TIMEOUT','CALLBACK_TIMEOUT','PRIVATE_CALLBACK_ADDRESS','CALLBACK_HOST_NOT_ALLOWED','CALLBACK_RESPONSE_TOO_LARGE'];
+   const raw=e instanceof Error?String((e as Error & {code?:string}).code||e.message):'';
+   const reason=safeCodes.includes(raw)?raw:e instanceof TypeError?'transport_type_error':raw.startsWith('Not implemented')?'not_implemented':'transport_error';
+   console.warn(JSON.stringify({event:'icetak_mcp_verification_failure',phase:'transport',reason}));
+   throw e;
+  }
+ }catch(e){
+  if(e instanceof DOMException)console.warn(JSON.stringify({event:'icetak_mcp_verification_failure',phase:'signing_or_transport',reason:e.name==='InvalidCharacterError'?'invalid_base64':'dom_error'}));
+  throw e;
+ }
  if(checked.status<200||checked.status>=300||JSON.parse(checked.body).challenge!==challenge)throw Error('CALLBACK_VERIFICATION_FAILED');
  if(input.ttlMs!==undefined&&input.ttlMs!==null&&(!Number.isFinite(input.ttlMs)||input.ttlMs<=0))throw Error('INVALID_TTL');
  const ttl=Math.min(86400000,typeof input.ttlMs==='number'?input.ttlMs:86400000);
