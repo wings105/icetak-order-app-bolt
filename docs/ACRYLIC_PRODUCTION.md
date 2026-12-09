@@ -13,6 +13,8 @@ Only CF **job** selections `Acrylic cake topper` and `Artpaper` qualify. Ordinar
 
 The authenticated Admin page now supports direct ClickUp production actions (see below). Stock remains controlled by canonical fulfillment events.
 
+Cards show **Nota Produksi** below the design when a ClickUp comment contains `#NOTA`, regardless of capitalization. The card shows the newest tagged comment and checks older comment pages when needed. **Lihat semua komen** still opens the task's comment history. **Refresh** also rereads comments for cards that have loaded them. The note and comment history use the existing Admin session or scoped office link.
+
 ## Existing raw data path
 
 Existing ClickUp task-update ingestion → `clickup_webhook_events` / `ai_clickup_work_snapshots` and `clickup_awb_preview_tasks` → service-only SECURITY INVOKER `icetak_acrylic_production_snapshot()` → JWT + active-admin checked `acrylic-production` → Admin V2.

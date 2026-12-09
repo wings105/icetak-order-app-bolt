@@ -31,9 +31,10 @@ export default function AcrylicProduction({readSnapshot=readAdminSnapshot,allowA
   return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',updateDate);};
  },[]);
  const [zoom,setZoom]=useState<{item:Item;index:number}|null>(null);const dialog=useRef<HTMLDialogElement>(null),inflight=useRef(false),mounted=useRef(true);
- const load=useCallback(async()=>{
+ const [commentRefresh,setCommentRefresh]=useState(0);
+ const load=useCallback(async(refreshComments=false)=>{
   if(inflight.current)return;inflight.current=true;setLoading(true);
-  try{const next=await readSnapshot();if(!next?.ok)throw Error(next?.error||'Data production tidak tersedia.');if(mounted.current){setData({...next,items:next.items.filter(item=>!completed.current.has(item.task_id))});setError('');}}
+  try{const next=await readSnapshot();if(!next?.ok)throw Error(next?.error||'Data production tidak tersedia.');if(mounted.current){setData({...next,items:next.items.filter(item=>!completed.current.has(item.task_id))});setError('');if(refreshComments)setCommentRefresh(value=>value+1);}}
   catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Data gagal dimuat.');}
   finally{inflight.current=false;if(mounted.current)setLoading(false);}
  },[readSnapshot]);
@@ -46,8 +47,8 @@ export default function AcrylicProduction({readSnapshot=readAdminSnapshot,allowA
  const visible=useMemo(()=>scope.filter(i=>(!colour||i.colour===colour)&&`${i.title} ${i.order_reference} ${i.sku} ${i.size} ${i.sets.join(' ')}`.toLowerCase().includes(query.toLowerCase())).sort((a,b)=>(a.due_at||'9999').localeCompare(b.due_at||'9999')||a.task_id.localeCompare(b.task_id)),[scope,colour,query]);
  const warnings=visible.filter(i=>i.issues.length>0).length;
  return <div className="acp-page fade-in">
-  <header className="acp-header"><div><p className="acp-eyebrow">PRODUCTION / CUTTING</p><h1>Acrylic & Artpaper</h1><p>Pilih material dan warna sebelum mula cut.</p></div><div className="acp-refresh"><label><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/>Auto refresh 1 minit</label><button className="btn btn-outline" disabled={loading} onClick={()=>void load()}>{loading?'Memuatkan…':'↻ Refresh'}</button></div></header>
-  {error&&<div className="acp-alert" role="alert">{error} {data?'Paparan masih menggunakan data sebelumnya. Semak semula sebelum cut.':''}<button onClick={()=>void load()}>Cuba semula</button></div>}
+  <header className="acp-header"><div><p className="acp-eyebrow">PRODUCTION / CUTTING</p><h1>Acrylic & Artpaper</h1><p>Pilih material dan warna sebelum mula cut.</p></div><div className="acp-refresh"><label><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/>Auto refresh 1 minit</label><button className="btn btn-outline" disabled={loading} onClick={()=>void load(true)}>{loading?'Memuatkan…':'↻ Refresh'}</button></div></header>
+  {error&&<div className="acp-alert" role="alert">{error} {data?'Paparan masih menggunakan data sebelumnya. Semak semula sebelum cut.':''}<button onClick={()=>void load(true)}>Cuba semula</button></div>}
   {completeNotice&&<p className="acp-action-success" role="status">{completeNotice}</p>}
   <nav className="acp-stages" aria-label="Peringkat kerja">{stages.map(([key,label])=><button key={key} aria-pressed={stage===key} onClick={()=>setStage(key)}>{label}<span>{all.filter(i=>(!material||i.material===material)&&(key==='all'||i.stage===key)).length}</span></button>)}</nav>
   <section className="acp-filters" aria-label="Tapis production">
@@ -60,7 +61,7 @@ export default function AcrylicProduction({readSnapshot=readAdminSnapshot,allowA
   {!data&&loading?<div className="acp-empty" role="status">Memuatkan task ClickUp…</div>:visible.length===0?<div className="acp-empty"><span>✓</span><h2>Tiada task untuk pilihan ini</h2><p>Cuba ubah due date, warna, material atau peringkat kerja.</p></div>:<div className="acp-grid">{visible.map(item=><article className="acp-card" key={item.task_id} data-task-id={item.task_id}>
    <div className="acp-card-head"><span className={`acp-material ${item.material==='Artpaper'?'paper':''}`}>{item.material}</span><span>{item.sets.join(' · ')||'Task'}</span></div>
    <div className="acp-images">{item.images.length?item.images.map((img,index)=><button key={img.url} onClick={()=>setZoom({item,index})} aria-label={`Besarkan design ${item.title}${item.images.length>1?` ${index+1}`:''}`}><img src={img.url} alt={img.name||item.title} loading="lazy" referrerPolicy="no-referrer" onError={e=>{e.currentTarget.hidden=true;const label=e.currentTarget.nextElementSibling;if(label)label.textContent='Gambar gagal dimuat. Buka ClickUp.';}}/><span>↗ Besarkan{item.images.length>1?` ${index+1}/${item.images.length}`:''}</span></button>):<div className="acp-no-image">Design belum tersedia<span>Buka task untuk semak attachment.</span></div>}</div>
-   {showComments&&<AcrylicTaskComments taskId={item.task_id} updatedAt={item.updated_at}/>}
+   {showComments&&<AcrylicTaskComments taskId={item.task_id} updatedAt={item.updated_at} refresh={commentRefresh}/>}
    <div className="acp-card-body"><div className={`acp-colour ${item.colour==='Belum ditentukan'?'unknown':''}`} title={item.colour_source||'Semak warna dalam task'}><i style={{background:swatches[item.colour]||'#d7d2c3'}}/>{item.colour}</div><h2><a href={item.task_url} target="_blank" rel="noopener noreferrer">{item.title} ↗</a></h2><div className="acp-order"><span>{item.order_reference||'Order ID belum tersedia'}</span>{item.order_reference&&<CopyValue value={item.order_reference} label="Order ID"/>}</div><a className="acp-open-task" href={item.task_url} target="_blank" rel="noopener noreferrer">Buka task ClickUp ↗</a><div className="acp-specs"><div><span>SAIZ</span><strong>{item.size}</strong></div><div><span>KUANTITI</span><strong>{item.quantity?`${item.quantity} pcs`:'Semak'}</strong></div></div>{item.issues.length>0&&<p className="acp-card-warning">Semak sebelum cut: {item.issues.join(' · ')}</p>}<footer><span className={`acp-stage ${item.stage}`}>{item.status}</span>{item.due_at&&<time dateTime={item.due_at}>Due {time(item.due_at)}</time>}</footer></div>
    {allowActions&&<ProductionTaskActions taskId={item.task_id} onComplete={()=>{completed.current.add(item.task_id);setCompleteNotice('Task disahkan Complete di ClickUp dan dikeluarkan daripada senarai production.');setData(current=>current?{...current,items:current.items.filter(task=>task.task_id!==item.task_id)}:current);}}/>}
   </article>)}</div>}

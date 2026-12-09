@@ -5,6 +5,7 @@ import {clickupRequest} from '../lib/taskDashboard';
 type Comment = {id:string;date:string;author:string;text:string};
 type Cursor = {date:string;id:string};
 type CommentPage = {comments:Comment[];next_cursor:Cursor|null;phone?:string|null;comments_unavailable?:boolean};
+const isProductionNote = (comment:Comment) => /(?<![#\p{L}\p{N}_])#nota(?![\p{L}\p{N}_])/iu.test(comment.text);
 
 function CommentEntry({comment}:{comment:Comment}) {
  const timestamp = Number(comment.date);
@@ -16,7 +17,7 @@ function CommentEntry({comment}:{comment:Comment}) {
  </div>;
 }
 
-export default function AcrylicTaskComments({taskId,updatedAt}:{taskId:string;updatedAt:string}) {
+export default function AcrylicTaskComments({taskId,updatedAt,refresh}:{taskId:string;updatedAt:string;refresh:number}) {
  const section = useRef<HTMLElement>(null);
  const dialog = useRef<HTMLDialogElement>(null);
  const request = useRef(0);
@@ -30,14 +31,29 @@ export default function AcrylicTaskComments({taskId,updatedAt}:{taskId:string;up
   setLoading(true);
   setError('');
   try {
-   const result:CommentPage = await clickupRequest({action:cursor?'comments':'card_details',task_id:taskId,...(cursor ? {cursor} : {})});
-   if (sequence !== request.current) return;
-   setPage(current => cursor && current ? {
-    ...current,
-    next_cursor:result.next_cursor,
-    comments:[...current.comments,...result.comments.filter(comment=>!current.comments.some(existing=>existing.id===comment.id))],
-   } : result);
-   if (result.comments_unavailable) setError('Komen ClickUp gagal dimuat.');
+   let next = cursor;
+   const seen = new Set<string>();
+   // Search newest-first across ClickUp pages, reusing those pages in the history dialog.
+   do {
+    if (next) {
+     const key = `${next.date}:${next.id}`;
+     if (seen.has(key)) throw Error('Cursor komen ClickUp berulang.');
+     seen.add(key);
+    }
+    const result:CommentPage = await clickupRequest(next
+     ? {action:'comments',task_id:taskId,cursor:next}
+     : {action:'card_details',task_id:taskId});
+    if (sequence !== request.current) return;
+    const append = Boolean(next);
+    setPage(current => append && current ? {
+     ...current,
+     next_cursor:result.next_cursor,
+     comments:[...current.comments,...result.comments.filter(comment=>!current.comments.some(existing=>existing.id===comment.id))],
+    } : result);
+    if (result.comments_unavailable) throw Error('Komen ClickUp gagal dimuat.');
+    next = result.next_cursor ?? undefined;
+    if (cursor || result.comments.some(isProductionNote)) break;
+   } while (next);
   } catch {
    if (sequence === request.current) setError('Komen ClickUp gagal dimuat.');
   } finally {
@@ -63,14 +79,20 @@ export default function AcrylicTaskComments({taskId,updatedAt}:{taskId:string;up
   if (!nearby) return;
   void load();
   return ()=>{request.current++;};
- },[nearby,updatedAt,load]);
+ },[nearby,updatedAt,refresh,load]);
 
- const latest = page?.comments[0];
- return <section className="acp-comments" ref={section} aria-label="Komen terakhir">
-  <div className="acp-comment-heading"><strong>Komen terakhir</strong><WhatsAppShortcuts phone={page?.phone} name="customer"/></div>
-  {latest ? <CommentEntry comment={latest}/> : <p>{error || (page ? 'Tiada komen.' : 'Memuatkan komen…')}</p>}
-  {error && !latest && <button type="button" disabled={loading} onClick={()=>void load()}>Cuba semula</button>}
-  {latest && <button type="button" onClick={()=>dialog.current?.showModal()}>Lihat semua komen</button>}
+ const note = page?.comments.find(isProductionNote);
+ const hasHistory = Boolean(page?.comments.length);
+ return <section className="acp-comments" ref={section} aria-label="Komen ClickUp">
+  {note && <aside className="acp-production-note" aria-label="NOTA PRODUKSI">
+   <strong>NOTA PRODUKSI</strong>
+   <CommentEntry comment={note}/>
+  </aside>}
+  {(hasHistory || page?.phone || error) && <div className="acp-comment-tools">
+   {hasHistory && <button type="button" onClick={()=>dialog.current?.showModal()}>Lihat semua komen</button>}
+   {error && <button type="button" disabled={loading} onClick={()=>void load()}>Cuba semula komen</button>}
+   <WhatsAppShortcuts phone={page?.phone} name="customer"/>
+  </div>}
   <dialog className="acp-comment-dialog" ref={dialog} aria-label="Komen ClickUp" onClick={event=>{
    if(event.target === event.currentTarget) event.currentTarget.close();
   }}>
