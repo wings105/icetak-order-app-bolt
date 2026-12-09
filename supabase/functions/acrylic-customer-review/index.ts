@@ -30,7 +30,7 @@ async function actor(req:Request){
  return grant?.permissions?.includes('approve_production')?admin.username:'';
 }
 async function orderFor(taskId:string){
- const [s]=await db('ai_clickup_work_snapshots?task_id=eq.'+taskId+'&select=order_id,marketplace_order_id,order_reference,list_id&limit=1');
+ const [s]=await db('ai_clickup_work_snapshots?task_id=eq.'+taskId+'&select=order_id,marketplace_order_id,order_reference,list_id,mapping_status&limit=1');
  if(s?.list_id!=='18375902')throw Error('Order task belum dipadankan.');
  if(s.marketplace_order_id){
   const [m]=await db('marketplace_orders?id=eq.'+s.marketplace_order_id+'&select=order_sn,current_status,fulfillment_status,internal_order_id&limit=1');
@@ -45,7 +45,7 @@ async function orderFor(taskId:string){
  }
  if(!s.order_id)throw Error('Order task belum dipadankan.');
  const [o]=await db('orders?id=eq.'+s.order_id+'&select=order_no,status,admin_status,fulfillment_stage,whatsapp_opt_in,delivery_phone&limit=1');
- if(!o||o.order_no!==s.order_reference||terminal(o.status)||terminal(o.admin_status)||terminal(o.fulfillment_stage))throw Error('Order task belum dipadankan atau sudah ditutup.');
+ if(!o||(o.order_no!==s.order_reference&&s.mapping_status!=='webapp_id')||terminal(o.status)||terminal(o.admin_status)||terminal(o.fulfillment_stage))throw Error('Order task belum dipadankan atau sudah ditutup.');
  return {reference:o.order_no,whatsapp:o.whatsapp_opt_in!==false,verifiedPhone:o.whatsapp_opt_in!==false?String(o.delivery_phone||''):''};
 }
 async function bridge(body:Record<string,unknown>|FormData){
@@ -90,7 +90,7 @@ Deno.serve(async req=>{
   if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id))return out({ok:false},400);
   const [cards,snapshot]=await Promise.all([rpc('icetak_acrylic_review_cards',{}),rpc('icetak_acrylic_production_snapshot',{})]);
   const card=cards[id],row=snapshot.rows?.find((r:any)=>r.task_id===id);
-  if(!card||!row||card.approved||(!card.review_required&&!card.pending_sync)||card.stage==='cake topper - printing')return out({ok:false,error:'Task tidak memerlukan penghantaran review sekarang.'},409);
+  if(!card||!row||card.approved||!['acrylic','artpaper','review'].includes(card.stage))return out({ok:false,error:'Task tidak tersedia untuk hantar review sekarang.'},409);
   if(b.action==='channels'){
    const channels=card.pending_sync?{}:await channelDetails(await orderFor(id));
    return out({ok:true,channels:Object.fromEntries(Object.entries(channels).map(([k,c]:[string,any])=>[k,{expires_at:c.expires_at,available:c.available}]))});

@@ -11,7 +11,7 @@ globalThis.Deno={env:{get:k=>({SUPABASE_URL:'https://fixture.supabase.co',SUPABA
 const id='acrylicQA', field='01cec4ef-a30b-443d-a43a-9ab09835b78c', asset='https://attachments.clickup.com/art.png';
 const json=Response.json;
 const current={id,list:{id:'18375902'},date_updated:'1234567890123',name:'QA',status:{status:'acrylic'},custom_fields:[{id:field,value:null,type_config:{options:[{id:'waiting',name:'Review by customer',orderindex:9}]}}],attachments:[{id:'art',url:asset,title:'Artwork.png'}]};
-const cards={[id]:{stage:'acrylic',review_required:true}};
+const cards={[id]:{stage:'acrylic',review_required:false}};
 let receipt=null,provider='unknown', delivered=0, writes=0, failStatus=false, open=true, verifyFailure=false;
 globalThis.fetch=async(input,init={})=>{
  const u=new URL(input), body=typeof init.body==='string'?JSON.parse(init.body):init.body;
@@ -24,7 +24,7 @@ globalThis.fetch=async(input,init={})=>{
   if(n==='icetak_acrylic_review_cards')return json(cards);
   if(n==='icetak_acrylic_production_snapshot')return json({rows:[{task_id:id,attachments:current.attachments}]});
   if(n==='icetak_project_clickup_work'||n==='ingest_clickup_event')return json({});
-  if(n==='ai_clickup_work_snapshots')return json([{list_id:'18375902',order_id:'QA',order_reference:'IC-QA-001'}]);
+  if(n==='ai_clickup_work_snapshots')return json([{list_id:'18375902',order_id:'QA',order_reference:'Customer display name',mapping_status:'webapp_id'}]);
   if(n==='orders')return json([{order_no:'IC-QA-001',status:'paid'}]);
   if(n==='acrylic_customer_review_sends'){
    if(method==='GET')return json(receipt?.state==='sent'?[receipt]:[]);

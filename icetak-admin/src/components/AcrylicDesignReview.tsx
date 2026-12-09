@@ -227,6 +227,9 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
      <div className="acp-order"><span>{task.order_reference||'Order ID belum tersedia'}</span>{task.order_reference&&<CopyValue value={task.order_reference} label="Order ID"/>}</div>
      <a href={'https://app.clickup.com/t/'+task.task_id} target="_blank" rel="noreferrer">Buka task ClickUp ↗</a>
     </div><div className="acp-ai-meta"><strong>Versi {Math.max(viewedIndex+1,1)}</strong><span>{task.due_at?<time dateTime={task.due_at}>Due {dueLabel(task.due_at)}</time>:'Tiada due date'}</span></div></header>
+    <AcrylicCustomerReview key={'review:'+task.task_id} card={reviewCards[task.task_id]} taskId={task.task_id} image={original} defaultOpen
+      version={detail?.viewed} sourceAttachment={detail?.source_attachment_id}
+      canUseImage={Boolean(detail&&detail.viewed===detail.selected&&imageReady&&!changingVersion)} onChanged={onCustomerReviewChanged}/>
     {detail&&<div className="acp-ai-versions acp-pills" role="group" aria-label="Versi design">
      {detail.versions.map((version,index)=><button key={version.id||'original'} type="button" disabled={busy} aria-pressed={detail.viewed===version.id}
       onClick={()=>{if(version.id===detail.viewed)return;setHistory(version.id??'original');}}>V{index+1}{version.id===detail.selected?' · Terkini':''}</button>)}
@@ -240,9 +243,6 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
      }}/>
     </a>
     </AcrylicTaskComments>
-    <AcrylicCustomerReview key={'review:'+task.task_id} card={reviewCards[task.task_id]} taskId={task.task_id} image={original}
-      version={detail?.viewed} sourceAttachment={detail?.source_attachment_id}
-      canUseImage={Boolean(detail&&detail.viewed===detail.selected&&imageReady&&!changingVersion)} onChanged={onCustomerReviewChanged}/>
     {!detail&&!detailError&&<p role="status">Memuatkan versi design…</p>}
     {detail&&<>
     {pending(action)&&<p role="status">{action?.operation==='edit'?'OpenAI sedang siapkan versi baharu…':'Menunggu pengesahan ClickUp untuk masuk printing…'}</p>}
