@@ -2,7 +2,7 @@ import {sendOrderImage} from './order-image.ts';
 import {createConsent,checkConsent,consentCookie,CONSENT_REVISION} from './consent.ts';
 import {request as httpsRequest} from 'node:https';
 import {lookup as dnsLookup} from 'node:dns';
-import {VERSION,ORIGIN,SCOPES,IMAGE_SCOPE,SUPPORTED_SCOPES,EVENT,ROI_SCOPE,ROI_EVENT,ROI_LIST_ID,ROI_MATCH_REFERENCE,tools,eventDefinition,roiEventDefinition,sha,random,exactReference,exactId,redirectAllowed,callbackAllowed,publicAddress,signedHeaders,validateObject} from './protocol.ts';
+import {VERSION,ORIGIN,SCOPES,IMAGE_SCOPE,SUPPORTED_SCOPES,EVENT,ROI_SCOPE,ROI_EVENT,ROI_LIST_ID,ROI_MATCH_REFERENCE,schema,tools,eventDefinition,roiEventDefinition,sha,random,exactReference,exactId,redirectAllowed,callbackAllowed,publicAddress,signedHeaders,validateObject} from './protocol.ts';
 type Obj=Record<string,any>;
 const BASE=Deno.env.get('SUPABASE_URL')||'',KEY=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')||'';
 const encoder=new TextEncoder();
@@ -252,6 +252,15 @@ export async function handle(req:Request):Promise<Response>{
  if(rpc.method==='ping')return reply({});
  if(rpc.method==='tools/list')return reply({tools:tools.filter(t=>t.name!=='send_order_whatsapp_image'||String(p.scope).split(' ').includes(IMAGE_SCOPE))});
  if(rpc.method==='tools/call'){
+  if(input.name==='check_roi_connection'){
+   if(input.arguments !== undefined)validateObject(input.arguments,schema({}));
+   if(p.client_id==='owner-admin-session'||!String(p.scope).split(' ').includes(ROI_SCOPE)||!String(p.scope).split(' ').includes('events:subscribe')){
+    const granted=String(p.scope).split(' ').filter(s=>SUPPORTED_SCOPES.includes(s));
+    const requested=[...new Set([...SCOPES,...granted,ROI_SCOPE])].join(' ');
+    return reply({isError:true,content:[{type:'text',text:'Permission for Mention Roi has not been granted. Reauthorize iCetak Admin as its owner.'}],_meta:{'mcp/www_authenticate':[`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource", scope="${requested}", error="insufficient_scope", error_description="Owner permission for Mention Roi is required"`]}});
+   }
+   return reply({content:[{type:'text',text:JSON.stringify({roi_scope_granted:true,event:ROI_EVENT,scope_only:true})}]});
+  }
   try{return reply({content:[{type:'text',text:JSON.stringify(await tool(p,input.name,input.arguments||{}))}]});}catch(e){return reply({isError:true,content:[{type:'text',text:e instanceof Error?e.message:'TOOL_FAILED'}]});}
  }
  if(rpc.method==='events/list'){requireScope(p,'events:subscribe');return reply({events:[eventDefinition,...(p.client_id!=='owner-admin-session'&&String(p.scope).split(' ').includes(ROI_SCOPE)?[roiEventDefinition]:[])]});}
