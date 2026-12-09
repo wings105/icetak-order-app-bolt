@@ -43,22 +43,23 @@ function countdown(channel:Channel|undefined,now:number) {
  return Math.floor(total/60)+'j '+String(total%60).padStart(2,'0')+'m';
 }
 
-export default function AcrylicCustomerReview({card,taskId,image,version,sourceAttachment,canUseImage=true,onChanged}:{
- card?:ReviewCard;taskId:string;image?:string;version?:string|null;sourceAttachment?:string;canUseImage?:boolean;onChanged:()=>void;
+export default function AcrylicCustomerReview({card,taskId,image,version,sourceAttachment,canUseImage=true,defaultOpen=false,onChanged}:{
+ card?:ReviewCard;taskId:string;image?:string;version?:string|null;sourceAttachment?:string;canUseImage?:boolean;defaultOpen?:boolean;onChanged:()=>void;
 }) {
- const [open,setOpen]=useState(false),[now,setNow]=useState(Date.now()),[busy,setBusy]=useState(false);
+ const [open,setOpen]=useState(defaultOpen),[now,setNow]=useState(Date.now()),[busy,setBusy]=useState(false);
  const [error,setError]=useState(''),[message,setMessage]=useState('');
- const [channels,setChannels]=useState<Record<string,Channel>>({});
+ const [channels,setChannels]=useState<Record<string,Channel>|null>(null);
+ const eligible=Boolean(card&&!card.approved&&card.stage!=='cake topper - printing'&&(image||card.pending_sync));
  useEffect(()=>{
-  if(!open)return;
+  if(!open||!eligible||card?.pending_sync)return;
   let active=true;
-  setChannels({});setError('');
+  setChannels(null);setError('');
   void request({action:'channels',task_id:taskId}).then(data=>{if(active)setChannels(data.channels);})
    .catch(e=>{if(active)setError(e.message);});
   const timer=window.setInterval(()=>setNow(Date.now()),1000);
   return()=>{active=false;window.clearInterval(timer);};
- },[open,taskId]);
- if(!card || card.approved || card.stage==='cake topper - printing' || (!card.review_required&&!card.pending_sync))return null;
+ },[open,eligible,taskId,card?.pending_sync]);
+ if(!card||!eligible)return null;
  const pending=Boolean(card.pending_sync);
  async function submit(channel?:string){
   if(busy)return;
@@ -71,17 +72,17 @@ export default function AcrylicCustomerReview({card,taskId,image,version,sourceA
   finally{setBusy(false);}
  }
  return <details className="acp-customer-review" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
-  <summary>{pending?'Review dihantar · stage belum disahkan':card.sent?'Review telah dihantar':'Perlu review · Hantar review'}</summary>
+  <summary>{pending?'Review dihantar · stage belum disahkan':card.sent?'Review telah dihantar' :card.review_required?'Perlu review · Hantar review':'Hantar review kepada customer'}</summary>
   {open&&<div className="acp-customer-review-body">
    {error==='LOGIN_REQUIRED'?<a href={reviewLogin}>Log masuk admin untuk hantar review</a>:error&&<p role="alert">{error}</p>}
    {message&&<p role="status">{message}</p>}
    {pending?<button type="button" disabled={busy} onClick={()=>void submit()}>Sambung kemas kini stage</button>:
     (['shopee','whatsapp'] as const).map(channel=>{
-     const detail=channels[channel],enabled=detail?.available&&Date.parse(detail.expires_at||'')>now;
+     const detail=channels?.[channel],enabled=detail?.available&&Date.parse(detail.expires_at||'')>now;
      return <div className="acp-review-channel" key={channel}>
       <button type="button" disabled={busy||!enabled||!image||!canUseImage}
        onClick={()=>void submit(channel)}>Hantar review ke {channel==='shopee'?'ShopeeChat':'WhatsApp'}</button>
-      <small>{countdown(detail,now)}{detail&&!detail.available?' · Tidak tersedia':''}</small>
+      <small>{channels?countdown(detail,now):error?'Status chat tidak tersedia':'Semak status chat…'}{detail&&!detail.available?' · Tidak tersedia':''}</small>
      </div>;
     })}
   </div>}
