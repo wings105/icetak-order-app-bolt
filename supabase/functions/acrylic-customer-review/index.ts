@@ -35,25 +35,26 @@ async function orderFor(taskId:string){
  if(s.marketplace_order_id){
   const [m]=await db('marketplace_orders?id=eq.'+s.marketplace_order_id+'&select=order_sn,current_status,fulfillment_status,internal_order_id&limit=1');
   if(!m||m.order_sn!==s.order_reference||terminal(m.current_status)||terminal(m.fulfillment_status))throw Error('Order Shopee belum dipadankan atau sudah ditutup.');
-  let whatsapp=true;
+  let whatsapp=true,verifiedPhone='';
   if(m.internal_order_id){
-   const [o]=await db('orders?id=eq.'+m.internal_order_id+'&select=whatsapp_opt_in,status,admin_status&limit=1');
+   const [o]=await db('orders?id=eq.'+m.internal_order_id+'&select=whatsapp_opt_in,status,admin_status,delivery_phone&limit=1');
    whatsapp=Boolean(o&&o.whatsapp_opt_in!==false&&!terminal(o.status)&&!terminal(o.admin_status));
+   if(whatsapp)verifiedPhone=String(o.delivery_phone||'');
   }
-  return {reference:m.order_sn,whatsapp};
+  return {reference:m.order_sn,whatsapp,verifiedPhone};
  }
  if(!s.order_id)throw Error('Order task belum dipadankan.');
- const [o]=await db('orders?id=eq.'+s.order_id+'&select=order_no,status,admin_status,fulfillment_stage,whatsapp_opt_in&limit=1');
+ const [o]=await db('orders?id=eq.'+s.order_id+'&select=order_no,status,admin_status,fulfillment_stage,whatsapp_opt_in,delivery_phone&limit=1');
  if(!o||o.order_no!==s.order_reference||terminal(o.status)||terminal(o.admin_status)||terminal(o.fulfillment_stage))throw Error('Order task belum dipadankan atau sudah ditutup.');
- return {reference:o.order_no,whatsapp:o.whatsapp_opt_in!==false};
+ return {reference:o.order_no,whatsapp:o.whatsapp_opt_in!==false,verifiedPhone:o.whatsapp_opt_in!==false?String(o.delivery_phone||''):''};
 }
 async function bridge(body:Record<string,unknown>|FormData){
  const token=await setting('admin_window_bridge_token');if(!token)throw Error('Sambungan Inbox belum tersedia.');
  return fetch(inbox+'acrylic-review-inbox',{method:'POST',headers:{'x-admin-window-token':token,...(body instanceof FormData?{}:{'content-type':'application/json'})},
   body:body instanceof FormData?body:JSON.stringify(body),signal:AbortSignal.timeout(65000),redirect:'error'});
 }
-async function channelDetails(order:{reference:string;whatsapp:boolean}){
- const response=await bridge({action:'channels',reference:order.reference});
+async function channelDetails(order:{reference:string;whatsapp:boolean;verifiedPhone:string}){
+ const response=await bridge({action:'channels',reference:order.reference,verified_phone:order.verifiedPhone});
  const data=await response.json().catch(()=>null);
  if(!response.ok||!data?.ok)throw Error('Saluran customer gagal dimuat.');
  const config=order.whatsapp?await db('whatsapp_settings?key=eq.enabled&select=secret_value,text_value&limit=1'):[];
