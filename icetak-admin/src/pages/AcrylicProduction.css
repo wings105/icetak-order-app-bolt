@@ -130,3 +130,12 @@
 .acp-ai-autobrief p{margin:0;font-size:.82rem;line-height:1.55}
 .acp-ai-autobrief-text{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:1000px){.acp-ai-artwork-layout{grid-template-columns:1fr}.acp-ai-autobrief{max-height:22rem}}
+.acp-approved{display:inline-flex;align-items:center;border-radius:999px;padding:.18rem .48rem;background:#e4f5e9;color:#12653a;font-size:.68rem;font-weight:750;white-space:nowrap}
+.acp-production-stage{margin:.35rem 0;color:#4b5563;font-size:.78rem;text-transform:none}
+.acp-card>.acp-production-stage,.acp-card>.acp-customer-review{margin-inline:.85rem}
+.acp-customer-review{margin:.6rem 0;border:1px solid #eadab7;border-radius:8px;background:#fffaf0;padding:.55rem .65rem;font-size:.8rem}
+.acp-customer-review summary{font-weight:650;cursor:pointer}
+.acp-customer-review-body{display:grid;gap:.45rem;margin-top:.5rem}
+.acp-review-channel{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.acp-customer-review button{padding:.28rem .45rem}
+.acp-review-channel small{color:#4b5563}
