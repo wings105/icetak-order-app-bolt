@@ -53,7 +53,8 @@ const MESSAGE: Record<string,string> = {
  ATTACHMENT_MISSING:'Attachment versi asal tiada pada task ClickUp.',
  UPLOAD_UNCONFIRMED:'ClickUp belum mengesahkan attachment. Semak dan sambung kelulusan asal.',
  COMMENT_UNCONFIRMED:'ClickUp belum mengesahkan komen. Semak dan sambung kelulusan asal.',
- APPROVAL_RETRY_REQUIRED:'Sambung kelulusan terdahulu sebelum tindakan baharu.',
+ APPROVAL_RETRY_REQUIRED:'Sambung tindakan terdahulu sebelum tindakan baharu.',
+ MANUAL_PREVIEW_UNCONFIRMED:'Lampiran disimpan. Sambung semakan untuk pastikan preview terkini.',
  INVALID_REFERENCE:'Pilih gambar PNG, JPG atau WebP sehingga 8 MB.',
 };
 
@@ -234,6 +235,62 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
   }});
   await record({attachment_id:String(attachment.id),comment_id:String(comment.id),status:task.status.status},'succeeded');
  }
+ async function manual(job:Data,record:(receipt?:Data,state?:string,error?:string)=>Promise<void>) {
+  const token=await setting('clickup_designer_api_token');
+  if (!token) throw Error('CLICKUP_UNAVAILABLE');
+  const path='task/'+job.task_id, stamp='[iCetak:'+job.id+']';
+  const ext=({'image/png':'png','image/jpeg':'jpg','image/webp':'webp'} as Record<string,string>)[job.reference_mime];
+  if (!ext) throw Error('INVALID_REFERENCE');
+  const filename='Acrylic_Manual_'+job.id+'.'+ext;
+  const activeAttachment=(task:Data)=>task.attachments?.find((a:Data)=>!a.deleted&&!a.is_deleted&&(a.title||a.name)===filename);
+  let task=await liveTask(token,job.task_id);
+  if (!REVIEW_STAGES.includes(statusOf(task))) throw Error('TASK_CHANGED');
+  if (!job.receipt.validated) {
+   if (String(task.date_updated)!==job.expected_task_updated ||
+       !task.attachments?.some((a:Data)=>String(a.id)===job.original_attachment&&!a.deleted&&!a.is_deleted)) throw Error('TASK_CHANGED');
+   await record({validated:true});
+  }
+  let attachment=activeAttachment(task);
+  if (!attachment) {
+   if (job.receipt.upload_started) throw Error('UPLOAD_UNCONFIRMED');
+   const bytes=await readFile(REFERENCES,job.task_id+'/'+job.id);
+   if (!bytes || mimeOf(bytes)!==job.reference_mime) throw Error('INVALID_REFERENCE');
+   const form=new FormData();
+   form.append('attachment',new Blob([bytes],{type:job.reference_mime}),filename);
+   await record({upload_started:true});
+   await clickup(token,path+'/attachment',form);
+   task=await liveTask(token,job.task_id);
+   attachment=activeAttachment(task);
+  }
+  const imageUrl=clickUpAssetUrl(attachment?.url);
+  if (!attachment?.id || !imageUrl) throw Error('UPLOAD_UNCONFIRMED');
+  if (!REVIEW_STAGES.includes(statusOf(task))) throw Error('TASK_CHANGED');
+  let comment=await findComment(token,job.task_id,stamp);
+  if (!comment) {
+   if (job.receipt.comment_started) throw Error('COMMENT_UNCONFIRMED');
+   await record({comment_started:true});
+   await clickup(token,path+'/comment',{comment_text:['Design Acrylic dikemas kini secara manual.',job.note,stamp].filter(Boolean).join('\n\n'),notify_all:false});
+   comment=await findComment(token,job.task_id,stamp);
+   if (!comment?.id) throw Error('COMMENT_UNCONFIRMED');
+  }
+  task=await liveTask(token,job.task_id);
+  if (!REVIEW_STAGES.includes(statusOf(task)) || String(activeAttachment(task)?.id)!==String(attachment.id)) throw Error('TASK_CHANGED');
+  const image={id:String(attachment.id),url:imageUrl,title:filename,type:job.reference_mime,thumbnail_large:clickUpAssetUrl(attachment.thumbnail_large)};
+  await db('rpc/icetak_project_clickup_work',{p_task:task,p_observed_at:new Date().toISOString()});
+  await db('rpc/ingest_clickup_event',{p_event:{
+   event_key:'icetak-acrylic-manual:'+job.id,task_id:job.task_id,task_name:task.name,list_id:'18375902',
+   current_status:task.status.status,task_updated_at:String(task.date_updated),event_type:'taskUpdated',
+   raw_payload:{task,source:'icetak_acrylic_design_review',history_items:[{comment:{id:comment.id,date:String(comment.date),comment:[{type:'image',image}]}}]},
+  }});
+  const detail=await rpc('detail',{task_id:job.task_id});
+  if (detail.original_attachment!==image.id || detail.selected) throw Error('MANUAL_PREVIEW_UNCONFIRMED');
+  await record({attachment_id:image.id,comment_id:String(comment.id)},'succeeded');
+ }
+ async function startManual(id:string) {
+  if (!schedule) return;
+  const job=await rpc('claim',{id});
+  if (job) schedule(work(job).catch(()=>{}));
+ }
  async function work(job:Data) {
   const record=async (receipt:Data={},state?:string,error?:string)=>{
    await rpc('state',{id:job.id,lease:job.lease,receipt,state,error});
@@ -241,6 +298,7 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
   };
   try {
    if (job.operation==='edit') await edit(job,record);
+   else if (job.operation==='manual') await manual(job,record);
    else await approve(job,record);
   } catch (error) {
    const code=error instanceof Error?error.message:'FAILED';
@@ -292,7 +350,9 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
    if (!TASK.test(task_id)) return reply({ok:false,error:'Task tidak sah.'},400);
    if (body.action==='retry') {
     if (!UUID.test(body.id||'')) return reply({ok:false,error:'Permintaan tidak sah.'},400);
-    return reply(await rpc('retry',{id:body.id,task_id}));
+    const result=await rpc('retry',{id:body.id,task_id});
+    if (body.manual===true && result.state==='queued') await startManual(body.id);
+    return reply(result);
    }
    if (body.action==='detail') {
     const detail=await rpc('detail',{task_id});
@@ -312,7 +372,7 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
    const note=typeof body.note==='string'?body.note.trim():'';
    const expected_task_updated=String(body.updated_at||'');
    const source_attachment_id=String(body.source_attachment_id||'');
-   if (!['approve','edit'].includes(operation) || !UUID.test(id||'') || (base_id&&!UUID.test(base_id)) ||
+   if (!['approve','edit','manual'].includes(operation) || !UUID.test(id||'') || (base_id&&!UUID.test(base_id)) ||
       !/^\d{10,16}$/.test(expected_task_updated) || !source_attachment_id || source_attachment_id.length>200 || note.length>3000 || (operation==='edit'&&!note)) {
     return reply({ok:false,error:'Semak versi dan arahan sebelum hantar.'},400);
    }
@@ -322,14 +382,17 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
    }
    const reference=form?.get('reference');
    let reference_mime:null|string=null;
+   if (operation==='manual' && !reference) throw Error('INVALID_REFERENCE');
    if (reference!==undefined && reference!==null) {
-    if (operation!=='edit' || !(reference instanceof File) || !reference.size || reference.size>MAX_REFERENCE) throw Error('INVALID_REFERENCE');
+    if (operation==='approve' || !(reference instanceof File) || !reference.size || reference.size>MAX_REFERENCE) throw Error('INVALID_REFERENCE');
     const bytes=new Uint8Array(await reference.arrayBuffer());
     reference_mime=mimeOf(bytes);
     if (!reference_mime || reference.type!==reference_mime) throw Error('INVALID_REFERENCE');
     await putFile(REFERENCES,task_id+'/'+id,bytes,reference_mime);
    }
-   return reply(await rpc('submit',{task_id,id,base_id,actor,operation,note,expected_task_updated,reference_mime,source_attachment_id}),202);
+   const result=await rpc('submit',{task_id,id,base_id,actor,operation,note,expected_task_updated,reference_mime,source_attachment_id});
+   if (operation==='manual' && result.state==='queued') await startManual(id);
+   return reply(result,202);
   } catch (error) {
    const code=error instanceof Error?error.message:'FAILED';
    return reply({ok:false,error:MESSAGE[code]||'Sambungan semakan AI terganggu. Cuba semula.',code},Object.hasOwn(MESSAGE,code)?409:503);

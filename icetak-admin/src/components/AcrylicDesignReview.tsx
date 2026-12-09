@@ -6,12 +6,13 @@ import AcrylicTaskComments from './AcrylicTaskComments';
 import {dueDateMatches,dueFilters,type DueFilter} from '../lib/acrylicDueDates';
 import {localDay} from '../lib/taskDashboard';
 
-type Action = {id:string;operation:'edit'|'approve';state:'queued'|'running'|'succeeded'|'failed';error?:string;release_started?:boolean};
+type Action = {id:string;operation:'edit'|'approve'|'manual';state:'queued'|'running'|'succeeded'|'failed';error?:string;release_started?:boolean;attachment_id?:string};
 type Task = {task_id:string;title:string;order_reference:string;due_at:string|null;updated_at:string;image_url:string;original_url:string;operation?:Action['operation'];state?:Action['state']};
 type Version = {id:string|null;note:string|null;created_at:string|null};
 type Detail = {selected:string|null;viewed:string|null;versions:Version[];image_url:string;original_url:string;updated_at:string;source_attachment_id:string;action:Action|null};
 const loginLink='/?admin=v2&view=acrylic-production&aiReview=1';
 const fileTypes=['image/png','image/jpeg','image/webp'];
+const pendingLabels={approve:'Menunggu pengesahan ClickUp untuk masuk printing…',edit:'OpenAI sedang siapkan versi baharu…',manual:'Menyimpan design manual dan mengesahkan preview…'};
 const dueTime=new Intl.DateTimeFormat('en-MY',{timeZone:'Asia/Kuala_Lumpur',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
 function dueLabel(value:string|null){
  const date=value?Date.parse(value):NaN;
@@ -41,6 +42,7 @@ const issues:Record<string,string>={
  INVALID_GENERATED_SIZE:'Saiz hasil AI tidak sepadan dengan design Acrylic.',
  UPLOAD_UNCONFIRMED:'ClickUp belum mengesahkan lampiran versi ini.',
  COMMENT_UNCONFIRMED:'ClickUp belum mengesahkan nota kelulusan.',
+ MANUAL_PREVIEW_UNCONFIRMED:'Lampiran disimpan. Sambung semakan untuk pastikan preview terkini.',
  ATTACHMENT_MISSING:'Attachment design tiada pada task ClickUp.',
 };
 const pending=(action:Action|null|undefined)=>action?.state==='queued'||action?.state==='running';
@@ -142,6 +144,9 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
   request.current=null;
   setSelection(taskId);setHistory(null);setDetail(null);setNote('');setReference(null);setMode('approve');setMessage('');setError('');setReadyImage('');setFallbackFor('');
  }
+ function changeMode(next:Action['operation']) {
+  setNote('');setReference(null);setMode(next);setError('');
+ }
  function pickFile(file?:File) {
   if(!file)return;
   if(!fileTypes.includes(file.type)||!file.size||file.size>8*1024*1024){
@@ -162,13 +167,14 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
  const changingVersion=Boolean(history&&(history==='original'?null:history)!==detail?.viewed);
  async function send(event:FormEvent<HTMLFormElement>,retry=false) {
   event.preventDefault();
+  const manualRetry=retry&&detail?.action?.operation==='manual';
   if(!detail || detailError || changingVersion || sending.current || pending(detail.action) || (!retry&&(!imageReady||detail.viewed!==detail.selected)))return;
   sending.current=true;
   setBusy(true);setError('');setMessage('');
   try {
-   if(retry && detail.action)await api({action:'retry',task_id:selection,id:detail.action.id});
+   if(retry && detail.action)await api({action:'retry',task_id:selection,id:detail.action.id,manual:manualRetry});
    else{
-    const instruction=note.trim(),file=mode==='edit'?reference:null;
+    const instruction=note.trim(),file=mode==='approve'?null:reference;
     const previous=request.current;
     if(!previous||previous.action!==mode||previous.note!==instruction||previous.file!==file||previous.version!==detail.selected||previous.source!==detail.source_attachment_id){
      request.current={id:crypto.randomUUID(),action:mode,note:instruction,file,version:detail.selected,source:detail.source_attachment_id};
@@ -182,7 +188,9 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
     }else await api(body);
     request.current=null;setNote('');setReference(null);
    }
-   setMessage(retry||mode==='approve'?'Kelulusan diterima. Menunggu semakan ClickUp.':'Arahan edit diterima. Versi baharu akan muncul di sini.');
+   if(manualRetry||mode==='manual') {
+    setMode('approve');
+   } else setMessage(retry||mode==='approve'?'Kelulusan diterima. Menunggu semakan ClickUp.':'Arahan edit diterima. Versi baharu akan muncul di sini.');
    setHistory(null);
    await Promise.all([loadList(),loadDetail(selection,null)]);
   }catch(cause){setError(cause instanceof Error?cause.message:'Permintaan gagal dihantar.');}
@@ -198,6 +206,9 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
  const action=detail?.action;
  const failedApproval=action?.operation==='approve'&&action.state==='failed'&&action.release_started;
  const blocked=pending(action)||busy;
+ const manualFailed=action?.operation==='manual'&&action.state==='failed';
+ const manualNeedsSync=Boolean(manualFailed&&action?.release_started);
+ const manualReady=action?.operation==='manual'&&action.state==='succeeded'&&action.attachment_id===detail?.source_attachment_id;
  const viewedIndex=detail?.versions.findIndex(version=>version.id===detail.viewed)??-1;
  const viewed=detail?.versions[viewedIndex];
  return <section className="acp-ai-review" aria-label="Semak AI">
@@ -213,7 +224,7 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
     {visible.map(item=><li key={item.task_id}><button type="button" disabled={busy} aria-pressed={selection===item.task_id} onClick={()=>changeTask(item.task_id)}>
      <strong>{item.title} <ApprovedBadge card={reviewCards[item.task_id]}/></strong><span>{item.order_reference||item.task_id}</span>
      <small>{item.due_at?'Due '+dueLabel(item.due_at):'Tiada due date'}</small>
-     {(item.state==='queued'||item.state==='running')&&<small>{item.operation==='edit'?'Edit sedang diproses':'Kelulusan sedang diproses'}</small>}
+     {(item.state==='queued'||item.state==='running')&&<small>{item.operation==='edit'?'Edit AI sedang diproses':item.operation==='manual'?'Manual edit sedang diproses':'Kelulusan sedang diproses'}</small>}
     </button></li>)}
    </ul>}
   </aside>
@@ -229,10 +240,10 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
     </div><div className="acp-ai-meta"><strong>Versi {Math.max(viewedIndex+1,1)}</strong><span>{task.due_at?<time dateTime={task.due_at}>Due {dueLabel(task.due_at)}</time>:'Tiada due date'}</span></div></header>
     <AcrylicCustomerReview key={'review:'+task.task_id} card={reviewCards[task.task_id]} taskId={task.task_id} image={original} defaultOpen
       version={detail?.viewed} sourceAttachment={detail?.source_attachment_id}
-      canUseImage={Boolean(detail&&detail.viewed===detail.selected&&imageReady&&!changingVersion)} onChanged={onCustomerReviewChanged}/>
+      canUseImage={Boolean(detail&&detail.viewed===detail.selected&&imageReady&&!changingVersion&&!blocked&&!manualNeedsSync&&!detailError&&!(mode==='manual'&&reference))} onChanged={onCustomerReviewChanged}/>
     {detail&&<div className="acp-ai-versions acp-pills" role="group" aria-label="Versi design">
      {detail.versions.map((version,index)=><button key={version.id||'original'} type="button" disabled={busy} aria-pressed={detail.viewed===version.id}
-      onClick={()=>{if(version.id===detail.viewed)return;setHistory(version.id??'original');}}>V{index+1}{version.id===detail.selected?' · Terkini':''}</button>)}
+      onClick={()=>{if(version.id===detail.viewed)return;setHistory(version.id??'original');}}>{manualReady&&!version.id?'Manual edit':'V'+(index+1)}{version.id===detail.selected?' · Terkini':''}</button>)}
     </div>}
     {viewed?.note&&<p className="acp-ai-version-note">{viewed.note}</p>}
     <AcrylicTaskComments key={task.task_id} taskId={task.task_id} updatedAt={task.updated_at} refresh={commentRefresh}>
@@ -245,25 +256,30 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
     </AcrylicTaskComments>
     {!detail&&!detailError&&<p role="status">Memuatkan versi design…</p>}
     {detail&&<>
-    {pending(action)&&<p role="status">{action?.operation==='edit'?'OpenAI sedang siapkan versi baharu…':'Menunggu pengesahan ClickUp untuk masuk printing…'}</p>}
-    {action?.state==='failed'&&<p className="acp-alert" role="alert">{issues[action.error||'']||(action.operation==='edit'?'Edit tidak berjaya.':'Kelulusan belum disahkan oleh ClickUp.')}</p>}
-    {detail.viewed!==detail.selected?<p>Pilih versi terkini untuk lulus atau minta edit.</p>:<>
+    {pending(action)&&<p role="status">{action&&pendingLabels[action.operation]}</p>}
+    {manualReady&&imageReady&&detail.viewed===detail.selected&&<p className="acp-action-success" role="status">Design manual disimpan pada task. Preview ini ialah design terkini.</p>}
+    {action?.state==='failed'&&<p className="acp-alert" role="alert">{issues[action.error||'']||(action.operation==='edit'?'Edit tidak berjaya.':manualFailed?'Design manual belum disahkan.':'Kelulusan belum disahkan oleh ClickUp.')}</p>}
+    {manualNeedsSync&&<form className="acp-ai-form" onSubmit={event=>void send(event,true)}>
+     <button className="acp-ai-submit" type="submit" disabled={blocked||Boolean(detailError)}>Sambung semakan upload</button>
+    </form>}
+    {manualNeedsSync?null:detail.viewed!==detail.selected?<p>Pilih versi terkini untuk lulus atau minta edit.</p>:<>
      <div className="acp-pills acp-ai-decisions" role="group" aria-label="Tindakan semakan">
-      <button type="button" aria-pressed={mode==='approve'} disabled={blocked} onClick={()=>{setNote('');setMode('approve');}}>Luluskan</button>
-      <button type="button" aria-pressed={mode==='edit'} disabled={blocked||!editEnabled||Boolean(failedApproval&&action.release_started)} onClick={()=>{setNote('');setMode('edit');}}>Minta edit AI</button>
+      <button type="button" aria-pressed={mode==='approve'} disabled={blocked} onClick={()=>changeMode('approve')}>Luluskan</button>
+      <button type="button" aria-pressed={mode==='edit'} disabled={blocked||!editEnabled||Boolean(failedApproval&&action.release_started)} onClick={()=>changeMode('edit')}>Minta edit AI</button>
+      <button type="button" aria-pressed={mode==='manual'} disabled={blocked||Boolean(failedApproval)} onClick={()=>changeMode('manual')}>Manual edit</button>
      </div>
-     {!editEnabled&&<p>Edit AI dijeda dalam OpenAI Control.</p>}
+     {!editEnabled&&mode==='edit'&&<p>Edit AI dijeda dalam OpenAI Control.</p>}
      <form className="acp-ai-form" onSubmit={event=>void send(event,Boolean(failedApproval&&mode==='approve'))}>
-      <label htmlFor="acp-ai-note">{mode==='edit'?'Arahan edit':'Nota untuk production (pilihan)'}</label>
-      <textarea id="acp-ai-note" onPaste={mode==='edit'?paste:undefined} value={note} onChange={event=>setNote(event.target.value)} maxLength={3000} required={mode==='edit'}
-       disabled={blocked||Boolean(failedApproval&&mode==='approve')} placeholder={mode==='edit'?'Taip arahan edit dan paste gambar rujukan di sini jika perlu.':'Nota ini muncul dalam komen ClickUp.'}/>
-      {mode==='edit'&&<div className="acp-ai-reference">
+      <label htmlFor="acp-ai-note">{mode==='edit'?'Arahan edit':mode==='manual'?'Paste design baru dan tulis komen (pilihan)':'Nota untuk production (pilihan)'}</label>
+      <textarea id="acp-ai-note" onPaste={mode==='approve'?undefined:paste} value={note} onChange={event=>setNote(event.target.value)} maxLength={3000} required={mode==='edit'}
+       disabled={blocked||Boolean(failedApproval&&mode==='approve')} placeholder={mode==='edit'?'Taip arahan edit dan paste gambar rujukan di sini jika perlu.':mode==='manual'?'Paste design Photoshop di sini. Komen disimpan pada task.':'Nota ini muncul dalam komen ClickUp.'}/>
+      {mode!=='approve'&&<div className="acp-ai-reference">
        <span>Paste gambar di atas dengan Ctrl+V atau ⌘V. PNG, JPG atau WebP sehingga 8 MB.</span>
-       {reference&&<div>{filePreview&&<img src={filePreview} alt="Gambar rujukan terpilih"/>}<span>{reference.name}</span>
+       {reference&&<div>{filePreview&&<img src={filePreview} alt={mode==='manual'?'Design baru untuk upload':'Gambar rujukan terpilih'}/>}<span>{reference.name}</span>
         <button type="button" className="btn btn-outline" disabled={blocked} onClick={()=>setReference(null)}>Buang gambar</button></div>}
       </div>}
-      <button className="acp-ai-submit" type="submit" disabled={blocked||Boolean(detailError)||changingVersion||!imageReady||(mode==='edit'&&(!editEnabled||!note.trim()))}>
-       {busy?'Menghantar…':mode==='edit'?'Hantar edit ke AI':failedApproval?'Sambung kelulusan':'Lulus & masuk printing'}
+      <button className="acp-ai-submit" type="submit" disabled={blocked||Boolean(detailError)||changingVersion||!imageReady||(mode==='edit'&&(!editEnabled||!note.trim()))||(mode==='manual'&&!reference)}>
+       {busy?'Menghantar…':mode==='edit'?'Hantar edit ke AI':mode==='manual'?'Simpan design manual':failedApproval?'Sambung kelulusan':'Lulus & masuk printing'}
       </button>
      </form>
     </>}
