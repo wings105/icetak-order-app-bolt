@@ -242,6 +242,24 @@ Deno.serve(async (request) => {
 
     const draft = await load(token);
     if (draft.status === 'rejected') return out({ ok: false, error: 'Quotation ini telah dibatalkan. Sila hubungi iCetak untuk bantuan.' }, 409);
+    if (body.action === 'edit_edible_size') {
+      if (!Number.isInteger(body.expected_version) || (body.size != null && typeof body.size !== 'string')) {
+        return out({ ok: false, error: 'edible_size_edit_invalid' }, 400);
+      }
+      const edited = await db.rpc('icetak_customer_edit_edible_size', {
+        p_customer_token: token,
+        p_expected_version: body.expected_version,
+        p_size: body.size == null ? null : body.size,
+      });
+      if (edited.error) {
+        const code = errorMessage(edited.error);
+        const safeCodes = ['quote_changed','edible_size_edit_unavailable','edible_size_edit_invalid'];
+        if (safeCodes.includes(code)) return out({ ok: false, error: code }, 409);
+        throw edited.error;
+      }
+      if (body.size == null) return out({ ok: true, edit: edited.data });
+      return out({ ok: true, edit: edited.data, draft: publicDraft(await load(token)) });
+    }
     if (body.action === 'courier_quotes') {
       if (!draft.payment_required || draft.payment_mode!=='prepaid' || !draft.admin_approved_at || draft.order_id) return out({ok:false,error:'eta_unavailable'},409);
       const customer=allowedCustomer(body.customer||{}),auto=eligibleSmartDraft(draft);
@@ -258,6 +276,9 @@ Deno.serve(async (request) => {
       return out({ok:true,quote:await smartQuote(draft,body)});
     }
     if (body.action === 'confirm') {
+      if (draft.status === 'change_requested' || draft.customer_status === 'change_requested') {
+        return out({ ok: false, error: 'customer_edit_required' }, 409);
+      }
       if (!draft.admin_approved_at) return out({ ok: false, error: 'Draft belum diluluskan admin' }, 409);
       const delivery = text(body.delivery || draft.working_draft?.delivery).toLowerCase();
       const option = deliveryOptions.find((item) => item.code === delivery);
