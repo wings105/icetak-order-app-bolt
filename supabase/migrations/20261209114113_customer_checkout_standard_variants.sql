@@ -16,14 +16,15 @@ begin
     where r.category='acrylic' and r.size_key=v_size_key and r.shape_key='*' and r.approved;
   if need is null or need<=0 then return false; end if;
   if p_lock then
-    select m.on_hand-m.reserved into free from stock.materials m
-      where m.category='acrylic' and m.colour=colour_key and m.auto_eligible
+    select m.on_hand-m.reserved into strict free from stock.materials m
+      where m.category='acrylic' and m.colour=colour_key and m.auto_eligible and m.auto_enabled
       for share;
   else
-    select m.on_hand-m.reserved into free from stock.materials m
-      where m.category='acrylic' and m.colour=colour_key and m.auto_eligible;
+    select m.on_hand-m.reserved into strict free from stock.materials m
+      where m.category='acrylic' and m.colour=colour_key and m.auto_eligible and m.auto_enabled;
   end if;
   return coalesce(free>=need,false);
+exception when no_data_found or too_many_rows then return false;
 end
 $$;
 revoke all on function public.icetak_acrylic_customer_pair_available(text,text,integer,boolean) from public,anon,authenticated;
