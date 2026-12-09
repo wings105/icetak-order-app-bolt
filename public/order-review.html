@@ -101,14 +101,16 @@ async function editAcrylicVariant(trigger,onUnavailable){
   const choices=edit.choices||[],allSizes=[...new Set(choices.map(x=>x.size))];
   if(!allSizes.length){toast('Tiada kombinasi saiz dan warna yang cukup stok sekarang.');return;}
   const wrap=document.createElement('div');wrap.className='modal-wrap';
-  wrap.innerHTML='<div class="modal"><button class="modal-x" aria-label="Tutup">×</button><h2>Ubah saiz &amp; warna acrylic</h2><p>Varian asal: <b>'+esc(edit.current_size)+' · '+esc(edit.current_colour)+'</b>.</p><p><label for="acrylicSizeSelect">Saiz</label> <select id="acrylicSizeSelect">'+allSizes.map(s=>'<option value="'+esc(s)+'">'+esc(s)+'</option>').join('')+'</select></p><p><label for="acrylicColourSelect">Warna</label> <select id="acrylicColourSelect"></select></p><p>Hanya warna yang cukup stok untuk saiz dan kuantiti ini disenaraikan. Semak harga dan anggaran baru sebelum bayar.</p><div class="modal-actions"><button id="saveAcrylicVariant" class="primary" disabled>Simpan varian dan semak harga</button><button class="secondary" data-close>Batal</button></div></div>';
+  wrap.innerHTML='<div class="modal"><button class="modal-x" aria-label="Tutup">×</button><h2>Ubah saiz &amp; warna acrylic</h2><p>Varian asal: <b>'+esc(edit.current_size)+' · '+esc(edit.current_colour)+'</b>.</p><p><label for="acrylicSizeSelect">Saiz</label> <select id="acrylicSizeSelect"><option value="">Pilih saiz</option>'+allSizes.map(s=>'<option value="'+esc(s)+'">'+esc(s)+'</option>').join('')+'</select></p><p><label for="acrylicColourSelect">Warna</label> <select id="acrylicColourSelect"></select></p><p>Hanya warna yang cukup stok untuk saiz dan kuantiti ini disenaraikan. Semak harga dan anggaran baru sebelum bayar.</p><div class="modal-actions"><button id="saveAcrylicVariant" class="primary" disabled>Simpan varian dan semak harga</button><button class="secondary" data-close>Batal</button></div></div>';
   document.body.append(wrap);
   const size=wrap.querySelector('#acrylicSizeSelect'),colour=wrap.querySelector('#acrylicColourSelect'),save=wrap.querySelector('#saveAcrylicVariant');
   const sync=()=>save.disabled=!size.value||!colour.value||(size.value===edit.current_size&&colour.value===edit.current_colour);
   function colours(){
     const colours=choices.filter(x=>x.size===size.value).map(x=>x.colour);
-    colour.innerHTML=colours.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('');
-    if(colours.includes(edit.current_colour))colour.value=edit.current_colour;
+    const previous=colour.value;
+    colour.innerHTML='<option value="">Pilih warna</option>'+colours.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('');
+    if(colours.includes(previous))colour.value=previous;
+    else if(colours.includes(edit.current_colour))colour.value=edit.current_colour;
     sync();
   }
   if(allSizes.includes(edit.current_size))size.value=edit.current_size;
@@ -141,14 +143,16 @@ async function editEdibleVariant(trigger,onUnavailable){
   const choices=edit.choices||[],allSizes=[...new Set(choices.map(x=>x.size))];
   if(!allSizes.length){toast('Tiada pilihan saiz dan bentuk standard untuk tempahan ini.');return;}
   const wrap=document.createElement('div');wrap.className='modal-wrap';
-  wrap.innerHTML='<div class="modal"><button class="modal-x" aria-label="Tutup">×</button><h2>Ubah saiz &amp; bentuk edible</h2><p>Varian asal: <b>'+esc(edit.current_size)+' · '+esc(edit.current_shape)+'</b>.</p><p><label for="edibleSizeSelect">Saiz</label> <select id="edibleSizeSelect">'+allSizes.map(s=>'<option value="'+esc(s)+'">'+esc(s)+'</option>').join('')+'</select></p><p><label for="edibleShapeSelect">Bentuk</label> <select id="edibleShapeSelect"></select></p><p id="edibleShapeReview" hidden>Jika bentuk berubah, design perlu disemak semula sebelum dicetak. Anda masih boleh terus semak dan bayar di sini.</p><div class="modal-actions"><button id="saveEdibleVariant" class="primary" disabled>Simpan varian dan semak harga</button><button class="secondary" data-close>Batal</button></div></div>';
+  wrap.innerHTML='<div class="modal"><button class="modal-x" aria-label="Tutup">×</button><h2>Ubah saiz &amp; bentuk edible</h2><p>Varian asal: <b>'+esc(edit.current_size)+' · '+esc(edit.current_shape)+'</b>.</p><p><label for="edibleSizeSelect">Saiz</label> <select id="edibleSizeSelect"><option value="">Pilih saiz</option>'+allSizes.map(s=>'<option value="'+esc(s)+'">'+esc(s)+'</option>').join('')+'</select></p><p><label for="edibleShapeSelect">Bentuk</label> <select id="edibleShapeSelect"></select></p><p id="edibleShapeReview" hidden>Jika bentuk berubah, design perlu disemak semula sebelum dicetak. Anda masih boleh terus semak dan bayar di sini.</p><div class="modal-actions"><button id="saveEdibleVariant" class="primary" disabled>Simpan varian dan semak harga</button><button class="secondary" data-close>Batal</button></div></div>';
   document.body.append(wrap);
   const size=wrap.querySelector('#edibleSizeSelect'),shape=wrap.querySelector('#edibleShapeSelect'),save=wrap.querySelector('#saveEdibleVariant'),note=wrap.querySelector('#edibleShapeReview');
   const sync=()=>{save.disabled=!size.value||!shape.value||(size.value===edit.current_size&&shape.value===edit.current_shape);note.hidden=!shape.value||shape.value===edit.current_shape};
   function shapes(){
     const shapes=choices.filter(x=>x.size===size.value).map(x=>x.shape);
-    shape.innerHTML=shapes.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('');
-    if(shapes.includes(edit.current_shape))shape.value=edit.current_shape;
+    const previous=shape.value;
+    shape.innerHTML='<option value="">Pilih bentuk</option>'+shapes.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('');
+    if(shapes.includes(previous))shape.value=previous;
+    else if(shapes.includes(edit.current_shape))shape.value=edit.current_shape;
     sync();
   }
   if(allSizes.includes(edit.current_size))size.value=edit.current_size;
