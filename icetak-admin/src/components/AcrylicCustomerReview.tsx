@@ -80,7 +80,7 @@ export default function AcrylicCustomerReview({card,taskId,image,version,sourceA
     (['shopee','whatsapp'] as const).map(channel=>{
      const detail=channels?.[channel],enabled=detail?.available&&Date.parse(detail.expires_at||'')>now;
      return <div className="acp-review-channel" key={channel}>
-      <button type="button" disabled={busy||!enabled||!image||!canUseImage}
+      <button type="button" className="acp-review-send" data-channel={channel} disabled={busy||!enabled||!image||!canUseImage}
        onClick={()=>void submit(channel)}>Hantar review ke {channel==='shopee'?'ShopeeChat':'WhatsApp'}</button>
       <small>{channels?countdown(detail,now):error?'Status chat tidak tersedia':'Semak status chat…'}{detail&&!detail.available?' · Tidak tersedia':''}</small>
      </div>;
