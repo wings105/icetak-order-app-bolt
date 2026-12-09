@@ -1,3 +1,7 @@
+# 2026-12-09 — ClickUp artwork in Acrylic AI review
+
+- [VERIFIED] Acrylic AI review lists active Acrylic designs with a ClickUp image attachment. V1 loads the large ClickUp image directly with an original-image fallback. The review tab includes due dates and filters, order ID copy, WhatsApp shortcuts, comment history and clipboard references in the edit form. Controlled desktop, mobile, SQL and worker checks passed.
+
 # 2026-12-09 — Acrylic AI review
 
 - [VERIFIED] The Semak AI tab previews the current Acrylic AI design, accepts edit instructions with optional pasted artwork, and preserves versions. Admin approval publishes the exact approved design and optional production note to ClickUp and moves the task to printing. Controlled worker, PostgreSQL and desktop/mobile review flows passed. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).

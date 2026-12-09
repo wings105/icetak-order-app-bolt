@@ -1,3 +1,5 @@
+import {clickUpAssetUrl,originalAttachment} from '../task-clickup/panel.ts';
+
 type Data = Record<string, any>;
 const MODULE = 'acrylic-design-review';
 const OUTPUT = 'acrylic-ai-output';
@@ -124,9 +126,16 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
    await record({},'succeeded');
    return;
   }
-  const base=await readFile(OUTPUT,job.base_path);
+  const original=task.attachments?.find((asset:Data)=>!asset.deleted&&!asset.is_deleted&&String(asset.id)===job.original_attachment);
+  if (!original) throw Error('ATTACHMENT_MISSING');
+  const base=job.base_path
+   ? await readFile(OUTPUT,job.base_path)
+   : (await originalAttachment({
+    url:clickUpAssetUrl(original.url||original.download_url),is_image:true,
+   },fetcher)).bytes;
+  const baseMime=base && mimeOf(base);
   const reference=job.reference_mime?await readFile(REFERENCES,job.task_id+'/'+job.id):null;
-  if (!base || mimeOf(base)!=='image/png' || (job.reference_mime && (!reference || mimeOf(reference)!==job.reference_mime))) throw Error('DESIGN_FILE_UNAVAILABLE');
+  if (!base || !baseMime || base.length>20*1024*1024 || (job.reference_mime && (!reference || mimeOf(reference)!==job.reference_mime))) throw Error('DESIGN_FILE_UNAVAILABLE');
   if (!aiKey) throw Error('OPENAI_PAUSED');
   const reserved=await rpc('reserve',{id:job.id,lease:job.lease});
   if (!reserved.ok) throw Error(reserved.error);
@@ -137,7 +146,7 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
     'One flat 55:40 artwork sheet, black solid silhouette on pure white. Keep the topper connected for tracing and no stick unless requested. No shadows or mockups.',
     'Admin edit instruction:',job.note].join('\n')};
   for (const [name,value] of Object.entries(args)) form.set(name,value);
-  form.append('image[]',new Blob([base],{type:'image/png'}),'current.png');
+  form.append('image[]',new Blob([base],{type:baseMime}),'current.'+baseMime.split('/')[1]);
   if (reference) form.append('image[]',new Blob([reference],{type:job.reference_mime}),'reference.'+job.reference_mime.split('/')[1]);
   let result:Response;
   try {
@@ -181,8 +190,8 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
   const target=list.statuses?.find((row:Data)=>String(row.status).trim().toLowerCase()===PRINTING)?.status;
   if (!target) throw Error('CLICKUP_UNAVAILABLE');
   const filename='Acrylic_AI_'+job.task_id+'_approved_'+(job.base_id||'v1')+'.png';
-  const attachmentFor=(current:Data)=>current.attachments?.find((a:Data)=>job.base_id?
-   (a.title||a.name)===filename:String(a.id)===job.original_attachment);
+  const attachmentFor=(current:Data)=>current.attachments?.find((a:Data)=>!a.deleted&&!a.is_deleted&&(job.base_id?
+   (a.title||a.name)===filename:String(a.id)===job.original_attachment));
   let attachment=attachmentFor(task);
   if (!attachment && job.base_id) {
    if (job.receipt.upload_started) throw Error('UPLOAD_UNCONFIRMED');
@@ -196,8 +205,8 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
    task=await liveTask(token,job.task_id);
    attachment=attachmentFor(task);
   }
-  const imageUrl=attachment?.url || attachment?.download_url;
-  if (!attachment?.id || !/^https:\/\//.test(imageUrl||'')) throw Error('ATTACHMENT_MISSING');
+  const imageUrl=clickUpAssetUrl(attachment?.url || attachment?.download_url);
+  if (!attachment?.id || !imageUrl) throw Error('ATTACHMENT_MISSING');
   let comment=await findComment(token,job.task_id,stamp);
   if (!comment) {
    if (job.receipt.comment_started) throw Error('COMMENT_UNCONFIRMED');
@@ -215,7 +224,7 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
    task=await liveTask(token,job.task_id);
   }
   if (statusOf(task)!==PRINTING || !attachmentFor(task)) throw Error('TASK_CHANGED');
-  const image={id:String(attachment.id),url:imageUrl,title:attachment.title||filename,type:'image/png'};
+  const image={id:String(attachment.id),url:imageUrl,title:attachment.title||attachment.name||filename,type:attachment.mimetype||attachment.mime_type||'image/png',thumbnail_large:clickUpAssetUrl(attachment.thumbnail_large)};
   await db('rpc/icetak_project_clickup_work',{p_task:task,p_observed_at:new Date().toISOString()});
   await db('rpc/ingest_clickup_event',{p_event:{
     event_key:'icetak-acrylic-approval:'+job.id,task_id:job.task_id,task_name:task.name,list_id:'18375902',
@@ -271,32 +280,39 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
    const reader=new Response(new Blob(parts),{headers:{'content-type':type}});
    const form=multipart?await reader.formData():null;
    const body:Data=form?Object.fromEntries(form):await reader.json();
-   if (body.action==='list') return reply(await rpc('list'));
+   if (body.action==='list') {
+    const list=await rpc('list');
+    return reply({...list,items:list.items.flatMap((item:Data)=>{
+     const original_url=clickUpAssetUrl(item.original_url);
+     return original_url?[{...item,original_url,image_url:clickUpAssetUrl(item.image_url)||original_url}]:[];
+    })});
+   }
    const task_id=String(body.task_id||'');
    if (!TASK.test(task_id)) return reply({ok:false,error:'Task tidak sah.'},400);
    if (body.action==='retry') {
     if (!UUID.test(body.id||'')) return reply({ok:false,error:'Permintaan tidak sah.'},400);
     return reply(await rpc('retry',{id:body.id,task_id}));
    }
-   const detail=await rpc('detail',{task_id});
    if (body.action==='detail') {
-    const task=await liveTask(await setting('clickup_designer_api_token'),task_id);
+    const detail=await rpc('detail',{task_id});
     const versions=[{id:null,note:null,created_at:null},...detail.versions];
     const requested=body.version_id==='original'?null:body.version_id||detail.selected;
     const selected=versions.find(item=>item.id===requested);
     if (!selected) return reply({ok:false,error:MESSAGE.VERSION_CHANGED},409);
-    if (!REVIEW_STAGES.includes(statusOf(task))) throw Error('TASK_CHANGED');
-    if (!task.attachments?.some((a:Data)=>String(a.id)===detail.original_attachment)) throw Error('ATTACHMENT_MISSING');
+    const original=clickUpAssetUrl(detail.original_url);
+    if (!original) throw Error('ATTACHMENT_MISSING');
+    const image=selected.id?await sign(revisionPath(task_id,selected.id)):clickUpAssetUrl(detail.image_url)||original;
     return reply({ok:true,versions,selected:detail.selected,viewed:selected.id,
-     updated_at:String(task.date_updated),action:detail.action,
-     image_url:await sign(selected.id?revisionPath(task_id,selected.id):detail.original_path)});
+     updated_at:detail.updated_at,source_attachment_id:detail.original_attachment,action:detail.action,
+     image_url:image,original_url:selected.id?image:original});
    }
    const operation=body.action;
    const id=body.id,base_id=body.base_id||null;
    const note=typeof body.note==='string'?body.note.trim():'';
    const expected_task_updated=String(body.updated_at||'');
+   const source_attachment_id=String(body.source_attachment_id||'');
    if (!['approve','edit'].includes(operation) || !UUID.test(id||'') || (base_id&&!UUID.test(base_id)) ||
-      !/^\d{10,16}$/.test(expected_task_updated) || note.length>3000 || (operation==='edit'&&!note)) {
+      !/^\d{10,16}$/.test(expected_task_updated) || !source_attachment_id || source_attachment_id.length>200 || note.length>3000 || (operation==='edit'&&!note)) {
     return reply({ok:false,error:'Semak versi dan arahan sebelum hantar.'},400);
    }
    if (operation==='edit') {
@@ -312,7 +328,7 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
     if (!reference_mime || reference.type!==reference_mime) throw Error('INVALID_REFERENCE');
     await putFile(REFERENCES,task_id+'/'+id,bytes,reference_mime);
    }
-   return reply(await rpc('submit',{task_id,id,base_id,actor,operation,note,expected_task_updated,reference_mime}),202);
+   return reply(await rpc('submit',{task_id,id,base_id,actor,operation,note,expected_task_updated,reference_mime,source_attachment_id}),202);
   } catch (error) {
    const code=error instanceof Error?error.message:'FAILED';
    return reply({ok:false,error:MESSAGE[code]||'Sambungan semakan AI terganggu. Cuba semula.',code},Object.hasOwn(MESSAGE,code)?409:503);
