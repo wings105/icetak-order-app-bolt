@@ -264,7 +264,16 @@ export async function handle(req:Request):Promise<Response>{
   try{return reply({content:[{type:'text',text:JSON.stringify(await tool(p,input.name,input.arguments||{}))}]});}catch(e){return reply({isError:true,content:[{type:'text',text:e instanceof Error?e.message:'TOOL_FAILED'}]});}
  }
  if(rpc.method==='events/list'){requireScope(p,'events:subscribe');return reply({events:[eventDefinition,roiEventDefinition]});}
- if(rpc.method==='events/subscribe')return reply(await subscribe(p,input));
+ if(rpc.method==='events/subscribe'){
+  try{return reply(await subscribe(p,input));}
+  catch(e){
+   const permitted=['UNKNOWN_EVENT','INSUFFICIENT_SCOPE','ROI_REQUIRES_OAUTH_CONSENT','INVALID_ARGUMENTS','UNKNOWN_ARGUMENT','MISSING_ARGUMENT','INVALID_ARGUMENT','ROI_WRONG_LIST','INVALID_CALLBACK','INVALID_SIGNING_SECRET','CALLBACK_VERIFICATION_FAILED','INVALID_TTL','INVALID_CURSOR'];
+   const msg=e instanceof Error?e.message:'';
+   const reason=permitted.includes(msg)?msg:e instanceof UpstreamFailure?'upstream_failure':e instanceof SyntaxError?'invalid_verification_response':e instanceof DOMException?'callback_or_secret_error':'other';
+   console.warn(JSON.stringify({event:'icetak_mcp_subscription_rejected',event_type:input.name===ROI_EVENT?'roi':input.name===EVENT?'autobrief':'other',reason,upstream_status:e instanceof UpstreamFailure?e.upstream_status:undefined}));
+   throw e;
+  }
+ }
  if(rpc.method==='events/unsubscribe'){
  const order=matchEventSubscription(p,input);
  const url=String(input.delivery?.url||'');const id='sub_'+(await sha(p.owner_id+'|'+p.client_id+'|'+url+'|'+order)).slice(0,40);
