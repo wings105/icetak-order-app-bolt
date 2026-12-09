@@ -210,7 +210,8 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
   let comment=await findComment(token,job.task_id,stamp);
   if (!comment) {
    if (job.receipt.comment_started) throw Error('COMMENT_UNCONFIRMED');
-   const text=['Design Acrylic diluluskan oleh '+job.actor+'.',job.note?'#NOTA\n'+job.note:null,'Fail diluluskan: '+imageUrl,stamp].filter(Boolean).join('\n\n');
+   const note=job.note.replace(/(^|\s)#nota(?=\s|$)/giu,'$1').trim();
+   const text=[note?'#NOTA\n'+note:'Design Acrylic diluluskan.',stamp].join('\n\n');
    await record({comment_started:true});
    await clickup(token,path+'/comment',{comment_text:text,notify_all:false});
    comment=await findComment(token,job.task_id,stamp);
