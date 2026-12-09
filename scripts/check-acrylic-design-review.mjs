@@ -10,9 +10,12 @@ Buffer.from('89504e470d0a1a0a','hex').copy(bytes);
 bytes.writeUInt32BE(1760,16);bytes.writeUInt32BE(1280,20);
 const storage=new Map([['acrylic-ai-output/'+path,bytes]]);
 const original={id:'original-file',title:'Acrylic_AI_'+taskId+'.png',url:'https://attachments.clickup.com/original.png'};
+const thumbnail='https://t123.p.clickup-attachments.com/large.png';
+const manual={id:'manual-file',title:'manual.jpg',url:'https://attachments.clickup.com/manual.jpg',mimetype:'image/jpeg'};
+const jpg=Buffer.alloc(48);Buffer.from('ffd8ff','hex').copy(jpg);
 const state={openAI:true,approver:true,task:{id:taskId,name:'QA Acrylic',status:{status:'acrylic'},list:{id:'18375902'},
- date_updated:updated,attachments:[original]}, detail:{original_attachment:original.id,original_path:path,versions:[],selected:null,action:null},
- job:null,requests:[],edits:[],comments:[],uploads:0,releases:0,projection:[],records:[],loseStatusResponse:false};
+ date_updated:updated,attachments:[original]}, detail:{original_attachment:original.id,original_path:path,versions:[],selected:null,action:null,updated_at:updated,image_url:thumbnail,original_url:original.url},
+ job:null,requests:[],edits:[],comments:[],uploads:0,releases:0,projection:[],records:[],loseStatusResponse:false,providerReads:0,signs:0};
 const json=(value,status=200)=>Response.json(value,{status});
 const fetcher=async (target,init={})=>{
  const u=new URL(target), method=init.method||'GET';
@@ -24,7 +27,7 @@ const fetcher=async (target,init={})=>{
   if(u.pathname.endsWith('/private_runtime_settings'))return json([{setting_value:u.search.includes('order_brief_worker_token')?'worker-qa':'clickup-qa'}]);
   if(u.pathname.endsWith('/icetak_openai_access'))return json({allowed:state.openAI});
   if(u.pathname.endsWith('/icetak_acrylic_design_review')) {
-   if(body.p_action==='list')return json({ok:true,items:[{task_id:taskId}],edit_enabled:state.openAI});
+   if(body.p_action==='list')return json({ok:true,items:[{task_id:taskId,image_url:thumbnail,original_url:original.url},{task_id:'manual',image_url:'https://unrelated.example/large',original_url:manual.url},{task_id:'invalid',original_url:'https://unrelated.example/design'}],edit_enabled:state.openAI});
    if(body.p_action==='detail')return json(state.detail);
    if(body.p_action==='submit'){state.requests.push(body.p_data);return json({ok:true,state:'queued'});}
    if(body.p_action==='retry')return json({ok:true,state:'queued'});
@@ -32,7 +35,7 @@ const fetcher=async (target,init={})=>{
    if(body.p_action==='state'){state.records.push(body.p_data);return json({ok:true});}
    if(body.p_action==='reserve')return json(state.openAI?{ok:true,model:'qa-image'}:{ok:false,error:'OPENAI_PAUSED'});
   }
-  if(u.pathname.includes('/storage/v1/object/sign/'))return json({signedURL:u.pathname.replace('/storage/v1','')+'?token=qa'});
+  if(u.pathname.includes('/storage/v1/object/sign/')){state.signs++;return json({signedURL:u.pathname.replace('/storage/v1','')+'?token=qa'});}
   if(u.pathname.includes('/storage/v1/object/')){
    const key=u.pathname.split('/storage/v1/object/')[1];
    if(method==='POST'){
@@ -50,7 +53,9 @@ const fetcher=async (target,init={})=>{
   state.edits.push({files:body.getAll('image[]'),prompt:body.get('prompt')});
   return json({data:[{b64_json:bytes.toString('base64')}]});
  }
+ if(target===manual.url)return new Response(jpg);
  if(u.hostname==='api.clickup.com'){
+  if(method==='GET')state.providerReads++;
   if(u.pathname.endsWith('/list/18375902'))return json({statuses:[{status:'cake topper - printing'}]});
   if(u.pathname.endsWith('/attachment')){
    state.uploads++;
@@ -83,9 +88,16 @@ assert.equal((await call({action:'list'},{admin:false})).status,403);
 state.approver=false;
 assert.equal((await call({action:'list'})).status,403);
 state.approver=true;
-assert.equal((await call({action:'list'})).data.items.length,1);
-assert.match((await call({action:'detail',task_id:taskId})).data.image_url,/\?token=qa$/);
-const asInput={task_id:taskId,id,base_id:null,updated_at:updated,note:'Rapatkan nama'};
+const all=(await call({action:'list'})).data.items;
+assert.equal(all.length,2);
+assert.equal(all[1].image_url,manual.url);
+const v1=(await call({action:'detail',task_id:taskId})).data;
+assert.equal(v1.image_url,thumbnail);
+assert.equal(v1.original_url,original.url);
+assert.equal(v1.source_attachment_id,original.id);
+assert.equal(state.signs,0);
+assert.equal(state.providerReads,0);
+const asInput={task_id:taskId,id,base_id:null,source_attachment_id:original.id,updated_at:updated,note:'Rapatkan nama'};
 state.openAI=false;
 assert.equal((await call({action:'edit',...asInput})).data.code,'OPENAI_PAUSED');
 state.openAI=true;
@@ -120,8 +132,15 @@ assert.equal(state.releases,0);
 
 state.detail.versions=[{id:version2,note:'Rapatkan nama'}];state.detail.selected=version2;
 assert.equal((await call({action:'detail',task_id:taskId,version_id:'original'})).data.viewed,null);
-assert.equal((await call({action:'detail',task_id:taskId})).data.viewed,version2);
-const approve={action:'approve',task_id:taskId,id,base_id:version2,updated_at:updated,note:'Potong dua unit'};
+const edited=(await call({action:'detail',task_id:taskId})).data;
+assert.equal(edited.viewed,version2);
+assert.match(edited.image_url,/\?token=qa$/);
+assert.equal(state.signs,1);
+state.task.attachments.push(manual);
+assert.equal((await run('edit',{base_path:null,original_attachment:manual.id,reference_mime:null,
+ id:'cccc0000-1111-4222-8333-444444444444'})).state,'succeeded');
+assert.equal(state.edits.at(-1).files[0].type,'image/jpeg');
+const approve={action:'approve',task_id:taskId,id,base_id:version2,source_attachment_id:original.id,updated_at:updated,note:'Potong dua unit'};
 assert.equal((await call(approve)).status,202);
 const approvedPath='review/'+taskId+'/'+version2+'.png';
 state.loseStatusResponse=true;
