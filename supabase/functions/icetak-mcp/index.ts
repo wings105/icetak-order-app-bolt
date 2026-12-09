@@ -2,7 +2,7 @@ import {sendOrderImage} from './order-image.ts';
 import {createConsent,checkConsent,consentCookie,CONSENT_REVISION} from './consent.ts';
 import {request as httpsRequest} from 'node:https';
 import {lookup as dnsLookup} from 'node:dns';
-import {VERSION,ORIGIN,SCOPES,IMAGE_SCOPE,SUPPORTED_SCOPES,EVENT,tools,eventDefinition,sha,random,exactReference,exactId,redirectAllowed,callbackAllowed,publicAddress,signedHeaders,validateObject} from './protocol.ts';
+import {VERSION,ORIGIN,SCOPES,IMAGE_SCOPE,SUPPORTED_SCOPES,EVENT,ROI_SCOPE,ROI_EVENT,ROI_LIST_ID,ROI_MATCH_REFERENCE,tools,eventDefinition,roiEventDefinition,sha,random,exactReference,exactId,redirectAllowed,callbackAllowed,publicAddress,signedHeaders,validateObject} from './protocol.ts';
 type Obj=Record<string,any>;
 const BASE=Deno.env.get('SUPABASE_URL')||'',KEY=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')||'';
 const encoder=new TextEncoder();
@@ -47,14 +47,14 @@ async function authorize(req:Request,url:URL,ctx:FailureContext){
  ctx.stage='consent_form';
  const form=req.method==='POST'?await req.formData():null;
  const q=form?new URLSearchParams(Array.from(form.entries()).map(([k,v])=>[k,String(v)])):url.searchParams;
- const client_id=q.get('client_id')||'',redirect_uri=q.get('redirect_uri')||'',challenge=q.get('code_challenge')||'',scope=q.get('scope')||SUPPORTED_SCOPES.join(' '),state=q.get('state')||'';
+ const client_id=q.get('client_id')||'',redirect_uri=q.get('redirect_uri')||'',challenge=q.get('code_challenge')||'',scope=q.get('scope')||[...SCOPES,IMAGE_SCOPE].join(' '),state=q.get('state')||'';
  ctx.stage='client_lookup';
  const c=(await db('icetak_mcp_clients?client_id=eq.'+encodeURIComponent(client_id)+'&select=redirect_uris&limit=1',undefined,'GET','return=representation',5000))[0];
  if(!c||!redirectAllowed(redirect_uri)||!c.redirect_uris.includes(redirect_uri)||q.get('response_type')!=='code'||q.get('code_challenge_method')!=='S256'||!/^[-_A-Za-z0-9]{43}$/.test(challenge)||state.length>2048||scope.split(' ').some(s=>!SUPPORTED_SCOPES.includes(s))||q.get('resource')&&q.get('resource')!==ORIGIN+'/mcp')return json({error:'invalid_request'},400);
  if(req.method==='GET'){
  const csrf=await createConsent(q,KEY);
  const hidden=['client_id','redirect_uri','code_challenge','code_challenge_method','response_type','state','scope','resource'].map(k=>`<input type="hidden" name="${k}" value="${esc(q.get(k)||'')}">`).join('');
- return new Response(`<!doctype html><html lang="ms"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sambung iCetak MCP</title><body style="font:17px system-ui;max-width:480px;margin:64px auto;padding:24px"><h1>Sambung iCetak ke ChatGPT</h1><p>Akses owner: baca AutoBrief/order, pantau satu order yang dipilih dan tambah komen semakan di ClickUp.</p><p>${scope.split(' ').includes(IMAGE_SCOPE)?'Kebenaran tambahan: hantar lampiran gambar order melalui WhatsApp apabila anda memintanya.':'Penghantaran gambar memerlukan kebenaran tambahan.'}</p><form method="post" action="/authorize">${hidden}<input type="hidden" name="_csrf" value="${csrf}"><p><label>Email owner<br><input name="email" type="email" required autocomplete="username" style="width:95%;padding:12px"></label></p><p><label>Kata laluan iCetak<br><input name="password" type="password" required autocomplete="current-password" style="width:95%;padding:12px"></label></p><button style="padding:12px 20px">Log masuk &amp; benarkan sambungan</button></form></body></html>`,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com https://chat.openai.com; frame-ancestors 'none'; base-uri 'none'",'referrer-policy':'no-referrer','x-content-type-options':'nosniff','set-cookie':consentCookie(csrf)}});
+ return new Response(`<!doctype html><html lang="ms"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sambung iCetak MCP</title><body style="font:17px system-ui;max-width:480px;margin:64px auto;padding:24px"><h1>Sambung iCetak ke ChatGPT</h1><p>Akses owner: baca AutoBrief/order, pantau satu order yang dipilih dan tambah komen semakan di ClickUp.</p><p>${scope.split(' ').includes(IMAGE_SCOPE)?'Kebenaran tambahan: hantar lampiran gambar order melalui WhatsApp apabila anda memintanya.':'Penghantaran gambar memerlukan kebenaran tambahan.'}</p>${scope.split(' ').includes(ROI_SCOPE)?'<p>Kebenaran tambahan: terima ID tugas apabila Mention Roi dicetuskan pada senarai ORDER iCetak.</p>':''}<form method="post" action="/authorize">${hidden}<input type="hidden" name="_csrf" value="${csrf}"><p><label>Email owner<br><input name="email" type="email" required autocomplete="username" style="width:95%;padding:12px"></label></p><p><label>Kata laluan iCetak<br><input name="password" type="password" required autocomplete="current-password" style="width:95%;padding:12px"></label></p><button style="padding:12px 20px">Log masuk &amp; benarkan sambungan</button></form></body></html>`,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com https://chat.openai.com; frame-ancestors 'none'; base-uri 'none'",'referrer-policy':'no-referrer','x-content-type-options':'nosniff','set-cookie':consentCookie(csrf)}});
  }
  const origin=req.headers.get('origin');
  if(origin&&origin!=='null'&&origin!==ORIGIN)return json({error:'invalid_origin'},403);
@@ -114,10 +114,23 @@ export async function callbackPost(url:string,headers:Record<string,string>,body
  });r.on('timeout',()=>r.destroy(Error('CALLBACK_TIMEOUT')));r.on('error',reject);r.end(body);
  });
 }
-async function subscribe(p:Obj,input:Obj){
+export function matchEventSubscription(p:Obj,input:Obj){
  requireScope(p,'events:subscribe');
- if(input.name!==EVENT)throw Error('UNKNOWN_EVENT');validateObject(input.arguments,eventDefinition.inputSchema);
- const order=exactReference(input.arguments.order_reference),delivery=input.delivery;
+ if(input.name===EVENT){
+  validateObject(input.arguments,eventDefinition.inputSchema);
+  return exactReference(input.arguments.order_reference);
+ }
+ if(input.name===ROI_EVENT){
+  requireScope(p,ROI_SCOPE);
+  if(p.client_id==='owner-admin-session')throw Error('ROI_REQUIRES_OAUTH_CONSENT');
+  validateObject(input.arguments,roiEventDefinition.inputSchema);
+  if(input.arguments.list_id!==ROI_LIST_ID)throw Error('ROI_WRONG_LIST');
+  return ROI_MATCH_REFERENCE;
+ }
+ throw Error('UNKNOWN_EVENT');
+}
+async function subscribe(p:Obj,input:Obj){
+ const order=matchEventSubscription(p,input),delivery=input.delivery;
  if(!delivery||delivery.mode!=='webhook'||typeof delivery.url!=='string'||!callbackAllowed(delivery.url))throw Error('INVALID_CALLBACK');
  const secret=String(delivery.secret||''),id='sub_'+(await sha(p.owner_id+'|'+p.client_id+'|'+delivery.url+'|'+order)).slice(0,40);
  const challenge=random(),body=JSON.stringify({type:'verification',challenge});
@@ -135,7 +148,7 @@ async function clickup(path:string,method='GET',body?:unknown){
 }
 async function comment(p:Obj,a:Obj){
  requireScope(p,'comments:write');const eventId=exactId(a.event_id),taskId=exactId(a.task_id);
- const event=(await db('icetak_mcp_events?id=eq.'+encodeURIComponent(eventId)+'&task_id=eq.'+encodeURIComponent(taskId)+'&select=*&limit=1'))[0];if(!event)throw Error('EVENT_TASK_MISMATCH');
+ const event=(await db('icetak_mcp_events?name=eq.'+encodeURIComponent(EVENT)+'&id=eq.'+encodeURIComponent(eventId)+'&task_id=eq.'+encodeURIComponent(taskId)+'&select=*&limit=1'))[0];if(!event)throw Error('EVENT_TASK_MISMATCH');
  const subs=await db('icetak_mcp_subscriptions?owner_id=eq.'+p.owner_id+'&client_id=eq.'+encodeURIComponent(p.client_id)+'&order_reference=eq.'+encodeURIComponent(event.order_reference)+'&active=eq.true&expires_at=gt.'+encodeURIComponent(new Date().toISOString())+'&select=id');
  if(!subs.length)throw Error('SUBSCRIPTION_REQUIRED');
  const delivered=await db('icetak_mcp_deliveries?event_id=eq.'+eventId+'&state=eq.delivered&subscription_id=in.('+subs.map((s:Obj)=>s.id).join(',')+')&select=event_id&limit=1');if(!delivered.length)throw Error('EVENT_NOT_DELIVERED');
@@ -179,7 +192,11 @@ async function dispatch(){
   try{
    const current=(await db('icetak_mcp_subscriptions?id=eq.'+s.id+'&active=eq.true&expires_at=gt.'+encodeURIComponent(new Date().toISOString())+'&select=id&limit=1'))[0];
    if(!current||!await owner(s.owner_id)){await db('icetak_mcp_deliveries?'+where,{state:'stopped',lease_until:null,last_error:'OWNER_OR_SUBSCRIPTION_INACTIVE'},'PATCH');continue;}
-   const body=JSON.stringify({eventId:e.id,name:e.name,timestamp:e.confirmed_at,data:{task_id:e.task_id,order_reference:e.order_reference,brief_revision:e.brief_revision,confirmed_at:e.confirmed_at},cursor:await db('rpc/icetak_mcp_delivery_cursor',{p_subscription:s.id,p_event:e.id})});
+   if(e.name===ROI_EVENT && (s.order_reference!==ROI_MATCH_REFERENCE || !Number.isFinite(Date.parse(e.confirmed_at)) || Date.now()-Date.parse(e.confirmed_at)>300000 || !await db('rpc/icetak_mcp_roi_delivery_enabled',{}))){
+    await db('icetak_mcp_deliveries?'+where,{state:'stopped',lease_until:null,last_error:'ROI_INACTIVE_OR_EXPIRED'},'PATCH');continue;
+   }
+   const data=e.name===ROI_EVENT?{task_id:e.task_id}:{task_id:e.task_id,order_reference:e.order_reference,brief_revision:e.brief_revision,confirmed_at:e.confirmed_at};
+   const body=JSON.stringify({eventId:e.id,name:e.name,timestamp:e.confirmed_at,data,cursor:await db('rpc/icetak_mcp_delivery_cursor',{p_subscription:s.id,p_event:e.id})});
    const headers=await signedHeaders(s.signing_secret,e.id,body,s.id);
    if(s.previous_signing_secret&&Date.parse(s.rotation_until)>Date.now()){const old=await signedHeaders(s.previous_signing_secret,e.id,body,s.id,Number(headers['webhook-timestamp'])*1000);headers['webhook-signature']+=' '+old['webhook-signature'];}
    const r=await callbackPost(s.callback_url,headers,body);status=r.status;
@@ -237,10 +254,10 @@ export async function handle(req:Request):Promise<Response>{
  if(rpc.method==='tools/call'){
   try{return reply({content:[{type:'text',text:JSON.stringify(await tool(p,input.name,input.arguments||{}))}]});}catch(e){return reply({isError:true,content:[{type:'text',text:e instanceof Error?e.message:'TOOL_FAILED'}]});}
  }
- if(rpc.method==='events/list'){requireScope(p,'events:subscribe');return reply({events:[eventDefinition]});}
+ if(rpc.method==='events/list'){requireScope(p,'events:subscribe');return reply({events:[eventDefinition,...(p.client_id!=='owner-admin-session'&&String(p.scope).split(' ').includes(ROI_SCOPE)?[roiEventDefinition]:[])]});}
  if(rpc.method==='events/subscribe')return reply(await subscribe(p,input));
  if(rpc.method==='events/unsubscribe'){
- requireScope(p,'events:subscribe');if(input.name!==EVENT)throw Error('UNKNOWN_EVENT');const order=exactReference(input.arguments?.order_reference);
+ const order=matchEventSubscription(p,input);
  const url=String(input.delivery?.url||'');const id='sub_'+(await sha(p.owner_id+'|'+p.client_id+'|'+url+'|'+order)).slice(0,40);
  await db('icetak_mcp_subscriptions?id=eq.'+id+'&owner_id=eq.'+p.owner_id+'&client_id=eq.'+encodeURIComponent(p.client_id),{active:false},'PATCH');return reply({});
  }
