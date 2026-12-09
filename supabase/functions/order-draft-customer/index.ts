@@ -242,6 +242,44 @@ Deno.serve(async (request) => {
 
     const draft = await load(token);
     if (draft.status === 'rejected') return out({ ok: false, error: 'Quotation ini telah dibatalkan. Sila hubungi iCetak untuk bantuan.' }, 409);
+    if (body.action === 'edit_acrylic_variant') {
+      if (!Number.isInteger(body.expected_version) || (body.size != null && typeof body.size !== 'string')
+        || (body.colour != null && typeof body.colour !== 'string')) {
+        return out({ ok: false, error: 'acrylic_variant_edit_invalid' }, 400);
+      }
+      const edited = await db.rpc('icetak_customer_edit_acrylic_variant', {
+        p_customer_token: token, p_expected_version: body.expected_version,
+        p_size: body.size == null ? null : body.size, p_colour: body.colour == null ? null : body.colour,
+      });
+      if (edited.error) {
+        const code = errorMessage(edited.error);
+        if (['quote_changed','acrylic_variant_edit_unavailable','acrylic_variant_edit_invalid','acrylic_variant_stock_unavailable'].includes(code)) {
+          return out({ ok: false, error: code }, 409);
+        }
+        throw edited.error;
+      }
+      if (body.size == null && body.colour == null) return out({ ok: true, edit: edited.data });
+      return out({ ok: true, edit: edited.data, draft: publicDraft(await load(token)) });
+    }
+    if (body.action === 'edit_edible_variant') {
+      if (!Number.isInteger(body.expected_version) || (body.size != null && typeof body.size !== 'string')
+        || (body.shape != null && typeof body.shape !== 'string')) {
+        return out({ ok: false, error: 'edible_variant_edit_invalid' }, 400);
+      }
+      const edited = await db.rpc('icetak_customer_edit_edible_variant', {
+        p_customer_token: token, p_expected_version: body.expected_version,
+        p_size: body.size == null ? null : body.size, p_shape: body.shape == null ? null : body.shape,
+      });
+      if (edited.error) {
+        const code = errorMessage(edited.error);
+        if (['quote_changed','edible_variant_edit_unavailable','edible_variant_edit_invalid'].includes(code)) {
+          return out({ ok: false, error: code }, 409);
+        }
+        throw edited.error;
+      }
+      if (body.size == null && body.shape == null) return out({ ok: true, edit: edited.data });
+      return out({ ok: true, edit: edited.data, draft: publicDraft(await load(token)) });
+    }
     if (body.action === 'edit_edible_size') {
       if (!Number.isInteger(body.expected_version) || (body.size != null && typeof body.size !== 'string')) {
         return out({ ok: false, error: 'edible_size_edit_invalid' }, 400);
@@ -306,7 +344,10 @@ Deno.serve(async (request) => {
         p_expected_version: Number.isInteger(Number(body.expected_version)) ? Number(body.expected_version) : null,
         p_actor: 'customer-link',
       });
-      if (confirmation.error) throw confirmation.error;
+      if (confirmation.error) {
+        if(errorMessage(confirmation.error)==='acrylic_variant_stock_unavailable') return out({ok:false,error:'acrylic_variant_stock_unavailable'},409);
+        throw confirmation.error;
+      }
       let payment = confirmation.data?.payment || null;
       // Backward-compatible fallback while a database migration is rolling out.
       if (confirmation.data?.payment_required && !payment) {
