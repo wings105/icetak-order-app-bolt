@@ -33,7 +33,7 @@ CREATE FUNCTION roi_event_fixture.dispatch() RETURNS int LANGUAGE sql AS 'INSERT
 """
 checks = r"""CREATE FUNCTION roi_event_fixture.stage(t text,tag jsonb default '"ee4abff1-afd9-4657-b41e-ce9d51e9bca9"'::jsonb,ld text default '18375902')
 RETURNS void LANGUAGE sql AS $f$ INSERT INTO roi_event_fixture.clickup_webhook_events(task_id,history_id,list_id,webhook_id,event_type,event_key,changed_field,custom_field_id,after_value,before_value,received_at,current_status)
- VALUES(t,'stage'||t||right(tag::text,5),ld,'native','taskUpdated','native:stage'||t,'custom_field','01cec4ef-a30b-443d-a43a-9ab09835b78c',tag,'"other"'::jsonb,clock_timestamp(),'design edible image') $f$;
+ VALUES(t,'stage'||t||substr(md5(tag::text),1,5),ld,'native','taskUpdated','native:stage'||t,'custom_field','01cec4ef-a30b-443d-a43a-9ab09835b78c',tag,'"other"'::jsonb,clock_timestamp(),'design edible image') $f$;
 CREATE FUNCTION roi_event_fixture.comment(t text,c text,txt text, usr text default '3877299')
 RETURNS void LANGUAGE sql AS $f$ INSERT INTO roi_event_fixture.clickup_webhook_events(task_id,history_id,list_id,webhook_id,event_type,event_key,changed_field,received_at,current_status,raw_payload)
  VALUES(t,'comment'||c,'18375902','native','taskUpdated','native:comment'||c,'comment',clock_timestamp(),'design edible image',jsonb_build_object('history_items',jsonb_build_array(jsonb_build_object('field','comment','before',null,'after',c,'user',jsonb_build_object('id',usr),'comment',jsonb_build_object('id',c,'user',jsonb_build_object('id',usr),'text_content',txt,'parent',t))))) $f$;
