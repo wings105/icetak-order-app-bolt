@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
+import type {ReactNode} from 'react';
 import WhatsAppShortcuts from './command-center/WhatsAppShortcuts';
 import {clickupRequest} from '../lib/taskDashboard';
 
@@ -6,6 +7,13 @@ type Comment = {id:string;date:string;author:string;text:string};
 type Cursor = {date:string;id:string};
 type CommentPage = {comments:Comment[];next_cursor:Cursor|null;phone?:string|null;comments_unavailable?:boolean};
 const isProductionNote = (comment:Comment) => /(?<![#\p{L}\p{N}_])#nota(?![\p{L}\p{N}_])/iu.test(comment.text);
+
+function autoBriefBody(text:string,taskId:string) {
+ const [marker,...lines]=text.trim().split(/\r?\n/);
+ const prefixes=['[iCetak-AutoBrief:'+taskId,'[iCetak-AutoBrief-Acrylic:'+taskId];
+ const matches=prefixes.some(prefix=>marker===prefix+']'||(marker.startsWith(prefix+':')&&marker.endsWith(']')));
+ return matches?lines.join('\n').trim():'';
+}
 
 function CommentEntry({comment,productionNote=false}:{comment:Comment;productionNote?:boolean}) {
  const legacyApproval=/^Design Acrylic diluluskan oleh [^\r\n]+\./i.test(comment.text);
@@ -23,8 +31,10 @@ function CommentEntry({comment,productionNote=false}:{comment:Comment;production
  </div>;
 }
 
-export default function AcrylicTaskComments({taskId,updatedAt,refresh}:{taskId:string;updatedAt:string;refresh:number}) {
+export default function AcrylicTaskComments({taskId,updatedAt,refresh,children}:{taskId:string;updatedAt:string;refresh:number;children?:ReactNode}) {
+ const showAutoBrief=children!=null;
  const section = useRef<HTMLElement>(null);
+ const artwork = useRef<HTMLDivElement>(null);
  const dialog = useRef<HTMLDialogElement>(null);
  const request = useRef(0);
  const [nearby,setNearby] = useState(false);
@@ -39,6 +49,7 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh}:{taskId:s
   try {
    let next = cursor;
    const seen = new Set<string>();
+   let hasNote=false,hasBrief=false;
    // Search newest-first across ClickUp pages, reusing those pages in the history dialog.
    do {
     if (next) {
@@ -58,17 +69,19 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh}:{taskId:s
     } : result);
     if (result.comments_unavailable) throw Error('Komen ClickUp gagal dimuat.');
     next = result.next_cursor ?? undefined;
-    if (cursor || result.comments.some(isProductionNote)) break;
+    hasNote ||= result.comments.some(isProductionNote);
+    hasBrief ||= showAutoBrief && result.comments.some(comment=>autoBriefBody(comment.text,taskId));
+    if (cursor || (hasNote && (!showAutoBrief || hasBrief))) break;
    } while (next);
   } catch {
    if (sequence === request.current) setError('Komen ClickUp gagal dimuat.');
   } finally {
    if (sequence === request.current) setLoading(false);
   }
- },[taskId]);
+ },[taskId,showAutoBrief]);
 
  useEffect(()=>{
-  const target = section.current;
+  const target = artwork.current ?? section.current;
   if (!target) return;
   if (typeof IntersectionObserver === 'undefined') {setNearby(true);return;}
   const observer = new IntersectionObserver(entries=>{
@@ -89,7 +102,7 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh}:{taskId:s
 
  const note = page?.comments.find(isProductionNote);
  const hasHistory = Boolean(page?.comments.length);
- return <section className="acp-comments" ref={section} aria-label="Komen ClickUp">
+ const comments = <section className="acp-comments" ref={section} aria-label="Komen ClickUp">
   {note && <aside className="acp-production-note" aria-label="NOTA PRODUKSI">
    <strong>NOTA PRODUKSI</strong>
    <CommentEntry comment={note} productionNote/>
@@ -112,4 +125,14 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh}:{taskId:s
    </button></footer>}
   </dialog>
  </section>;
+ if(!showAutoBrief)return comments;
+ const brief=page?.comments.map(comment=>autoBriefBody(comment.text,taskId)).find(Boolean);
+ return <div className="acp-ai-artwork-layout" ref={artwork}>
+  <div>{children}{comments}</div>
+  <aside className="acp-ai-autobrief" aria-label="AutoBrief">
+   <h3>AutoBrief</h3>
+   {brief?<p className="acp-ai-autobrief-text">{brief}</p>:
+    <p role="status">{error?'AutoBrief gagal dimuat.':loading||!page?'Memuatkan AutoBrief…':'Tiada AutoBrief untuk task ini.'}</p>}
+  </aside>
+ </div>;
 }

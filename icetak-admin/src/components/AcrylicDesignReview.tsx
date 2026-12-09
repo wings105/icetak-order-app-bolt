@@ -230,13 +230,14 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
       onClick={()=>{if(version.id===detail.viewed)return;setHistory(version.id??'original');}}>V{index+1}{version.id===detail.selected?' · Terkini':''}</button>)}
     </div>}
     {viewed?.note&&<p className="acp-ai-version-note">{viewed.note}</p>}
+    <AcrylicTaskComments key={task.task_id} taskId={task.task_id} updatedAt={task.updated_at} refresh={commentRefresh}>
     <a className="acp-ai-artwork" href={original} target="_blank" rel="noreferrer" aria-label="Buka design penuh">
      <img src={preview} alt={'Design Acrylic versi '+Math.max(viewedIndex+1,1)} referrerPolicy="no-referrer" onLoad={()=>setReadyImage(preview)} onError={()=>{
       if(preview!==original)setFallbackFor(primaryImage);
       else {setReadyImage('');setError('Gambar gagal dimuat. Tekan Refresh.');}
      }}/>
     </a>
-    <AcrylicTaskComments key={task.task_id} taskId={task.task_id} updatedAt={task.updated_at} refresh={commentRefresh}/>
+    </AcrylicTaskComments>
     {!detail&&!detailError&&<p role="status">Memuatkan versi design…</p>}
     {detail&&<>
     {pending(action)&&<p role="status">{action?.operation==='edit'?'OpenAI sedang siapkan versi baharu…':'Menunggu pengesahan ClickUp untuk masuk printing…'}</p>}
