@@ -94,3 +94,34 @@ The original design is V1. **Minta edit AI** accepts text and an optional PNG, J
 **Lulus & masuk printing** verifies the exact version and current ClickUp task. It posts the approval, includes the optional production note with `#NOTA`, and moves the task to **Cake Topper – Printing**. The worker verifies the final status and associates the approved attachment with the production snapshot. A disrupted release can be resumed with its existing receipt. A generation with an uncertain outcome is never charged again automatically.
 
 Checks use the actual gateway and worker with controlled ClickUp and OpenAI responses, a PostgreSQL queue fixture, and desktop/mobile browser flows. No customer task is edited for testing.
+
+## Fail Cutter
+
+The Acrylic Sedia cut tab has an operator panel in Admin V2 and on the existing Acrylic workstation link. The public display keeps its anonymous read-only queue. The cutter function independently checks the scoped workstation credential or the active admin session with production permission.
+
+The Order System stores the original approved attachment identity, per-copy reservations, scaled vector geometry, SVG versions, operator events and per-task sync records. The minute worker uses the existing order-brief worker credential. It traces one uncached image at a time, rebuilds unlocked drafts after queue or approval changes, and can prioritise a selected set of orders on its own sheets. Failed or stale sources appear in **Perlu Semak**. The trace uses closed pixel-boundary contours, keeps holes, and flags ambiguous topology. Nesting tries four rotations without mirroring and bounds every contour by conservative row envelopes to enforce clearance. Legacy A7 labels require physical dimensions. A **max** dimension uses proportional fit; explicit exact cuts set both axes. An order-specific verified override is tied to its approved attachment.
+
+Download locks the version and retains its exact SVG for repeat downloads. Use **Batal sheet** with a reason to replace a locked sheet before cutting. **Siap Cut** records the operator and allocates a ClickUp update only after all copies in the same approved version are cut. The existing task ClickUp adapter handles writing and verifying the original task. Provider changes are checked before a write, and stale or conflicting tasks remain visible for review. The cutter never creates a ClickUp task.
+
+### Activation
+
+Apply the Order System migration, deploy the `acrylic-cutter` Edge Function with its in-code auth, and ship the frontend together. The worker and write paths are paused until the private runtime configuration is enabled. After a dry import of an SVG from this implementation, record the verified material and machine profile in the existing private runtime settings under `acrylic_cutter_config`. Example profile values below are for a test fixture:
+
+```json
+{
+  "enabled": false,
+  "profiles": {
+    "Gold": {
+      "default_thickness_mm": 2,
+      "thicknesses": {
+        "2": { "margin_mm": 1, "clearance_mm": 1 }
+      }
+    }
+  },
+  "orders": {}
+}
+```
+
+Optional per-task overrides under `orders` can specify `attachment_id`, `thickness_mm`, `size` with width/height in mm and mode `exact` or `fit`, and `multipart` for explicitly approved separate parts. A legacy approval without a matching historical transition can be confirmed by an owner against the exact current ClickUp revision using `approval_revision` and `attachment_id`. Keep that confirmation private. A paused flag stops plan and sync claims and operator mutations. Preserve locked files and completion records for rollback and reconciliation.
+
+Run `node --experimental-strip-types scripts/check-acrylic-cutter.mjs` for dimension, contour, SVG and authorization regressions. The machine import should verify A4 landscape, red cut paths, exact measurements for the test artwork, holes, and the absence of guide lines.

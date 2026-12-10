@@ -159,7 +159,7 @@ export function createTaskClickUpHandler({url,key,fetcher=fetch,trustedActor}:{u
    if(direct&&directFile){
     const multipart=new FormData();multipart.set('attachment',new File([await directFile.arrayBuffer()],direct.name,{type:direct.mime}));
     step='attachment';await patch(actionId,{step});dispatched=true;attachment=await provider(token,'task/'+encodeURIComponent(b.task_id)+'/attachment',multipart);
-    if(!attachment.id||!attachment.url||!/^https:\/\//.test(attachment.url))throw Error('PROVIDER_UNCERTAIN');
+    if(!attachment?.id||!attachment.url||!/^https:\/\//.test(attachment.url))throw Error('PROVIDER_UNCERTAIN');
     await patch(actionId,{step:'attachment_saved',result:{attachment:{id:attachment.id,url:attachment.url}}});
    }else if(b.file_id){
     const files=await db('task_workspace_files?id=eq.'+b.file_id+'&task_id=eq.'+encodeURIComponent(b.task_id)+'&limit=1');const file=files[0];if(!file)throw Error('INVALID_TASK_FILE');
@@ -167,7 +167,7 @@ export function createTaskClickUpHandler({url,key,fetcher=fetch,trustedActor}:{u
     const bytes=await original.arrayBuffer();if(!bytes.byteLength||bytes.byteLength>15728640)throw Error('INVALID_TASK_FILE');
     const multipart=new FormData();multipart.set('attachment',new File([bytes],file.name,{type:file.mime}));
     step='attachment';await patch(actionId,{step});dispatched=true;attachment=await provider(token,'task/'+encodeURIComponent(b.task_id)+'/attachment',multipart);
-    if(!attachment.id||!attachment.url||!/^https:\/\//.test(attachment.url))throw Error('PROVIDER_UNCERTAIN');
+    if(!attachment?.id||!attachment.url||!/^https:\/\//.test(attachment.url))throw Error('PROVIDER_UNCERTAIN');
     await patch(actionId,{step:'attachment_saved',result:{attachment:{id:attachment.id,url:attachment.url}}});
    }
    const marker='[iCetak:'+actionId+']',text=[b.comment.trim(),attachment?'Fail design: '+attachment.url:'',marker].filter(Boolean).join('\n\n');
