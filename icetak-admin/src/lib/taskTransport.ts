@@ -18,3 +18,22 @@ export async function taskInvoke(name:'task-workspace'|'task-clickup',body:Recor
   return {data:null,error:{context:Response.json({error:mutation?'Perubahan belum dapat disahkan. Tekan Semak perubahan sebelum cuba lagi.':'Sambungan Task Workspace terganggu. Cuba semula.',...(mutation?{uncertain:true,request_id:body instanceof FormData?'':body.request_id}:{})})}};
  }
 }
+
+export async function acrylicCutterInvoke(body:Record<string,unknown>) {
+ const base=import.meta.env.VITE_SUPABASE_URL||'https://buivecgahhmrhlmfujgt.supabase.co';
+ let token=stationToken.startsWith('ap_')?stationToken:'';
+ if(!token) {
+  const {supabase}=await import('./supabase');
+  const {data}=await supabase.auth.getSession();
+  token=data.session?.access_token||'';
+ }
+ if(!token)return null;
+ const response=await fetch(base+'/functions/v1/acrylic-cutter',{
+  method:'POST',credentials:'omit',cache:'no-store',
+  headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+  body:JSON.stringify(body),signal:AbortSignal.timeout(25000),
+ });
+ const data=await response.json();
+ if(!response.ok||!data.ok)throw Error(data.error||'Fail Cutter gagal dimuat.');
+ return data;
+}

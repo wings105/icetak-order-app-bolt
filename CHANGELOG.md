@@ -1,3 +1,7 @@
+# 2026-12-10 — Acrylic Fail Cutter
+
+- [VERIFIED] Sedia cut previews and downloads versioned acrylic sheets. Controlled desktop/mobile, PostgreSQL and ClickUp adapter tests covered locked files, split quantities and retry for the affected task only. The three approved reference JPGs traced into one A4 sheet at the specified test dimensions. Machine import and production activation are pending. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).
+
 # 2026-12-10 — Manual artwork in Acrylic AI review
 
 - [VERIFIED] Semak AI accepts pasted Photoshop artwork with an optional ClickUp comment. After the task attachment is verified, the preview displays the upload and the operator can send it for customer review or approve it for printing. Worker and rendered desktop/mobile checks covered pending uploads, the exact new attachment, and explicit review sending. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).
