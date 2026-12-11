@@ -485,7 +485,7 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    brief.confirmed=true;
    brief.confirmed_at=new Date().toISOString();
   }
-  brief.review_route=await syncReviewNotice(d.clickup,token,id,route.initial_status,reviewRoute,
+  if(result.review_requested===true)brief.review_route=await syncReviewNotice(d.clickup,token,id,route.initial_status,reviewRoute,
    previous.review_route?.owned?previous.review_route.option_id:null);
   state=status==="BRIEF_READY"?"completed":"review";
  } catch(e) {

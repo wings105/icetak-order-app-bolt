@@ -1,9 +1,14 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
-import { originalAttachment, reviewField, REVIEW_FIELD, taskAttachments } from '../task-clickup/panel.ts';
+import { originalAttachment, panelFields, reviewField, REVIEW_FIELD, taskAttachments } from '../task-clickup/panel.ts';
 import { reviewNotice, reviewPhone } from '../_shared/review-route.ts';
 import { hasReviewRequired } from '../clickup-order-brief/lifecycle.ts';
-import { reviewDecision, verifiedPreview } from './decision.ts';
+import { verifiedPreview } from './decision.ts';
+import { batchReviews, classify, cutoffFor, exactDecision, naturalDecision, responseBatch, reviewCopy } from './conversation.ts';
+import type { Review, Result } from './conversation.ts';
+import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
+
+installOpenAiTelemetry('clickup-order-brief');
 
 const base = Deno.env.get('SUPABASE_URL') || '';
 const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
@@ -15,7 +20,7 @@ const reply = (body: unknown, status = 200) => Response.json(body, { status, hea
 type Data = Record<string, any>;
 const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
 const terminal = (v: unknown) => /cancel|complete|shipped|delivered|closed|returned|collected|to.?confirm.?receive/.test(norm(v));
-const poll = () => new Date(Date.now() + 60000).toISOString();
+const poll = () => new Date(Date.now() + 15000).toISOString();
 const designReady = (stage: string) => /^(?:✨\s*)?ai designed gpt$|^design done(?:\s*✅)?$/.test(stage);
 
 async function setting(name: string) {
@@ -67,40 +72,92 @@ async function currentOrder(job: Data) {
   if (error || !s?.order_reference || (!s.order_id && !s.marketplace_order_id)) throw Error('review_order_unverified');
   if (job.order_reference && job.order_reference !== s.order_reference) throw Error('review_order_changed');
   let orderId = s.order_id;
+  let shipBy = '';
+  let variation = '';
+  let marketplaceLines: Data[] = [];
   if (s.marketplace_order_id) {
     const { data, error: orderError } = await db.from('marketplace_orders')
-      .select('provider,order_sn,current_status,fulfillment_status,internal_order_id')
+      .select('provider,order_sn,current_status,fulfillment_status,internal_order_id,ship_by_at,buyer_username')
       .eq('id', s.marketplace_order_id).maybeSingle();
     if (orderError || data?.provider !== 'shopee' || data.order_sn !== s.order_reference ||
-        !['READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP'].includes(data.current_status) || terminal(data.fulfillment_status)) {
+        !['READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP'].includes(data.current_status) || terminal(data.fulfillment_status) ||
+        norm(data.buyer_username) === 'scommercetrading') {
       throw Error('review_order_not_active');
     }
-    const { data: items, error: itemError } = await db.from('marketplace_order_items').select('quantity')
-      .eq('order_id', s.marketplace_order_id).eq('is_current', true).limit(2);
-    if (itemError || items?.length !== 1 || Number(items[0].quantity) !== 1) throw Error('review_multiple_units');
+    const { data: items, error: itemError } = await db.from('marketplace_order_items').select('quantity,variation_name,variation_sku')
+      .eq('order_id', s.marketplace_order_id).eq('is_current', true).limit(31);
+    if (itemError || !items?.length || items.length > 30) throw Error('review_items_unverified');
+    marketplaceLines = items;
+    shipBy = data.ship_by_at || '';
     orderId = data.internal_order_id || orderId;
   }
   let whatsapp = Boolean(s.marketplace_order_id);
   let templateOptIn = false;
+  let directBinding: { conversation_id?: string; phone?: string } | undefined;
   if (orderId) {
     const { data, error: orderError } = await db.from('orders')
-      .select('order_no,status,admin_status,fulfillment_stage,whatsapp_opt_in').eq('id', orderId).maybeSingle();
+      .select('order_no,status,admin_status,fulfillment_stage,whatsapp_opt_in,delivery_phone,customer_id').eq('id', orderId).maybeSingle();
     if (orderError || !data || (!s.marketplace_order_id && data.order_no !== s.order_reference) ||
         [data.status, data.admin_status, data.fulfillment_stage].some(terminal)) throw Error('review_order_not_active');
     whatsapp = data.whatsapp_opt_in !== false;
     templateOptIn = data.whatsapp_opt_in === true;
+    if (!s.marketplace_order_id) {
+      const { data: sessions, error: sessionError } = await db.from('order_sessions')
+        .select('conversation_id').eq('order_id',orderId).not('conversation_id','is',null).limit(11);
+      if (sessionError || (sessions?.length || 0) > 10) throw Error('review_direct_identity_unverified');
+      const ids = [...new Set(sessions?.map(r => String(r.conversation_id)))];
+      if (ids.length > 1) throw Error('review_direct_identity_unverified');
+      let phone = reviewPhone(data.delivery_phone);
+      if (!phone && !ids.length && data.customer_id) {
+        const { data: customer, error: customerError } = await db.from('customers').select('phone').eq('id',data.customer_id).maybeSingle();
+        if (customerError) throw Error('review_direct_identity_unverified');
+        phone = reviewPhone(customer?.phone);
+      }
+      if (!phone && !ids.length) throw Error('review_direct_identity_unverified');
+      directBinding = { conversation_id: ids[0], phone: phone || undefined };
+    }
   }
-  if (!s.marketplace_order_id) {
-    const { data: items, error: itemError } = await db.from('order_items').select('qty').eq('order_id', orderId).limit(2);
-    if (itemError || items?.length !== 1 || Number(items[0].qty) !== 1) throw Error('review_multiple_units');
+  if (marketplaceLines.length === 1) {
+    variation = marketplaceLines[0].variation_name || '';
+  } else if (orderId) {
+    const { data: component, error: componentError } = await db.from('production_components')
+      .select('order_item_id').eq('order_id', orderId).eq('clickup_task_id', job.task_id).maybeSingle();
+    if (componentError) throw Error('review_item_scope_unavailable');
+    const itemsQuery = db.from('order_items').select('size,style').eq('order_id', orderId);
+    if (component?.order_item_id) itemsQuery.eq('id', component.order_item_id);
+    const { data: items, error: itemError } = await itemsQuery.limit(2);
+    if (itemError || (!s.marketplace_order_id && items?.length !== 1)) throw Error('review_item_scope_unverified');
+    if (items?.length === 1) variation = [items[0].size, items[0].style].filter(Boolean).join(' · ');
   }
-  return { reference: s.order_reference, shopee: Boolean(s.marketplace_order_id), whatsapp, templateOptIn };
+  return { reference: s.order_reference, shopee: Boolean(s.marketplace_order_id), whatsapp, templateOptIn,
+    shipBy, variation, marketplaceLines, directBinding };
 }
 
+function productLabel(task: Data, brief: Data, order: Awaited<ReturnType<typeof currentOrder>>) {
+  const fields = panelFields(task);
+  const spec = brief.specification || {};
+  if (order.marketplaceLines.length > 1 && !order.variation) {
+    const purchased = norm(spec.purchased_size || fields.sku);
+    if (!purchased || order.marketplaceLines.filter(i =>
+      [i.variation_name, i.variation_sku].some(v => norm(v) === purchased)).length !== 1) {
+      throw Error('review_item_scope_unverified');
+    }
+  }
+  const profile = String(brief.profile || spec.profile || '').toLowerCase();
+  const job = fields.products.length === 1 ? fields.products[0] : '';
+  const product = ({ edible: 'Edible', wafer: 'Wafer', acrylic: 'Acrylic', glossy: 'Glossy Topper' } as Record<string,string>)[profile] || job || 'Design';
+  const variant = String(order.variation || spec.purchased_size || fields.sku || '')
+    .replace(/\binch(?:es)?\b/gi,'inci').replace(/\s*,\s*/g,' · ').replace(/\s+/g,' ').trim().slice(0,100);
+  return [product, variant].filter(Boolean).join(' ');
+}
 async function taskState(path: string, job: Data, click: ReturnType<typeof connectors>['click']) {
   const task = await click(path);
   if (task.id !== job.task_id || String(task.list?.id) !== '18375902' || task.archived) throw Error('review_task_inactive');
-  const preview = verifiedPreview(taskAttachments(task), job.order_reference, job.task_id);
+  const attachments = taskAttachments(task);
+  const prefix = ('PRINT-' + job.order_reference + '-' + job.task_id + '-').toLowerCase();
+  if (attachments.some(a => a.is_image && String(a.name).toLowerCase().startsWith(prefix) &&
+    /^[2-9]\d*\.|^1\d+\./.test(String(a.name).slice(prefix.length)))) throw Error('review_multiple_artworks');
+  const preview = verifiedPreview(attachments, job.order_reference, job.task_id);
   if (!preview || (job.attachment_id && job.attachment_id !== preview.id)) throw Error('review_preview_unverified');
   const field = reviewField(task);
   const stage = field.options.find((o: Data) => o.id === field.value)?.name;
@@ -122,7 +179,10 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
       !['whatsapp', 'shopee'].includes(route.channel)) throw Error('review_route_unverified');
   const notice = reviewNotice(task);
   const picked = notice?.values.filter(v => Object.values(notice.choices).includes(v));
-  if (!notice || picked?.length !== 1 || picked[0] !== route.option_id ||
+  const manualNotice = task.custom_fields?.find((f: Data) => f.id === 'a8d00473-0010-4310-a0f0-aea2cf1a2f67');
+  const blockedLabels = (manualNotice?.type_config?.options || []).filter((o: Data) =>
+    ['manual review','no review'].includes(norm(o.label || o.name))).map((o: Data) => o.id);
+  if (!notice || notice.values.some(v => blockedLabels.includes(v)) || picked?.length !== 1 || picked[0] !== route.option_id ||
       notice.choices[route.channel as 'whatsapp' | 'shopee'] !== route.option_id) throw Error('review_notice_conflict');
   const phone = reviewPhone(task.custom_fields?.find((f: Data) => f.id === '1a42fde0-d52a-4911-827d-d89e7bd3b7bd')?.value);
   if (route.channel === 'shopee' && !order.shopee) throw Error('review_shopee_order_missing');
@@ -133,22 +193,23 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
       throw Error('review_whatsapp_blocked');
     }
   }
-  const context = { reference: order.reference, channel: route.channel };
+  const context = { reference: order.reference, channel: route.channel,
+    ...(order.directBinding ? {direct:order.directBinding} : {}) };
   const destination = await conn.bridge({ ...context, action: 'resolve' });
   if (destination.ok !== true || !destination.conversation_id) throw Error(destination.reason || 'review_conversation_unverified');
   const asset = await originalAttachment(preview);
   const fresh = await taskState(path, { ...job, order_reference: order.reference, attachment_id: preview.id }, conn.click);
   if (fresh.task.date_updated !== task.date_updated) throw Error('review_task_changed_before_send');
 
+  const label = productLabel(task,row.brief,order);
+  const calculated = cutoffFor(task.due_date,order.shipBy);
+  const cutoff = calculated && Date.parse(calculated) > Date.now() ? calculated : null;
   await update(job, { order_reference: order.reference, attachment_id: preview.id, channel: route.channel,
-    conversation_id: destination.conversation_id }, false);
-  const code = job.id.replace(/-/g, '').slice(0, 10).toUpperCase();
+    conversation_id: destination.conversation_id, product_label: label, review_cutoff_at: cutoff }, false);
   const request = {
     ...context, action: 'send', conversation_id: destination.conversation_id, request_id: job.id,
     text_request_id: job.text_request_id,
-    text: 'Hai, ini preview design untuk pesanan ' + order.reference +
-      (route.channel === 'whatsapp' ? '. Tekan Lulus design jika betul atau Minta ubah untuk pembetulan.'
-        : '. Balas LULUS ' + code + ' jika betul atau UBAH ' + code + ' dengan butiran pembetulan.'),
+    text: reviewCopy(order.reference, label, cutoff),
   };
   const sentAt = new Date().toISOString();
   let result;
@@ -163,7 +224,8 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
     if (upload.error) throw Error('review_media_upload_failed');
     const { data, error: signError } = await storage.createSignedUrl(job.id, 600);
     if (signError || !data?.signedUrl) throw Error('review_media_link_unavailable');
-    result = await conn.bridge({ ...request, phone, media_url: data.signedUrl, allow_template: order.templateOptIn });
+    result = await conn.bridge({ ...request, phone: order.directBinding?.phone || phone,
+      media_url: data.signedUrl, allow_template: order.templateOptIn });
   }
   const providerIds = Array.isArray(result.provider_ids) ? result.provider_ids : [];
   if (result.ok !== true || providerIds.length !== (route.channel === 'shopee' ? 2 : 1) ||
@@ -171,7 +233,9 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
     await update(job, { state: 'attention', provider_ids: providerIds, reason: result.reason || 'dispatch_outcome_unknown' });
     return;
   }
-  await update(job, { state: 'delivery', provider_ids: providerIds, sent_at: sentAt, poll_at: poll() });
+  await update(job, { state: 'delivery', provider_ids: providerIds, sent_at: sentAt,
+    // Existing out-of-window templates only promise a review, without a cutoff.
+    ...(result.without_cutoff === true ? { review_cutoff_at: null } : {}), poll_at: poll() });
 }
 
 async function noteOnce(path: string, job: Data, marker: string, body: string, conn: ReturnType<typeof connectors>) {
@@ -182,13 +246,38 @@ async function noteOnce(path: string, job: Data, marker: string, body: string, c
   if (!saved?.id) throw Error('review_comment_unconfirmed');
 }
 
+function readRequest(job: Data) {
+  return { action: 'read', reference: job.order_reference, channel: job.channel,
+    conversation_id: job.conversation_id, provider_ids: job.provider_ids, sent_at: job.sent_at,
+    after: job.response_cursor || undefined };
+}
+
+async function relatedReviews(job: Data, label: string, messages: Parameters<typeof batchReviews>[1]) {
+  const { data: jobs, error } = await db.from(table)
+    .select('id,task_id,order_reference,product_label,provider_ids,sent_at,resolved_at,state')
+    .eq('conversation_id',job.conversation_id).eq('channel',job.channel)
+    .in('state',['delivery','waiting','approved','revision','attention','no_response'])
+    .order('sent_at',{ascending:false}).limit(41);
+  if (error || !jobs || jobs.length > 40) throw Error('review_scope_unavailable');
+  const peers = jobs.filter(r => r.id !== job.id && r.sent_at && r.provider_ids?.length);
+  const peerTasks = [...new Set(peers.filter(r => !r.resolved_at).map(r => r.task_id))];
+  const current = peerTasks.length ? await db.from('ai_clickup_work_snapshots').select('task_id,clickup_status')
+    .eq('list_id','18375902').in('task_id',peerTasks) : {data:[],error:null};
+  if (current.error) throw Error('review_scope_unavailable');
+  const active = new Set(current.data?.filter(t => norm(t.clickup_status) === 'review').map(t => t.task_id));
+  const target: Review = { id:job.id, reference:job.order_reference, label, providerIds:job.provider_ids, sentAt:job.sent_at };
+  const reviews = batchReviews([target, ...peers.filter(r => r.resolved_at || active.has(r.task_id)).map(r => ({
+    id:r.id, reference:r.order_reference, label:r.product_label || 'Design',
+    providerIds:r.provider_ids, sentAt:r.sent_at, resolvedAt:r.resolved_at,
+  }))], messages);
+  return { target, reviews };
+}
+
 async function response(job: Data, conn: ReturnType<typeof connectors>) {
-  await currentOrder(job);
+  const order = await currentOrder(job);
   const path = 'task/' + job.task_id;
-  const result = await conn.bridge({
-    action: 'read', reference: job.order_reference, channel: job.channel, conversation_id: job.conversation_id,
-    provider_ids: job.provider_ids, sent_at: job.sent_at,
-  });
+  const request = {...readRequest(job),direct:order.directBinding};
+  const result = await conn.bridge(request);
   if (result.ok !== true) throw Error(result.reason || 'review_response_unavailable');
   const { task, stage, options, preview } = await taskState(path, job, conn.click);
   if (result.outbound?.some((m: Data) => m.status === 'failed')) throw Error('review_delivery_failed');
@@ -200,9 +289,7 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
     await update(job, { poll_at: poll() });
     return;
   }
-  const decision = reviewDecision({ channel: job.channel, reviewId: job.id,
-    code: job.id.replace(/-/g, '').slice(0, 10).toUpperCase(), providerIds: job.provider_ids,
-    sentAt: job.sent_at, messages: result.inbound || [], truncated: result.truncated });
+  const batch = responseBatch(result.inbound || [],job.sent_at,Date.now(),job.response_cursor);
   if (job.state === 'delivery' && stage !== 'review by customer') {
     if (norm(task.status?.status) !== 'review' || !designReady(stage)) {
       throw Error('review_delivery_clickup_conflict');
@@ -217,27 +304,73 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
     await update(job, { state: 'waiting', poll_at: poll() });
     return;
   }
-  if (decision.outcome === 'attention') throw Error('review_response_needs_staff');
-  if (decision.outcome === 'waiting') {
-    if (stage !== 'review by customer' || norm(task.status?.status) !== 'review') throw Error('review_waiting_clickup_conflict');
-    await update(job, { poll_at: new Date(Date.now() + 120000).toISOString() });
+  if (result.truncated) throw Error('review_response_needs_staff');
+  if (batch.nextAt) {
+    await update(job,{poll_at:batch.nextAt});
     return;
   }
-  if (stage !== 'review by customer' && !(stage === 'approved' && decision.outcome === 'approved' && job.reply_id === decision.replyId)) {
+  if (!batch.messages.length && job.review_cutoff_at && !job.response_cursor &&
+      Date.now() >= Date.parse(job.review_cutoff_at)) {
+    if (stage !== 'review by customer' || norm(task.status?.status) !== 'review') throw Error('review_waiting_clickup_conflict');
+    await noteOnce(path,job,'no_response','Tamat tempoh review tanpa balasan. Teruskan ikut due date dengan fail preview ini. Fail: '+preview.name,conn);
+    await update(job,{state:'no_response',resolved_at:new Date().toISOString(),reason:'proceed_at_cutoff'});
+    return;
+  }
+  if (!batch.messages.length) {
+    if (stage !== 'review by customer' || norm(task.status?.status) !== 'review') throw Error('review_waiting_clickup_conflict');
+    await update(job, { poll_at: poll() });
+    return;
+  }
+  const { target, reviews } = await relatedReviews(job,job.product_label || productLabel(task,{},order),batch.messages);
+  const direct = exactDecision(job.channel,target,batch.messages);
+  let decision: Result;
+  if (direct) {
+    decision = direct;
+  } else {
+    const apiKey = Deno.env.get('OPENAI_API_KEY');
+    if (!apiKey || await openAiPauseResponse('clickup-order-brief')) throw Error('review_classifier_unavailable');
+    try {
+      const output = await classify(apiKey,Deno.env.get('ICETAK_REVIEW_MODEL') || 'gpt-4.1-mini',reviews,batch.messages);
+      decision = naturalDecision(target,reviews,batch.messages,output);
+    } catch {
+      throw Error('review_classifier_unavailable');
+    }
+  }
+  const latest = await conn.bridge(request);
+  if (latest.ok !== true) throw Error('review_response_unavailable');
+  if (latest.truncated || responseBatch(latest.inbound || [],job.sent_at,Date.now(),job.response_cursor).signature !== batch.signature) {
+    await update(job,{poll_at:poll()});
+    return;
+  }
+  if (decision.outcome === 'attention') {
+    await noteOnce(path,job,'unclear','Balasan review perlu disemak di Unified Inbox untuk sahkan design yang dimaksudkan.',conn);
+    await update(job,{state:'attention',reason:'review_response_needs_staff'});
+    return;
+  }
+  if (decision.outcome === 'waiting') {
+    if (stage !== 'review by customer' || norm(task.status?.status) !== 'review') throw Error('review_waiting_clickup_conflict');
+    await update(job, { response_cursor: batch.cursor, poll_at: poll() });
+    return;
+  }
+  const replyId = decision.evidence.at(-1);
+  const targetStage = decision.outcome === 'approved' ? 'approved' : 'request editing';
+  const fresh = await taskState(path,job,conn.click);
+  if (!hasReviewRequired(fresh.task) || norm(fresh.task.status?.status) !== 'review' ||
+      (fresh.stage !== 'review by customer' && !(fresh.stage === targetStage && job.reply_id === replyId))) {
     throw Error('review_decision_clickup_conflict');
   }
-  if (stage !== 'approved' && norm(task.status?.status) !== 'review') throw Error('review_decision_clickup_conflict');
-  if (decision.outcome === 'approved' && stage !== 'approved') {
-    const approved = options.find((o: Data) => norm(o.name) === 'approved');
-    if (!approved) throw Error('review_approved_option_missing');
-    await update(job, { reply_id: decision.replyId }, false);
-    await conn.click(path + '/field/' + REVIEW_FIELD, { value: approved.id });
-    if ((await taskState(path, job, conn.click)).stage !== 'approved') throw Error('review_approval_write_unconfirmed');
+  if (fresh.stage !== targetStage) {
+    const option = fresh.options.find((o: Data) => norm(o.name) === targetStage);
+    if (!option) throw Error('review_decision_option_missing');
+    await update(job, { reply_id: replyId, response_evidence: decision.evidence }, false);
+    await conn.click(path + '/field/' + REVIEW_FIELD, { value: option.id });
+    if ((await taskState(path, job, conn.click)).stage !== targetStage) throw Error('review_stage_unconfirmed');
   }
   await noteOnce(path, job, decision.outcome,
     decision.outcome === 'approved' ? 'Pelanggan luluskan preview versi ini. Fail: ' + preview.name
       : 'Pelanggan minta ubah preview versi ini. Semak mesej dan gambar di Unified Inbox. Fail: ' + preview.name, conn);
-  await update(job, { state: decision.outcome, reply_id: decision.replyId });
+  await update(job, { state: decision.outcome, reply_id: replyId, response_evidence: decision.evidence,
+    resolved_at:new Date().toISOString(), reason:null });
 }
 
 Deno.serve(async (req) => {
@@ -255,7 +388,7 @@ Deno.serve(async (req) => {
     const job = data?.[0];
     if (!job) return reply({ ok: true, idle: true });
     try {
-      if (!/^[a-z0-9_-]{1,80}$/i.test(job.task_id) || !cfg.task_ids?.includes(job.task_id)) throw Error('review_not_in_pilot');
+      if (!/^[a-z0-9_-]{1,80}$/i.test(job.task_id) || (cfg.all_eligible !== true && !cfg.task_ids?.includes(job.task_id))) throw Error('review_not_in_pilot');
       const conn = connectors(click, bridge);
       if (job.state === 'dispatching') await dispatch(job, conn);
       else if (Date.now() - Date.parse(job.sent_at) > 7 * 86400000) throw Error('review_expired');
@@ -264,7 +397,7 @@ Deno.serve(async (req) => {
     } catch (e) {
       const reason = String((e as Error).message || '');
       const code = /^[a-z0-9_]{1,80}$/i.test(reason) ? reason : 'review_worker_unconfirmed';
-      if (job.state !== 'dispatching' && /^(?:review_response_unavailable|clickup_review_(?:429|5\d\d)|review_stage_unconfirmed|review_comment_unconfirmed|inbox_review_unavailable)$/.test(code)) {
+      if (job.state !== 'dispatching' && /^(?:review_response_unavailable|review_classifier_unavailable|review_scope_unavailable|clickup_review_(?:429|5\d\d)|review_stage_unconfirmed|review_comment_unconfirmed|inbox_review_unavailable)$/.test(code)) {
         await update(job, { reason: code, poll_at: poll() });
       } else await update(job, { state: 'attention', reason: code });
       return reply({ ok: false, reason: code }, 409);

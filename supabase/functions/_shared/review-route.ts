@@ -51,7 +51,8 @@ export function chooseReviewRoute(input: {
     if (names.size === 1 && channel) return { channel, reason: "buyer_review_channel", evidence: explicit.map(m => text(m.id)) };
     return { channel: null, reason: "conflicting_review_requests", evidence: explicit.map(m => text(m.id)) };
   }
-  const relevant = candidates.filter(m => supplied.size ? supplied.has(text(m.id)) : hasDetails(m.caption || m.text_content));
+  const relevant = candidates.filter(m => supplied.has(text(m.id)) ||
+    hasDetails(m.caption || m.text_content) || (!supplied.size && m.message_type === "image"));
   const channels = new Set<ReviewChannel>(relevant.map(m => m.channel));
   if (input.provider === "shopee" && hasDetails(input.note)) channels.add("shopee");
   const [channel] = channels;
@@ -85,6 +86,10 @@ export async function syncReviewNotice(
       norm(task.status?.status) !== norm(status)) throw Error("REVIEW_ROUTE_TASK_CHANGED");
   const notice = reviewNotice(task);
   if (!notice) return { ...decision, synced: false, option_id: null, error: "NOTICE_LABELS_UNAVAILABLE" };
+  const field = (task.custom_fields || []).find((f: Data) => f.id === REVIEW_NOTICE_ID);
+  const held = (field?.type_config?.options || []).some((o: Data) =>
+    ["manual review", "no review"].includes(norm(o.label || o.name)) && notice.values.includes(text(o.id)));
+  if (held) return { ...decision, synced: false, option_id: null, error: "NOTICE_REVIEW_HELD_BY_STAFF" };
   const selected = notice.values.filter(v => Object.values(notice.choices).includes(v));
   const target = notice.choices[decision.channel];
   if (selected.length === 1 && selected[0] === target) {

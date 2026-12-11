@@ -51,7 +51,7 @@ async function templateReview(input: Record<string, any>, number: string, media:
   const result = await response.json();
   const id = result.message_id || result.messages?.[0]?.id;
   if (!response.ok || result.success === false || !id) return reply({ ok: false, reason: 'whatsapp_template_unconfirmed' }, 409);
-  return reply({ ok: true, provider_ids: [id] });
+  return reply({ ok: true, provider_ids: [id], without_cutoff: true });
 }
 
 async function setting(key: string) {
@@ -67,6 +67,34 @@ async function equalToken(a: string, b: string) {
   return new Uint8Array(x).reduce((sum, n, i) => sum | (n ^ new Uint8Array(y)[i]), 0) === 0;
 }
 
+async function reviewConversation(input: Record<string,any>): Promise<string | null> {
+  if (input.direct) {
+    if (input.channel !== 'whatsapp' || typeof input.direct !== 'object') return null;
+    const expected = phone(input.direct.phone);
+    const exact = input.direct.conversation_id;
+    if ((exact && !uuid(exact)) || (!exact && !/^60\d{8,11}$/.test(expected))) return null;
+    const chats = db.from('conversations').select('id,customer_id').eq('channel','whatsapp').eq('archived',false);
+    if (expected) {
+      const { data: identities, error } = await db.from('customer_identities').select('customer_id')
+        .eq('channel','whatsapp').eq('normalized_phone',expected).limit(11);
+      if (error) throw Error('REVIEW_IDENTITY_UNAVAILABLE');
+      const customers = [...new Set(identities?.map(i => i.customer_id).filter(Boolean))];
+      if (customers.length !== 1 || (identities?.length || 0) > 10) return null;
+      chats.eq('customer_id',customers[0]);
+    }
+    if (exact) chats.eq('id',exact);
+    const { data, error } = await chats.limit(2);
+    if (error) throw Error('REVIEW_CONVERSATION_UNAVAILABLE');
+    return data?.length === 1 ? data[0].id : null;
+  }
+  const { data, error } = await db.rpc('icetak_order_detail_context', { p_orders: [{ reference: input.reference, key: 'review' }] });
+  if (error) throw Error('REVIEW_CONTEXT_UNAVAILABLE');
+  const scope = data?.review;
+  const ids = [...new Set<string>((scope?.bindings || []).filter((b: any) => b.channel === input.channel && b.usable === true &&
+    (!b.end_at || Date.parse(b.end_at) > Date.now())).map((b: any) => b.id))];
+  return !scope?.ambiguous && ids.length === 1 && uuid(ids[0]) ? ids[0] : null;
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return reply({ ok: false }, 405);
   try {
@@ -79,18 +107,13 @@ Deno.serve(async (req) => {
     if (!['whatsapp', 'shopee'].includes(channel) || !/^[a-z0-9-]{5,40}$/i.test(input?.reference || '')) {
       return reply({ ok: false, reason: 'order_scope_required' }, 400);
     }
-    const { data, error } = await db.rpc('icetak_order_detail_context', { p_orders: [{ reference: input.reference, key: 'review' }] });
-    if (error) throw Error('REVIEW_CONTEXT_UNAVAILABLE');
-    const scope = data?.review;
-    const ids = [...new Set<string>((scope?.bindings || []).filter((b: any) => b.channel === channel && b.usable === true &&
-      (!b.end_at || Date.parse(b.end_at) > Date.now())).map((b: any) => b.id))];
-    if (scope?.ambiguous || ids.length !== 1 || !uuid(ids[0]) ||
-        (input.conversation_id && input.conversation_id !== ids[0])) {
+    const id = await reviewConversation(input);
+    if (!id || (input.conversation_id && input.conversation_id !== id)) {
       return reply({ ok: false, reason: 'conversation_not_verified' }, 409);
     }
     const { data: c, error: conversationError } = await db.from('conversations')
       .select('id,customer_id,external_customer_id,last_inbound_at,last_customer_message_at,window_expires_at')
-      .eq('id', ids[0]).eq('channel', channel).eq('archived', false).maybeSingle();
+      .eq('id', id).eq('channel', channel).eq('archived', false).maybeSingle();
     if (conversationError) throw Error('REVIEW_CONVERSATION_UNAVAILABLE');
     if (!c) return reply({ ok: false, reason: 'conversation_not_verified' }, 409);
     if (input.action === 'resolve') return reply({ ok: true, conversation_id: c.id });
@@ -99,12 +122,17 @@ Deno.serve(async (req) => {
       const providers: string[] = Array.isArray(input.provider_ids) ? input.provider_ids : [];
       if (!providers.length || providers.length > 2 || providers.some(id => typeof id !== 'string' || id.length > 400) ||
           !Number.isFinite(Date.parse(input.sent_at))) return reply({ ok: false }, 400);
+      if (input.after && (!Number.isFinite(Date.parse(input.after)) || Date.parse(input.after) < Date.parse(input.sent_at))) {
+        return reply({ ok: false, reason: 'review_cursor_invalid' }, 400);
+      }
+      const incoming = db.from('messages').select('provider_message_id,reply_to_provider_message_id,text_content,message_type,raw_payload,sent_at,created_at')
+        .eq('conversation_id', c.id).eq('channel', channel).eq('direction', 'inbound')
+        .gte('created_at', input.sent_at).not('is_history','is',true);
+      if (input.after) incoming.gt('created_at', input.after);
       const [outbound, inbound, receipts] = await Promise.all([
         db.from('messages').select('provider_message_id,status').eq('conversation_id', c.id)
           .eq('channel', channel).eq('direction', 'outbound').in('provider_message_id', providers),
-        db.from('messages').select('provider_message_id,reply_to_provider_message_id,text_content,message_type,raw_payload,sent_at,created_at')
-          .eq('conversation_id', c.id).eq('channel', channel).eq('direction', 'inbound')
-          .gte('created_at', input.sent_at).not('is_history','is',true).order('created_at').limit(41),
+        incoming.order('created_at').order('provider_message_id').limit(41),
         channel === 'whatsapp'
           ? db.from('wasapflow_webhook_events').select('provider_message_id,event_name')
             .in('provider_message_id', providers).in('event_name', ['message.sent','message.delivered','message.read','message.failed'])
@@ -127,7 +155,7 @@ Deno.serve(async (req) => {
         inbound: inbound.data.slice(0, 40).map(m => {
           const raw = m.raw_payload?.data?.raw?.message || {};
           return {
-            id: m.provider_message_id, timestamp: m.sent_at || m.created_at, text: m.text_content, type: m.message_type,
+            id: m.provider_message_id, timestamp: m.sent_at || m.created_at, received_at: m.created_at, text: m.text_content, type: m.message_type,
             button: raw.interactive?.button_reply?.id || raw.button?.payload || null,
             reply_to: m.reply_to_provider_message_id || raw.context?.id || null,
           };

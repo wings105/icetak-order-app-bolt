@@ -1682,7 +1682,7 @@ async function process(job:Obj,clickupToken:string,bridge:string){
    messages:chronological,note:originalNote,contextVerified:reviewContextVerified&&reviewScoped,
    detailIds:(decision.proof||[]).map((m:Obj)=>String(m.id)),
   }):{channel:null,reason:"order_scope_unverified",evidence:[]};
-  brief.review_route=await syncReviewNotice(clickup,clickupToken,id,"design editing -topper",reviewRoute,
+  if(requiresReview)brief.review_route=await syncReviewNotice(clickup,clickupToken,id,"design editing -topper",reviewRoute,
    previous.review_route?.owned?previous.review_route.option_id:null);
   state=holdForReview?"review":verified?"completed":"review";
  }catch(e){
