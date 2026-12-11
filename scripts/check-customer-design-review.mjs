@@ -3,6 +3,47 @@ import { test } from "node:test";
 import { chooseReviewRoute, syncReviewNotice, REVIEW_NOTICE_ID } from "../supabase/functions/_shared/review-route.ts";
 import { reviewDecision, verifiedPreview } from "../supabase/functions/customer-design-review/decision.ts";
 import { customerReviewDecision } from "../supabase/functions/clickup-order-brief/lifecycle.ts";
+import { cutoffFor, reviewCopy, responseBatch, naturalDecision, exactDecision } from "../supabase/functions/customer-design-review/conversation.ts";
+
+test("The message uses the due date at 2.30 pm MYT and stays before Shopee ship-by", () => {
+  assert.equal(cutoffFor('2026-12-15T00:56:00+08:00'), '2026-12-15T06:30:00.000Z');
+  assert.equal(cutoffFor('2026-12-15T00:56:00+08:00','2026-12-15T00:56:39+08:00'), '2026-12-14T06:30:00.000Z');
+  const copy = reviewCopy('ORDER123','Edible 3.5 × 3.5 inci · Bulat','2026-12-14T06:30:00.000Z');
+  assert.match(copy,/14 Disember, 2\.30 petang/);
+  assert.doesNotMatch(copy,/Balas LULUS|kod/i);
+});
+
+test("Customer feedback waits one minute and groups text, later corrections, and images", () => {
+  const t = Date.parse('2026-12-12T00:00:00Z');
+  const sent = new Date(t).toISOString();
+  const ms = (sec) => new Date(t + sec * 1000).toISOString();
+  const messages = [
+    {id:'first', timestamp:ms(5), text:'ya ok'},
+    {id:'edit', timestamp:ms(28), text:'tapi tukar tarikh'},
+    {id:'image', timestamp:ms(45), type:'image'},
+  ];
+  assert.equal(responseBatch(messages,sent,t+64000).nextAt,ms(65));
+  assert.deepEqual(responseBatch(messages,sent,t+65000).messages.map(m=>m.id),['first','edit','image']);
+  const r = {id:'r1', reference:'ORDER123',label:'Edible 7 inci',providerIds:['preview1'],sentAt:sent};
+  assert.equal(exactDecision('shopee',r,messages),null);
+  assert.equal(naturalDecision(r,[r],messages,{decisions:[{review_id:'r1',intent:'revision',message_ids:['edit','image']}]}).outcome,'revision');
+  assert.equal(naturalDecision(r,[r],messages,{decisions:[{review_id:'r1',intent:'approved',message_ids:['first']}]}).outcome,'attention');
+});
+
+test("Several previews need matching evidence for each design", () => {
+  const sentAt='2026-12-12T00:00:00Z';
+  const a={id:'review-a',reference:'ORDER123',label:'Edible 7 inci · Bulat',providerIds:['message-a'],sentAt};
+  const b={id:'review-b',reference:'ORDER123',label:'Edible 4 inci · Bulat',providerIds:['message-b'],sentAt};
+  const messages=[{id:'answer',timestamp:sentAt,text:'edible 7 inch ok, edible 4 inch nak tukar tarikh'}];
+  const output={decisions:[
+    {review_id:a.id,intent:'approved',message_ids:['answer'],target_phrase:'7 inch'},
+    {review_id:b.id,intent:'revision',message_ids:['answer'],target_phrase:'4 inch'},
+  ]};
+  assert.equal(naturalDecision(a,[a,b],messages,output).outcome,'approved');
+  assert.equal(naturalDecision(b,[a,b],messages,output).outcome,'revision');
+  assert.equal(naturalDecision(a,[a,b],[{...messages[0],text:'ya ok'}],output).outcome,'attention');
+  assert.equal(naturalDecision(a,[a,b],[{...messages[0],reply_to:'message-b'}],output).outcome,'attention');
+});
 
 test("Dedicated Edit & Review product overrides a legacy No Review SKU across the AutoBrief profiles", () => {
   const packageSku = "N - No review (URGENT)";

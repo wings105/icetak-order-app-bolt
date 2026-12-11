@@ -330,7 +330,7 @@ export async function processAcrylic(job:Obj,token:string,bridge:string,d:Acryli
    await d.clickup(token,"task/"+id+"/field/"+CF.confirmed,"POST",{value:true});
    brief.field_receipts.confirmed=true;
   }
-  brief.review_route=await syncReviewNotice(d.clickup,token,id,"acrylic",reviewRoute,
+  if(rules.review_requested===true)brief.review_route=await syncReviewNotice(d.clickup,token,id,"acrylic",reviewRoute,
    previous.review_route?.owned?previous.review_route.option_id:null);
   state=rules.ready?"completed":"review";
  }catch(e){error=short(e instanceof Error?e.message:e,160);state=/NO_LONGER|OUT_OF_SCOPE|CLOSED|PAYMENT|ORDER_NOT_FULFILLABLE/.test(error)?"review":"failed";brief=Object.keys(brief).length?brief:{...previous,profile:ACRYLIC_VERSION,state:"REVIEW_REQUIRED",error,confirmed:false};}
