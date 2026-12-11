@@ -3,10 +3,12 @@ installOpenAiTelemetry('clickup-order-brief');
 import {formatPrintWording} from "./wording-style.ts";
 import {chatStatus,chatStatusLines} from "./chat-status.ts";
 import {resolveOrderGroup} from "./group-context.ts";
-import {processPrint,loadPrintContext,taskPhone} from "./print-brief.ts";
-import {briefAction,newCustomerMessages} from "./lifecycle.ts";
+import {processPrint,loadPrintContext,loadScope,taskPhone} from "./print-brief.ts";
+import {applyApprovedArtwork} from "./approved-artwork.ts";
+import {briefAction,newCustomerMessages,customerReviewDecision,hasReviewRequired,tickReviewRequired} from "./lifecycle.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {processAcrylic} from "./acrylic.ts";
+import {chooseReviewRoute,syncReviewNotice} from "../_shared/review-route.ts";
 // Exact task-scoped, idempotent ClickUp order brief delivery.
 // No customer messages, payment edits, or order status changes.
 type Obj = Record<string, any>;
@@ -1116,8 +1118,12 @@ async function followupRequest(body:Obj,bridge:string):Promise<Obj>{
   const value=await response.json();return response.ok?value:{available:false,error:string(value.error||"FOLLOWUP_UNAVAILABLE",160)};
  }catch{return {available:false,error:"FOLLOWUP_CONTEXT_UNAVAILABLE"};}
 }
+function productionStage(task:Obj){
+ const fields=(Array.isArray(task?.custom_fields)?task.custom_fields:[]).filter((f:Obj)=>f?.id===CF.review&&f?.type==="drop_down");
+ return fields.length===1?fields[0]:undefined;
+}
 function reviewSelection(task:Obj){
- const f=field(task,"Review customer"),value=String(f?.value?.id||f?.value||"");
+ const f=productionStage(task),value=String(f?.value?.id||f?.value||"");
  const selected=(f?.type_config?.options||[]).find((x:Obj)=>String(x.id)===value||String(x.orderindex)===value);
  return {value,name:normalized(selected?.name||f?.value?.name),id:string(selected?.id||f?.value?.id)};
 }
@@ -1189,6 +1195,7 @@ function followupRemark(f:Obj,hasDetail=false){
  return parts.join(" ");
 }
 const resolveGroup=(input:Obj,bridge:string)=>resolveOrderGroup(input,bridge,{db,digest,inbox:INBOX,safeDownload});
+const APPROVED_OUTBOUND_WRITE=true; // live canary validated exact artwork before enable
 const printDeps={resolveGroup,formatWording:(input:Obj)=>formatPrintWording(input,digest),db,clickup,digest,safeDownload,allowedHost,summarize,clock:briefTimestamp,rich:briefComment,inbox:INBOX};
 const isPrintProfile=(p:unknown)=>p==="edible"||p==="wafer";
 const acrylicDeps={resolveGroup,db,clickup,digest,safeDownload,clock:briefTimestamp,rich:briefComment,inbox:INBOX};
@@ -1292,6 +1299,29 @@ async function process(job:Obj,clickupToken:string,bridge:string){
     if(!locked.ok)throw Error("CONFIRMATION_LOCK_FAILED");
     const rows=await locked.json();route.confirmed_at=rows[0]?.confirmed_at||
      (await db("clickup_autobrief_routes?task_id=eq."+id+"&select=confirmed_at&limit=1"))[0]?.confirmed_at;
+   }
+  }
+  // Approved outbound artwork is independent of inbound design instructions.
+  // Restrict to existing edible/wafer task, order and quantity; never change any production field.
+  if(APPROVED_OUTBOUND_WRITE&&isPrintProfile(route?.profile)&&uuid(s?.order_id)&&s.list_id==="18375902"&&normalized(s.clickup_status)===route.initial_status) {
+   let proof:Obj|null=null;
+   try{
+    const activeTask:Obj=await clickup(clickupToken,"task/"+id);
+    if(activeTask.id===id&&!activeTask.archived&&String(activeTask.list?.id)==="18375902"&&normalized(activeTask.status?.status)===route.initial_status) {
+     const scope=await loadScope(s,activeTask,route.profile,printDeps);
+     const order=(await db("orders?id=eq."+s.order_id+"&select=status&limit=1"))[0];
+     if(order?.status==="Ready to Process")proof=await applyApprovedArtwork(scope,activeTask,clickupToken,bridge,printDeps);
+    }
+   }catch(e){
+    if(String((e as Error).message).includes("APPROVED_ATTACHMENT_UNCERTAIN"))throw e;
+    // Do not disrupt standard AutoBrief when this optional lookup cannot be verified.
+   }
+   if(proof&&(proof.state==="attached"||proof.state==="already_attached")){
+    const before=job.brief||{};
+    const updated={...before,approved_outbound:{...before.approved_outbound,...proof}};
+    const written=await db("rpc/icetak_record_order_brief",{p_task_id:id,p_fingerprint:fp,p_state:"completed",
+     p_brief:updated,p_media:job.media_receipts||[],p_comment_id:job.comment_id||null,p_error:""});
+    return {task_id:id,state:"completed",approved_outbound:proof.state,error:written?"":"WRITEBACK_FAILED"};
    }
   }
   const action=briefAction(route,s?.clickup_status,job.brief||{});
@@ -1518,7 +1548,12 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   const primaryConfidence=holdForReview?Number(previous.confidence||0):confidence;
   const primaryImage=holdForReview?string(previous.image,1000):img;
   const primaryBackup=holdForReview?string(previous.image_backup,1100):(backupImage||string(previous.image_backup,3500));
-  const requiresReview=aiConfirmation.review_requested===true||reviewRequested(chronological)||Boolean(previous.review_requested);
+  const reviewRows=directScope?await db("order_items?id=eq."+encodeURIComponent(directScope.target_item_id)+"&order_id=eq."+encodeURIComponent(s.order_id)+"&select=id,review_required,style,title&limit=1"):orderItems.filter((x:Obj)=>normalized(x.item_sku||x.variation_sku)===normalized(productSku)||normalized(x.variation_sku)===normalized(productSku));
+   const exactReviewItem=reviewRows.length===1?reviewRows[0]:{};
+   const reviewContextVerified=!context.ambiguous&&!context.truncated&&!context.unavailable;
+   const reviewScoped=orderItems.length===1||grouped.analysis?.ok===true;
+   const reviewDecision=customerReviewDecision({required:exactReviewItem.review_required===true,packageSku:exactReviewItem.variation_sku,variation:exactReviewItem.variation_name||exactReviewItem.style||product.variation,title:exactReviewItem.title||product.title,note:reviewScoped?note:"",messages:reviewContextVerified&&reviewScoped?chronological.map((m:Obj)=>m.text_content||m.caption):[],aiRequested:reviewContextVerified&&reviewScoped&&aiConfirmation.review_requested===true,existing:hasReviewRequired(task)});
+   const requiresReview=reviewDecision.required;
   const followupNote=followupRemark(followup,!!primaryWording&&!followup.defaulted);
   let text=briefText(id,productSku,primaryWording,primaryInstruction,primaryImage,requiresReview,
    holdForReview?true:(verified||existingConfirmed),primaryConfidence,originalNote,proof,product,string(directScope?.order_no||s.order_reference))
@@ -1539,7 +1574,7 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   if(noteOnly)text+="\n\nBuyer Note order ini disemak oleh OpenAI. Chat bersama belum dapat dipadankan kerana beberapa order aktif.";
   else if(aiCandidate&&!aiConfirmation.eligible)text+="\n\nOpenAI belum dapat sahkan wording. ["+aiConfirmation.reason+"]";
   const interpretation=readingSummary({rule:{eligible:false},note,messages:chronological,items:orderItems,decision,verified,aiAnalysis,aiCandidate});
-  text+="\n\n"+interpretation.text;
+  text+="\n\n"+interpretation.text+"\nSebab review: "+reviewDecision.reason;
   const hash=await digest("rich-code-v1\n"+text);
   const comments=await clickup(clickupToken,"task/"+encodeURIComponent(id)+"/comment");
   const old=(comments.comments||[]).find((c:Obj)=>contains(c.comment,marker)||contains(c.comment,"[iCetak-AutoBrief:"+id+":"));
@@ -1568,8 +1603,9 @@ async function process(job:Obj,clickupToken:string,bridge:string){
    if(!posted?.id)throw Error("COMMENT_UNCERTAIN");
    commentId=String(posted.id);
   }
-  // Avoid overwriting staff decisions: only apply AI Check to an empty / already-AI Check Review field.
-  const review=field(task,"Review customer");
+  await tickReviewRequired(clickup,clickupToken,id,"design editing -topper",commentId,requiresReview);
+   // Avoid overwriting staff decisions: only apply AI Check to an empty / already-AI Check Review field.
+  const review=productionStage(task);
   const reviewValue=String(review?.value?.id||review?.value||"");
   const selectedReviewOption=(review?.type_config?.options||[]).find((option:Obj)=>
    String(option.id)===reviewValue||String(option.orderindex)===reviewValue);
@@ -1597,7 +1633,7 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   if(!verified&&!holdForReview&&followup.first&&["sent","manual"].includes(followup.first.state)){
    const latest=await clickup(clickupToken,"task/"+id);
    if(normalized(latest.status?.status)==="design editing -topper"&&String(latest.list?.id)==="18375902"){
-    const current=field(latest,"Review customer"),value=String(current?.value?.id||current?.value||"");
+    const current=productionStage(latest),value=String(current?.value?.id||current?.value||"");
     const option=(current?.type_config?.options||[]).find((x:Obj)=>normalized(x.name)==="follow up1");
     const selected=(current?.type_config?.options||[]).find((x:Obj)=>String(x.id)===value||String(x.orderindex)===value);
     if(option&&(!value||String(selected?.id)===CF.ai||normalized(selected?.name)==="follow up1")&&String(selected?.id)!==String(option.id)){
@@ -1635,12 +1671,19 @@ async function process(job:Obj,clickupToken:string,bridge:string){
   const deferredChanges=new Set(changed.slice(8).map(m=>String(m.id)));
   const ids=[...new Set([...oldIds,...chronological.filter(m=>!deferredChanges.has(String(m.id))).map(m=>String(m.id))])].slice(-140);
   brief={chat_status:customerChat,sku:productSku,wording:primaryWording,instruction:primaryInstruction,delivery_instruction:primaryInstruction===aiConfirmation.delivery_instruction?aiConfirmation.delivery_instruction:null,confidence:primaryConfidence,actual_buyer_note:originalNote,group_assignment:grouped.analysis||null,assigned_buyer_note:note,proof:proof.map((m:Obj)=>({id:m.id,channel:m.channel,at:m.created_at})),
-   image:primaryImage,image_backup:primaryBackup,media_count:mediaCandidates.length,media_warnings:uploadWarnings,review_requested:requiresReview,confirmed:verified||existingConfirmed,confirmed_at:confirmationAt||null,text_hash:hash,comment_format:"rich-code-v1",pending_change_ids:pendingChangeIds,
+   image:primaryImage,image_backup:primaryBackup,media_count:mediaCandidates.length,media_warnings:uploadWarnings,review_requested:requiresReview,review_reason:reviewDecision.reason,confirmed:verified||existingConfirmed,confirmed_at:confirmationAt||null,text_hash:hash,comment_format:"rich-code-v1",pending_change_ids:pendingChangeIds,
    checked_message_ids:ids,field_receipts:applied,change_detected:changed.length,
    context_state:context.ambiguous?"ambiguous":context.unavailable?"unavailable":"checked",
    source_status:detail.info_status,product_title:product.title||"",product_id:product.product_id||"",
    direct_session:directScope?{order_id:directScope.order_id,order_no:directScope.order_no,session_id:directScope.session_id,draft_id:directScope.draft_id,target_item_id:directScope.target_item_id,start_at:context.scope_start,end_at:context.scope_end,evidence_source:context.evidence_source,later_request_excluded:context.later_request_excluded===true,reason:context.reason}:null,order_products:productReferences(orderItems),reading_summary:interpretation,followup,followup_remark:followupNote,
    ai_analysis:aiAnalysis?.input_hash?aiAnalysis:null,ai_mode:aiConfirmation.eligible?"evidence_confirm":"advisory",ai_confirmation_rule:aiConfirmation};
+  const reviewRoute=directScope||orderFacts.order_sn===s.order_reference?chooseReviewRoute({
+   provider:directScope?"whatsapp":"shopee",phone,
+   messages:chronological,note:originalNote,contextVerified:reviewContextVerified&&reviewScoped,
+   detailIds:(decision.proof||[]).map((m:Obj)=>String(m.id)),
+  }):{channel:null,reason:"order_scope_unverified",evidence:[]};
+  brief.review_route=await syncReviewNotice(clickup,clickupToken,id,"design editing -topper",reviewRoute,
+   previous.review_route?.owned?previous.review_route.option_id:null);
   state=holdForReview?"review":verified?"completed":"review";
  }catch(e){
   error=String(e instanceof Error?e.message:e).slice(0,220);
@@ -1660,6 +1703,21 @@ async function handleRequest(req:Request):Promise<Response>{
   const cfg=await db("clickup_order_brief_settings?singleton=eq.true&select=enabled&limit=1");
   const requestBody=await req.json().catch(()=>({}));
   if(!["status","acrylic_status","print_status","routing_selftest","selftest","chat_preview"].includes(requestBody?.action)){const paused=await openAiPauseResponse('clickup-order-brief');if(paused)return paused;}
+  if(requestBody?.action==="approved_preview_check"){
+   const id=string(requestBody.task_id,80);
+   if(!taskId(id))return res({ok:false,error:"INVALID_TASK"},400);
+   const [routeRows,snapRows,token,bridge]=await Promise.all([
+    db("clickup_autobrief_routes?task_id=eq."+id+"&select=*&limit=1"),
+    db("ai_clickup_work_snapshots?task_id=eq."+id+"&select=task_id,order_reference,list_id,order_id,marketplace_order_id,clickup_status&limit=1"),
+    setting("clickup_designer_api_token"),setting("admin_window_bridge_token")
+   ]);
+   const route=routeRows[0],s=snapRows[0];
+   if(!isPrintProfile(route?.profile)||!uuid(s?.order_id)||!token||!bridge)return res({ok:false,error:"EXACT_DIRECT_PRINT_TASK_REQUIRED"},400);
+   const task=await clickup(token,"task/"+id);
+   if(task.id!==id||String(task.list?.id)!=="18375902"||task.archived)return res({ok:false,error:"TASK_NOT_ACTIVE"},400);
+   const scope=await loadScope(s,task,route.profile,printDeps);
+   return res({ok:true,read_only:true,approved_preview:await applyApprovedArtwork(scope,task,token,bridge,printDeps,true)});
+  }
   if(["print_status","print_preview","print_run"].includes(requestBody?.action)){
    const id=string(requestBody.task_id,80);
    if(id&&!taskId(id))return res({ok:false,error:"INVALID_TASK"},400);

@@ -293,4 +293,3 @@ export function acrylicRules(scope: RecordData, input: RecordData[]): RecordData
   needs_vision:needsVision,needs_fallback:eligibleFallback,evidence_ids:[...new Set(units.flatMap((u:RecordData)=>u.evidence_ids))],
   messages,excluded_later_count:input.length-bounded.length,excluded_contact_count:bounded.length-messages.length};
 }
-
