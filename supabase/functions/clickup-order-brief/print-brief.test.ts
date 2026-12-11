@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {matchPrintItem, printRules, taskPhone} from './print-brief.ts';
+import {REVIEW_NOTICE_ID} from '../_shared/review-route.ts';
 
 const pair = {provider_item_id:'22163856881', variation_name:'5.5 inch (bulat),6 inch (bulat)',title:'Burn Away Edible + Wafer',quantity:1};
 assert.equal(matchPrintItem([pair],'5.5 inch (bulat)','edible')?.layer,'bawah');
@@ -18,10 +19,10 @@ const customer = [
  make('text','November 2026\nTarikh 13',3),
  make('image','[Image]',4),
  make('text','Edible image yg ni ye bang bentuk bulat',5),
- make('text','Nanti abg review dlu ye sebelum post out',6)
+ make('text','Saya nak semak design sebelum cetak',6)
 ];
 const ctx = {messages:customer,channels:{shopee:'identity_unavailable',whatsapp:'matched'}};
-const wafer=printRules({single_item_scope:true,target:{profile:'wafer',layer:'atas',quantity:1,purchased_size:'6 inch (bulat)',title:pair.title}},ctx);
+const wafer=printRules({single_item_scope:true,target:{profile:'wafer',layer:'atas',quantity:1,purchased_size:'6 inch (bulat)',title:pair.title,review_required:true}},ctx);
 const edible=printRules({single_item_scope:true,target:{profile:'edible',layer:'bawah',quantity:1,purchased_size:'5.5 inch (bulat)',title:pair.title}},ctx);
 assert.deepEqual(wafer.selected.map((m:Record<string,unknown>)=>m.id),[customer[2].id]);
 assert.deepEqual(edible.selected.map((m:Record<string,unknown>)=>m.id),[customer[4].id]);
@@ -55,10 +56,16 @@ const taskId='syntheticTask1';
 const route={profile:'wafer',initial_status:'wafer paper',task_created_at:new Date(Date.now()-1_000_000).toISOString()};
 const snapshot={task_id:taskId,order_reference:orderNo,list_id:'18375902',marketplace_order_id:orderId,clickup_status:'wafer paper'};
 const reviewId='d84d57b3-41f3-473d-b502-4e7bf45ace0c';
+const stageId='01cec4ef-a30b-443d-a43a-9ab09835b78c';
+const reviewRequiredId='1c84a9f1-64fd-4d6d-b2fb-b4677c151015';
 const task={id:taskId,list:{id:'18375902'},status:{status:'wafer paper'},attachments:[] as Array<Record<string,unknown>>,custom_fields:[
  {name:'SKU',id:'sku',value:'6 inch (bulat)'},{name:'ORDER ID / customer name',id:'order',value:orderNo},
- {name:'Review customer',id:'review',value:null,type_config:{options:[{id:reviewId,name:'✅Ai Check',orderindex:15},{id:'followup',name:'follow up1',orderindex:12}]}},
- {name:'confirmed',id:'confirmed',value:false}
+ {name:'Production Stage',id:stageId,type:'drop_down',value:null,type_config:{options:[{id:reviewId,name:'✅Ai Check',orderindex:15},{id:'followup',name:'follow up1',orderindex:12}]}},
+ {name:'confirmed',id:'confirmed',value:false},
+ {name:'Review Required',id:reviewRequiredId,type:'checkbox',value:false},
+ {name:'📌 notice',id:REVIEW_NOTICE_ID,type:'labels',value:['urgent'],type_config:{options:[
+  {id:'urgent',label:'URGENT'},{id:'route-wa',label:'Review-WA'},{id:'route-shopee',label:'REVIEW ke shopeechat'}
+ ]}}
  ] as Array<Record<string,any>>};
 let saved:Record<string,any>={};
 let uploads=0,posted=0;
@@ -93,7 +100,7 @@ const dependencies={
  clickup:(_token:string,...args:Parameters<typeof fake>)=>fake(...args),
  db:async(path:string,body?:any)=>{
   if(path.startsWith('marketplace_orders?'))return [{id:orderId,provider:'shopee',order_sn:orderNo,placed_at:customer[0].created_at,current_status:'READY_TO_SHIP'}];
-  if(path.startsWith('marketplace_order_items?'))return [pair];
+  if(path.startsWith('marketplace_order_items?'))return [{...pair,variation_sku:'need review'}];
   if(path==='rpc/icetak_print_previous_whatsapp_close')return null;
   if(path==='rpc/icetak_record_order_brief'){saved=body;return true;}
   throw Error('Unexpected db call '+path);
@@ -108,7 +115,10 @@ try{
  assert.equal(outcome.status,'BRIEF_READY');
  assert.equal(outcome.attachments,1);
  assert.equal(saved.p_media[0].message_id,customer[2].id);
- assert.deepEqual(writes,['review','confirmed']);
+ const initialWrites=[reviewRequiredId,stageId,'confirmed',REVIEW_NOTICE_ID];
+ assert.deepEqual(writes,initialWrites);
+ assert.deepEqual(task.custom_fields[5].value,['urgent','route-shopee']);
+ assert.equal(saved.p_brief.review_route.reason,'shopee_no_phone');
  assert.equal(task.custom_fields[2].value,reviewId);
  assert.equal(task.custom_fields[3].value,true);
  assert.equal(saved.p_brief.confirmed,true);
@@ -116,14 +126,14 @@ try{
  await processPrint({...job,brief:{...saved.p_brief,confirmed:false},comment_id:saved.p_comment_id,media_receipts:saved.p_media},snapshot,route,'synthetic','synthetic',dependencies);
  assert.equal(uploads,1);
  assert.equal(posted,1);
- assert.deepEqual(writes,['review','confirmed']);
+ assert.deepEqual(writes,initialWrites);
 
  task.custom_fields[2].value=12;
  task.custom_fields[3].value=false;
  const preview=await processPrint(job,snapshot,route,'synthetic','synthetic',dependencies,true);
  assert.equal(preview.brief.status,'BRIEF_READY');
  assert.notEqual(preview.brief.confirmed,true);
- assert.deepEqual(writes,['review','confirmed']);
+ assert.deepEqual(writes,initialWrites);
 
  const incomplete={...dependencies,safeDownload:async()=>{throw Error('MEDIA_UNAVAILABLE');}};
  task.attachments=[];
@@ -131,7 +141,7 @@ try{
  assert.equal(incompleteResult.status,'REVIEW_REQUIRED');
  assert.equal(saved.p_media[0].status,'link_only');
  assert.notEqual(saved.p_brief.confirmed,true);
- assert.deepEqual(writes,['review','confirmed']);
+ assert.deepEqual(writes,initialWrites);
  console.log('PASS print attachment, auto-confirm and AI Check after comment, retry, preview and unavailable-image guards');
 }finally{globalThis.fetch=oldFetch;}
 

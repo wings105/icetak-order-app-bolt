@@ -1,5 +1,6 @@
 import {chatStatus,chatStatusLines} from "./chat-status.ts";
-import {briefAction} from "./lifecycle.ts";
+import {chooseReviewRoute,syncReviewNotice} from "../_shared/review-route.ts";
+import {briefAction,customerReviewDecision,hasReviewRequired,tickReviewRequired} from "./lifecycle.ts";
 
 type Data = Record<string, any>;
 type Deps = {
@@ -173,10 +174,10 @@ export function printRules(scope:Data, ctx:Data):Data {
  if(dimensions && (/\bA4\b/i.test(t.purchased_size) && (Math.min(+dimensions[1],+dimensions[2])>7.5||Math.max(+dimensions[1],+dimensions[2])>11) ||
    /\bA5\b/i.test(t.purchased_size) && (Math.min(+dimensions[1],+dimensions[2])>5.5||Math.max(+dimensions[1],+dimensions[2])>7.5))) flags.push("Saiz cetak melebihi tier");
  if(smaller&&purchase&&+smaller[1]>purchase)flags.push("Saiz diminta melebihi saiz dibeli");
- const requestedReview=messages.some((m:Data)=>/\b(?:review|semak|tengok)\b.{0,40}\b(?:dulu|dlu|sebelum|before|pos|print)\b/i.test(mediaText(m)));
- const review=t.review_required||requestedReview;
+ const reviewDecision=customerReviewDecision({required:t.review_required===true,packageSku:t.package_sku,variation:t.purchased_size+" "+(t.style||""),title:t.title,note,messages:(!ctx.ambiguous&&!ctx.truncated&&!ctx.unavailable)?scoped.map(mediaText):[]});
+ const review=reviewDecision.required;
  for(const m of [...selected,monthEvidence,dateEvidence].filter((m):m is Data=>!!m))proof.add(m.id);
- return {mode,wording,wording_mode:wording?"exact":mode==="PRINT_AS_IS"?"embedded_in_artwork":"pending",print_size:printSize,review_requested:review,
+ return {mode,wording,wording_mode:wording?"exact":mode==="PRINT_AS_IS"?"embedded_in_artwork":"pending",print_size:printSize,review_requested:review,review_reason:reviewDecision.reason,
   instruction:cal?["Buat kalendar",calDate].filter(Boolean).join("\n"):[text(orderText&&!wording&&!dimensionOnly.test(orderText)?orderText:""),
    ...allText.filter(x=>/\b(?:boleh|tolong)\b.{0,40}\b(?:squeeze|stretch|compress|mampatkan)\b/i.test(x)).slice(-1)].filter(Boolean).join("\n"),
   missing,flags,selected:ctx.ambiguous||ctx.truncated?[]:selected.map((m,index)=>({...m,
@@ -214,14 +215,14 @@ export async function loadPrintContext(scope:Data,bridge:string,d:Deps):Promise<
  }
 }
 
-async function loadScope(s:Data,task:Data,profile:string,d:Deps):Promise<Data> {
+export async function loadScope(s:Data,task:Data,profile:string,d:Deps):Promise<Data> {
  const purchased=text(cf(task,"SKU")?.value,240)||text(task.name,240).replace(/^\d+\s*x\s*/i,"");
  const phone=taskPhone(task);
  if(exactId(s.marketplace_order_id)) {
   const base=s.marketplace_order_id;
   const [orders,items]=await Promise.all([
    d.db("marketplace_orders?id=eq."+base+"&select=id,provider,order_sn,placed_at,shop_id,buyer_user_id,current_status,buyer_message,detail_complete&limit=1"),
-   d.db("marketplace_order_items?order_id=eq."+base+"&is_current=eq.true&select=line_no,title,item_sku,quantity,variation_name,provider_item_id,provider_variation_id&order=line_no.asc&limit=31")
+   d.db("marketplace_order_items?order_id=eq."+base+"&is_current=eq.true&select=line_no,title,item_sku,variation_sku,quantity,variation_name,provider_item_id,provider_variation_id&order=line_no.asc&limit=31")
   ]);
   const o=orders?.[0];
   if(o?.provider!=="shopee"||!["READY_TO_SHIP","PROCESSED","RETRY_SHIP"].includes(o.current_status))throw Error("ORDER_NOT_FULFILLABLE");
@@ -254,7 +255,7 @@ async function loadScope(s:Data,task:Data,profile:string,d:Deps):Promise<Data> {
    phone,allow_whatsapp_phone_fallback:allowWhatsappPhoneFallback,print_line:printLine,
    note:text(o.buyer_message),note_unverified:!o.detail_complete,single_item_scope:items.length===1,
    other_sizes:items.filter((x:Data)=>x.provider_variation_id!==row.provider_variation_id).flatMap((x:Data)=>unitSize(x.variation_name)),
-   target:{profile,purchased_size:row.variation_name,title:row.title,quantity:Number(row.quantity),layer:row.layer||null}};
+   target:{profile,purchased_size:row.variation_name,title:row.title,package_sku:row.variation_sku,quantity:Number(row.quantity),layer:row.layer||null}};
  }
  if(!exactId(s.order_id))throw Error("ORDER_LINK_REQUIRED");
  const scope=await d.db("rpc/icetak_print_brief_direct_scope",{p_order_id:s.order_id,p_task_id:s.task_id});
@@ -359,11 +360,12 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
     if(norm(detail.print_size)!==norm(scope.target.purchased_size))flags.push("Semak saiz cetak pilihan OpenAI");
     result={mode:detail.mode,wording:text(detail.wording,255),wording_mode:detail.wording?"exact":"embedded_in_artwork",
      print_size:text(detail.print_size)||scope.target.purchased_size,instruction:text(detail.instruction),
-     review_requested:detail.review_requested===true||scope.target.review_required===true,
+     review_requested:detail.review_requested===true||result.review_requested===true,review_reason:detail.review_requested===true?"AutoBrief customer review analysis":result.review_reason,
      missing:detail.missing,flags,selected:selected.map((m:Data,i:number)=>({...m,role:"Artwork pilihan OpenAI "+(i+1)})),
      proof:messages,source_unavailable:false};
    }else result={...result,mode:"REVIEW",flags:["Padanan OpenAI perlu semakan"],selected:[]};
   }
+  if(hasReviewRequired(task)){result.review_requested=true;result.review_reason="Existing Review Required";}
   let wordingStyle=null;
   if(result.wording&&!ctx.ambiguous&&!ctx.truncated&&d.formatWording&&!grouped.grouped){
    wordingStyle=await d.formatWording({wording:result.wording,target:scope.target,note:originalNote,
@@ -408,7 +410,7 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    (route.profile==="wafer"?"Wafer Paper":"Edible Image")+" · "+scope.target.purchased_size+" · "+scope.target.quantity+" unit"+(scope.target.layer?" · Lapisan "+scope.target.layer:""),
    "Saiz cetak: "+(result.print_size||"Perlu semak"),"Mod kerja: "+result.mode,
    "Wording: "+(result.wording||(result.wording_mode==="embedded_in_artwork"?"Dalam artwork":"—")),
-   "Arahan: "+(result.instruction||"—"),"Review pelanggan: "+(result.review_requested?"Ya":"Ikut pakej"),
+   "Arahan: "+(result.instruction||"—"),"Review pelanggan: "+(result.review_requested?"Yes ✅":"No ❌"),"Sebab review: "+(result.review_reason||"No explicit customer-review evidence"),
    "AutoBrief: "+status, "Sumber: "+Object.entries(ctx.channels||{}).map(([k,v])=>k+" "+v).join(", "),
    ...receipts.map((m:Data)=>m.role+" ["+m.channel+"]: "+(m.link||m.backup_image||"Buka Unified Inbox")+
     (m.status==="attached"?" · fail dilampirkan":m.status==="verified_preview"?" · fail boleh dibuka":" · attachment belum tersedia")),
@@ -418,14 +420,19 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    "Bukti mesej:",...result.proof.map((m:Data)=>d.clock(m.sent_at||m.created_at)+" ["+m.channel+"] "+mediaText(m))
   ].join("\n").slice(0,13000);
   const fields={...previous.field_receipts};
-  brief={chat_status:customerChat,decision_engine:grouped.grouped?"openai_group":"print_rules",confidence:grouped.analysis?.confidence||null,instruction:result.instruction,group_assignment:grouped.analysis||null,actual_buyer_note:originalNote,profile:version,order_no:scope.order_no,status,wording:result.wording,review_requested:result.review_requested,
+  brief={chat_status:customerChat,decision_engine:grouped.grouped?"openai_group":"print_rules",confidence:grouped.analysis?.confidence||null,instruction:result.instruction,group_assignment:grouped.analysis||null,actual_buyer_note:originalNote,profile:version,order_no:scope.order_no,status,wording:result.wording,review_requested:result.review_requested,review_reason:result.review_reason,
    whatsapp_closed_at:previous.whatsapp_closed_at||(status==="BRIEF_READY"&&scope.provider==="shopee"?ctx.whatsapp_last_at:null),
    staff_artwork_message_id:scope.staff_artwork_message_id,
    specification:scope.target,print_size:result.print_size,mode:result.mode,missing:result.missing,flags:result.flags,
    source_channels:ctx.channels,wording_style:wordingStyle,advisory,advisory_at:advisoryAt,advisory_key:advisoryKey,field_receipts:fields,evidence:result.proof.map((m:Data)=>({id:m.id,channel:m.channel,at:m.created_at})),
    scope:{provider:scope.provider,order_id:scope.order_id,order_no:scope.order_no,session_id:scope.session_id,draft_id:scope.draft_id,
     conversation_id:scope.conversation_id,start_at:scope.start_at,end_at:scope.end_at,placed_at:scope.placed_at}};
-  if(preview)return {task_id:id,brief,receipts,comment};
+  const reviewRoute=chooseReviewRoute({
+   provider:scope.provider,phone:scope.phone,messages:result.proof,note:scope.note_unverified?"":originalNote,
+   contextVerified:!ctx.ambiguous&&!ctx.truncated&&!ctx.unavailable&&(!grouped.grouped||grouped.analysis?.ok===true),
+   detailIds:result.selected.map((m:Data)=>String(m.id)),
+  });
+  if(preview)return {task_id:id,brief:{...brief,review_route:reviewRoute},receipts,comment};
   const fresh=await d.clickup(token,"task/"+id);
   assertTask(fresh,id,route.initial_status);
   const sku=cf(fresh,"SKU"),word=cf(fresh,"Customize Name");
@@ -456,10 +463,12 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    }
   }
   brief={...brief,comment_id:commentId,comment_hash:hash,checked_message_ids:brief.evidence.map((m:Data)=>m.id)};
+   await tickReviewRequired(d.clickup,token,id,route.initial_status,commentId,result.review_requested===true);
   if(status==="BRIEF_READY") {
    const latest=await d.clickup(token,"task/"+id);
    assertTask(latest,id,route.initial_status);
-   const review=cf(latest,"Review customer"),confirmed=cf(latest,"confirmed");
+   const stageFields=(Array.isArray(latest.custom_fields)?latest.custom_fields:[]).filter((f:Data)=>f?.id==="01cec4ef-a30b-443d-a43a-9ab09835b78c"&&f?.type==="drop_down");
+   const review=stageFields.length===1?stageFields[0]:undefined,confirmed=cf(latest,"confirmed");
    if(!review?.id||!confirmed?.id)throw Error("PRINT_CONFIRM_FIELDS_UNAVAILABLE");
    const value=review.value?.id??review.value;
    const options=review.type_config?.options||[];
@@ -476,6 +485,8 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    brief.confirmed=true;
    brief.confirmed_at=new Date().toISOString();
   }
+  brief.review_route=await syncReviewNotice(d.clickup,token,id,route.initial_status,reviewRoute,
+   previous.review_route?.owned?previous.review_route.option_id:null);
   state=status==="BRIEF_READY"?"completed":"review";
  } catch(e) {
   error=text((e as Error).message,150);

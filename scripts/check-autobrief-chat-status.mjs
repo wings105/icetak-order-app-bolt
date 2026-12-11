@@ -38,7 +38,7 @@ assert.equal((await chatStatus({messages:[wa]},'test','test')).whatsapp_url,null
 globalThis.fetch=async()=>Response.json({ok:true,whatsapp_url:'https://evil.test/60123456789'});
 assert.equal((await chatStatus({messages:[wa]},'test','test')).whatsapp_url,null);
 const source=readFileSync('supabase/functions/clickup-order-brief/index.ts','utf8').replace(/^import .*;\n/gm,'');
-const api=new Function('Deno',stripTypeScriptTypes(source)+';return {briefText,briefComment};')({env:{get:()=>''},serve:()=>{}});
+const api=new Function('Deno','installOpenAiTelemetry',stripTypeScriptTypes(source)+';return {briefText,briefComment};')({env:{get:()=>''},serve:()=>{}},()=>{});
 const lines=chatStatusLines({whatsapp:'present',shopee:'none',whatsapp_url:'https://wa.me/60123456789'});
 const comment=api.briefText('test','CN1001','Sample Child\nTurn 5','','',false,true,98,'',[],{},'TESTORDER').replace('\nSKU product:','\n'+lines.join('\n')+'\nSKU product:');
 const ops=api.briefComment(comment);
