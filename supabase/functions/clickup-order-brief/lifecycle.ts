@@ -21,9 +21,10 @@ export function newCustomerMessages(messages:Data[],seen:string[],confirmedAt:st
 // KB-AB-001: customer approval requirement is separate from internal QC.
 export const REVIEW_REQUIRED_ID="1c84a9f1-64fd-4d6d-b2fb-b4677c151015";
 export const PRODUCTION_STAGE_ID="01cec4ef-a30b-443d-a43a-9ab09835b78c";
-// Explicit purchased variation takes precedence over a generic listing title.
+const editAndReview=/\bedit\s*(?:&|and|\+)\s*review\b/i;
+const normalizeReviewText=(value:unknown)=>String(value??"").toLowerCase().replace(/[_-]+/g," ").replace(/\s+/g," ").trim();
 export function reviewSignal(value:unknown):"yes"|"no"|"unknown"{
- const s=String(value??"").toLowerCase().replace(/[_-]+/g," ").replace(/\s+/g," ").trim();
+ const s=normalizeReviewText(value);
  const neg=/\b(?:no|without|skip|tak perlu|tidak perlu|tanpa|x perlu|tak nak|tak payah)\s+(?:customer\s+)?(?:review|preview|approval|semak(?:an)?|tengok|tgk)\b/g;
  const no=!!s.match(neg)||/\b(?:print|cetak)\s*only\b|\b(?:terus|straight)\s*(?:print|cetak|cut|potong)\b/.test(s);
  const positive=s.replace(neg,"");
@@ -46,11 +47,15 @@ export function customerReviewDecision(input:{required?:boolean;variation?:unkno
  if(requestsCustomerPreview(input.note))return {required:true,reason:"Checkout note requests preview"};
  if((input.messages||[]).some(requestsCustomerPreview))return {required:true,reason:"Customer chat requests preview"};
  if(input.aiRequested===true)return {required:true,reason:"AutoBrief customer review analysis"};
+ const title=reviewSignal(input.title);
+ // A dedicated Edit & Review listing can reuse a legacy No Review size SKU.
+ if(title==="yes"&&editAndReview.test(normalizeReviewText(input.title))){
+  return {required:true,reason:"Purchased Edit & Review product requires review"};
+ }
  const sku=reviewSignal(input.packageSku);
  const variation=sku!=="unknown"?sku:reviewSignal(input.variation);
  if(variation==="yes")return {required:true,reason:"Purchased variation requires review"};
  if(variation==="no")return {required:false,reason:"Purchased variation does not require review"};
- const title=reviewSignal(input.title);
  if(title==="yes")return {required:true,reason:"Product title requires review"};
  if(title==="no")return {required:false,reason:"Product title does not require review"};
  return {required:false,reason:"No explicit customer-review evidence; not printing approval"};

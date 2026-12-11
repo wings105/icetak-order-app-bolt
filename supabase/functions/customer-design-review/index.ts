@@ -2,6 +2,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { originalAttachment, reviewField, REVIEW_FIELD, taskAttachments } from '../task-clickup/panel.ts';
 import { reviewNotice, reviewPhone } from '../_shared/review-route.ts';
+import { hasReviewRequired } from '../clickup-order-brief/lifecycle.ts';
 import { reviewDecision, verifiedPreview } from './decision.ts';
 
 const base = Deno.env.get('SUPABASE_URL') || '';
@@ -113,7 +114,9 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
   if (norm(task.status?.status) !== 'review' || !designReady(stage)) {
     throw Error('review_task_not_ready');
   }
+  if (!hasReviewRequired(task)) throw Error('review_required_unchecked');
   const { data: row, error } = await db.from('clickup_order_brief_jobs').select('brief,order_reference').eq('task_id', job.task_id).maybeSingle();
+  if (row?.brief?.review_requested !== true) throw Error('review_requirement_unverified');
   const route = row?.brief?.review_route;
   if (error || row?.order_reference !== order.reference || route?.synced !== true ||
       !['whatsapp', 'shopee'].includes(route.channel)) throw Error('review_route_unverified');

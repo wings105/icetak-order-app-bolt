@@ -2,6 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chooseReviewRoute, syncReviewNotice, REVIEW_NOTICE_ID } from "../supabase/functions/_shared/review-route.ts";
 import { reviewDecision, verifiedPreview } from "../supabase/functions/customer-design-review/decision.ts";
+import { customerReviewDecision } from "../supabase/functions/clickup-order-brief/lifecycle.ts";
+
+test("Dedicated Edit & Review product overrides a legacy No Review SKU across the AutoBrief profiles", () => {
+  const packageSku = "N - No review (URGENT)";
+  for (const title of [
+    "[Pre Order 2-3hari] Edit & Review by turn | Printing Service Edible Image",
+    "Wafer image | Edit and Review",
+    "Acrylic cake topper | Edit + Review",
+    "Glossy topper | Edit & Review",
+  ]) {
+    assert.deepEqual(customerReviewDecision({ title, packageSku, variation: "3.5 × 3.5 inch, Round" }), {
+      required: true, reason: "Purchased Edit & Review product requires review",
+    });
+  }
+  for (const title of ["Print Only / No Review", "Cake topper with review options", "Edit & Review / No Review"]) {
+    assert.equal(customerReviewDecision({ title, packageSku }).required, false);
+  }
+});
 
 const inbound = (id, channel, text_content) => ({ id, channel, text_content, direction: "inbound" });
 const detail = {
