@@ -14,9 +14,16 @@ const received = (m: Inbound) => Date.parse(m.received_at || m.timestamp);
 const short = (s: unknown, n = 150) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 const malaysia = 8 * 60 * 60 * 1000;
 const minute = 60000;
+const localDate = new Intl.DateTimeFormat('ms-MY', {
+  timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'long',
+});
+
+function dueTime(due: unknown) {
+  return /^\d{13}$/.test(String(due)) ? Number(due) : Date.parse(String(due || ''));
+}
 
 export function cutoffFor(due: unknown, shipBy?: string): string | null {
-  const time = /^\d{13}$/.test(String(due)) ? Number(due) : Date.parse(String(due || ''));
+  const time = dueTime(due);
   if (!Number.isFinite(time)) return null;
   const day = new Date(time + malaysia).toISOString().slice(0, 10);
   let cutoff = Date.parse(day + 'T14:30:00+08:00');
@@ -29,13 +36,16 @@ export function cutoffFor(due: unknown, shipBy?: string): string | null {
   return new Date(cutoff).toISOString();
 }
 
-export function reviewCopy(reference: string, label: string, cutoff: string | null) {
-  const deadline = cutoff ? new Intl.DateTimeFormat('ms-MY', {
-    timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'long',
-  }).format(new Date(cutoff)) + ', 2.30 petang' : null;
+export function reviewCopy(reference: string, label: string, cutoff: string | null, due: unknown) {
+  const deadline = cutoff ? localDate.format(new Date(cutoff)) + ', 2.30 petang' : null;
+  const dueAt = dueTime(due);
+  const postage = Number.isFinite(dueAt)
+    ? '\n\nKami jangka pos pada ' + localDate.format(dueAt) + ' sekitar pukul 5.00 petang.'
+    : '';
   return 'Hi! Ini preview untuk order ' + reference + '\n' + short(label) +
     '\n\nDesign dah okay? Kalau nak ubah apa-apa, bagitahu je ya. Confirm awal supaya kami boleh hantar lebih cepat ⚡' +
-    (deadline ? '\n\nKalau tiada balasan sebelum ' + deadline + ', kami akan teruskan dengan design ini.' : '');
+    (deadline ? '\n\nKalau tiada balasan sebelum ' + deadline + ', kami akan teruskan dengan design ini.' : '') +
+    postage;
 }
 
 export function responseBatch(messages: Inbound[], sentAt: string, now: number, cursor?: string) {
