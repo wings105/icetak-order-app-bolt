@@ -209,7 +209,7 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
   const request = {
     ...context, action: 'send', conversation_id: destination.conversation_id, request_id: job.id,
     text_request_id: job.text_request_id,
-    text: reviewCopy(order.reference, label, cutoff),
+    text: reviewCopy(order.reference, label, cutoff, task.due_date),
   };
   const sentAt = new Date().toISOString();
   let result;

@@ -5,12 +5,15 @@ import { reviewDecision, verifiedPreview } from "../supabase/functions/customer-
 import { customerReviewDecision } from "../supabase/functions/clickup-order-brief/lifecycle.ts";
 import { cutoffFor, reviewCopy, responseBatch, naturalDecision, exactDecision } from "../supabase/functions/customer-design-review/conversation.ts";
 
-test("The message uses the due date at 2.30 pm MYT and stays before Shopee ship-by", () => {
+test("The message uses the due date for the 5 pm MYT postage estimate separately from the reply cutoff", () => {
   assert.equal(cutoffFor('2026-12-15T00:56:00+08:00'), '2026-12-15T06:30:00.000Z');
   assert.equal(cutoffFor('2026-12-15T00:56:00+08:00','2026-12-15T00:56:39+08:00'), '2026-12-14T06:30:00.000Z');
-  const copy = reviewCopy('ORDER123','Edible 3.5 × 3.5 inci · Bulat','2026-12-14T06:30:00.000Z');
+  const due = String(Date.parse('2026-12-15T00:56:00+08:00'));
+  const copy = reviewCopy('ORDER123','Edible 3.5 × 3.5 inci · Bulat','2026-12-14T06:30:00.000Z',due);
   assert.match(copy,/14 Disember, 2\.30 petang/);
+  assert.match(copy,/Kami jangka pos pada 15 Disember sekitar pukul 5\.00 petang\./);
   assert.doesNotMatch(copy,/Balas LULUS|kod/i);
+  assert.doesNotMatch(reviewCopy('ORDER123','Edible',null,null),/jangka pos/i);
 });
 
 test("Customer feedback waits one minute and groups text, later corrections, and images", () => {
