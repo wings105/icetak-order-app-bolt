@@ -12,6 +12,11 @@ type Version = {id:string|null;note:string|null;created_at:string|null};
 type Detail = {selected:string|null;viewed:string|null;versions:Version[];image_url:string;original_url:string;updated_at:string;source_attachment_id:string;action:Action|null};
 const loginLink='/?admin=v2&view=acrylic-production&aiReview=1';
 const fileTypes=['image/png','image/jpeg','image/webp'];
+const productionNoteSnippets=[
+ '#nota cut seperti size ni',
+ '#nota adjust ikut size dia order.',
+];
+const maxNoteLength=3000;
 const pendingLabels={approve:'Menunggu pengesahan ClickUp untuk masuk printing…',edit:'OpenAI sedang siapkan versi baharu…',manual:'Menyimpan design manual dan mengesahkan preview…'};
 const dueTime=new Intl.DateTimeFormat('en-MY',{timeZone:'Asia/Kuala_Lumpur',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
 function dueLabel(value:string|null){
@@ -54,6 +59,7 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
  const [history,setHistory]=useState<string|null>(null);
  const [mode,setMode]=useState<Action['operation']>('approve');
  const [note,setNote]=useState('');
+ const customNote=note.split('\n').filter(line=>!productionNoteSnippets.includes(line.trim().toLowerCase())).join('\n').trimEnd();
  const [reference,setReference]=useState<File|null>(null);
  const [editEnabled,setEditEnabled]=useState(false);
  const [loading,setLoading]=useState(true);
@@ -271,7 +277,14 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
      {!editEnabled&&mode==='edit'&&<p>Edit AI dijeda dalam OpenAI Control.</p>}
      <form className="acp-ai-form" onSubmit={event=>void send(event,Boolean(failedApproval&&mode==='approve'))}>
       <label htmlFor="acp-ai-note">{mode==='edit'?'Arahan edit':mode==='manual'?'Paste design baru dan tulis komen (pilihan)':'Nota untuk production (pilihan)'}</label>
-      <textarea id="acp-ai-note" onPaste={mode==='approve'?undefined:paste} value={note} onChange={event=>setNote(event.target.value)} maxLength={3000} required={mode==='edit'}
+      {mode==='approve'&&<div className="acp-pills" role="group" aria-label="Snippet nota production">
+       {productionNoteSnippets.map(snippet=>{
+        const value=customNote?customNote+'\n'+snippet:snippet;
+        return <button key={snippet} type="button" disabled={blocked||Boolean(failedApproval)||value.length>maxNoteLength}
+         aria-pressed={note===value} onClick={()=>setNote(value)}>{snippet}</button>;
+       })}
+      </div>}
+      <textarea id="acp-ai-note" onPaste={mode==='approve'?undefined:paste} value={note} onChange={event=>setNote(event.target.value)} maxLength={maxNoteLength} required={mode==='edit'}
        disabled={blocked||Boolean(failedApproval&&mode==='approve')} placeholder={mode==='edit'?'Taip arahan edit dan paste gambar rujukan di sini jika perlu.':mode==='manual'?'Paste design Photoshop di sini. Komen disimpan pada task.':'Nota ini muncul dalam komen ClickUp.'}/>
       {mode!=='approve'&&<div className="acp-ai-reference">
        <span>Paste gambar di atas dengan Ctrl+V atau ⌘V. PNG, JPG atau WebP sehingga 8 MB.</span>
