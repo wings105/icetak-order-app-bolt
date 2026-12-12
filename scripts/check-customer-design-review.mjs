@@ -179,6 +179,7 @@ test("Acrylic handoff uses the projected task attachment, not a newer reference 
   const detail={original_attachment:'design'};
   assert.equal(acrylicReviewPreview([photo,manual],detail),manual);
   assert.equal(acrylicReviewPreview([photo],detail),null);
+  assert.equal(acrylicReviewPreview([{...manual,name:'REVIEW-REF-photo.png'}],detail),null);
   assert.equal(acrylicReviewPreview([manual],{...detail,selected:'private-version'}),null);
   assert.equal(acrylicReviewPreview([manual],{...detail,action:{operation:'manual',state:'running'}}),null);
 });
