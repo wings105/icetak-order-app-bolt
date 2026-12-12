@@ -1,10 +1,22 @@
 type Message = { id?: string; timestamp?: string; text?: string; type?: string; button?: string; reply_to?: string };
 
-export function verifiedPreview<T extends { id?: string; name?: string; title?: string; is_image?: boolean }>(attachments: T[], reference: string, task: string) {
+export function previewUploadedAt(value: unknown) {
+  return /^\d{13}$/.test(String(value)) ? Number(value) : Date.parse(String(value || ''));
+}
+
+export function verifiedPreview<T extends { id?: string; name?: string; title?: string; is_image?: boolean; at?: string }>(
+  attachments: T[], reference: string, task: string, revised = false,
+) {
   const filename = ("PRINT-" + reference + "-" + task + "-1").toLowerCase();
-  const candidates = attachments.filter(a => a.id && a.is_image &&
-    [filename + ".jpg", filename + ".jpeg", filename + ".png"].includes(String(a.name || a.title || "").toLowerCase()));
-  return candidates.length === 1 ? candidates[0] : null;
+  const candidates = attachments.filter(a => {
+    const name = String(a.name || a.title || "").toLowerCase();
+    return a.id && a.is_image && name.startsWith(filename) &&
+      /^(?:-v[1-9]\d*)?\.(?:jpe?g|png)$/.test(name.slice(filename.length));
+  });
+  if (candidates.length <= 1) return candidates[0] || null;
+  if (!revised || candidates.some(a => !Number.isFinite(previewUploadedAt(a.at)))) return null;
+  const sorted = candidates.sort((a,b) => previewUploadedAt(b.at) - previewUploadedAt(a.at));
+  return previewUploadedAt(sorted[0].at) > previewUploadedAt(sorted[1].at) ? sorted[0] : null;
 }
 
 export function reviewDecision(input: {

@@ -3,8 +3,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { originalAttachment, panelFields, reviewField, REVIEW_FIELD, taskAttachments } from '../task-clickup/panel.ts';
 import { reviewNotice, reviewPhone } from '../_shared/review-route.ts';
 import { hasReviewRequired } from '../clickup-order-brief/lifecycle.ts';
-import { verifiedPreview } from './decision.ts';
-import { batchReviews, classify, customerProof, cutoffFor, exactDecision, naturalDecision, responseBatch, reviewCopy, revisionImages } from './conversation.ts';
+import { previewUploadedAt, verifiedPreview } from './decision.ts';
+import { approvalForLatestPreview, batchReviews, classify, customerProof, cutoffFor, exactDecision, naturalDecision, responseBatch, reviewCopy, revisionImages } from './conversation.ts';
 import type { Inbound, Review, Result } from './conversation.ts';
 import { reviewReferenceImage } from './reference.ts';
 import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
@@ -159,8 +159,8 @@ async function taskState(path: string, job: Data, click: ReturnType<typeof conne
   const attachments = taskAttachments(task);
   const prefix = ('PRINT-' + job.order_reference + '-' + job.task_id + '-').toLowerCase();
   if (attachments.some(a => a.is_image && String(a.name).toLowerCase().startsWith(prefix) &&
-    /^[2-9]\d*\.|^1\d+\./.test(String(a.name).slice(prefix.length)))) throw Error('review_multiple_artworks');
-  const preview = verifiedPreview(attachments, job.order_reference, job.task_id);
+    /^(?:[2-9]\d*|1\d+)(?:-v[1-9]\d*)?\./i.test(String(a.name).slice(prefix.length)))) throw Error('review_multiple_artworks');
+  const preview = verifiedPreview(attachments,job.order_reference,job.task_id,!!job.previous_review_id);
   if (!preview || (job.attachment_id && job.attachment_id !== preview.id)) throw Error('review_preview_unverified');
   const field = reviewField(task);
   const stage = field.options.find((o: Data) => o.id === field.value)?.name;
@@ -170,9 +170,20 @@ async function taskState(path: string, job: Data, click: ReturnType<typeof conne
 async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
   const order = await currentOrder(job);
   const path = 'task/' + job.task_id;
-  const { task, preview, stage } = await taskState(path, { ...job, order_reference: order.reference }, conn.click);
-  if (norm(task.status?.status) !== 'review' || !designReady(stage)) {
+  const {data:previous,error:previousError} = await db.from(table)
+    .select('id,attachment_id,sent_at,channel,conversation_id,provider_ids')
+    .eq('task_id',job.task_id).eq('order_reference',order.reference).neq('id',job.id)
+    .not('sent_at','is',null).order('sent_at',{ascending:false}).limit(1).maybeSingle();
+  if (previousError) throw Error('review_history_unavailable');
+  const scoped = {...job,order_reference:order.reference,previous_review_id:previous?.id || null};
+  const { task, preview, stage } = await taskState(path,scoped,conn.click);
+  const editingStage = previous && ['request editing','review by customer','approved'].includes(stage);
+  if (norm(task.status?.status) !== 'review' || (!designReady(stage) && !editingStage)) {
     throw Error('review_task_not_ready');
+  }
+  if (previous && (!previous.attachment_id || !previous.provider_ids?.length || preview.id === previous.attachment_id ||
+      !(previewUploadedAt(preview.at) > Date.parse(previous.sent_at)))) {
+    throw Error('review_needs_new_preview');
   }
   if (!hasReviewRequired(task)) throw Error('review_required_unchecked');
   const { data: row, error } = await db.from('clickup_order_brief_jobs').select('brief,order_reference').eq('task_id', job.task_id).maybeSingle();
@@ -180,6 +191,7 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
   const route = row?.brief?.review_route;
   if (error || row?.order_reference !== order.reference || route?.synced !== true ||
       !['whatsapp', 'shopee'].includes(route.channel)) throw Error('review_route_unverified');
+  if (previous && route.channel !== previous.channel) throw Error('review_original_route_changed');
   const notice = reviewNotice(task);
   const picked = notice?.values.filter(v => Object.values(notice.choices).includes(v));
   const manualNotice = task.custom_fields?.find((f: Data) => f.id === 'a8d00473-0010-4310-a0f0-aea2cf1a2f67');
@@ -200,19 +212,21 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
     ...(order.directBinding ? {direct:order.directBinding} : {}) };
   const destination = await conn.bridge({ ...context, action: 'resolve' });
   if (destination.ok !== true || !destination.conversation_id) throw Error(destination.reason || 'review_conversation_unverified');
+  if (previous && destination.conversation_id !== previous.conversation_id) throw Error('review_original_conversation_changed');
   const asset = await originalAttachment(preview);
-  const fresh = await taskState(path, { ...job, order_reference: order.reference, attachment_id: preview.id }, conn.click);
+  const fresh = await taskState(path,{...scoped,attachment_id:preview.id},conn.click);
   if (fresh.task.date_updated !== task.date_updated) throw Error('review_task_changed_before_send');
 
   const label = productLabel(task,row.brief,order);
   const calculated = cutoffFor(task.due_date,order.shipBy);
   const cutoff = calculated && Date.parse(calculated) > Date.now() ? calculated : null;
   await update(job, { order_reference: order.reference, attachment_id: preview.id, channel: route.channel,
-    conversation_id: destination.conversation_id, product_label: label, review_cutoff_at: cutoff }, false);
+    conversation_id: destination.conversation_id, product_label: label, review_cutoff_at: cutoff,
+    previous_review_id:scoped.previous_review_id }, false);
   const request = {
     ...context, action: 'send', conversation_id: destination.conversation_id, request_id: job.id,
     text_request_id: job.text_request_id,
-    text: reviewCopy(order.reference, label, cutoff, task.due_date),
+    text: reviewCopy(order.reference,label,cutoff,task.due_date,!!previous),
   };
   const sentAt = new Date().toISOString();
   let result;
@@ -288,14 +302,22 @@ function readRequest(job: Data) {
     after: job.response_cursor || undefined };
 }
 
+async function finishSuperseded(job: Data) {
+  const {data,error} = await db.from(table).select('id').eq('previous_review_id',job.id).limit(1).maybeSingle();
+  if (error) throw Error('review_scope_unavailable');
+  if (!data) return false;
+  await update(job,{state:'attention',reason:'review_preview_superseded',resolved_at:new Date().toISOString()});
+  return true;
+}
+
 async function relatedReviews(job: Data, label: string, messages: Parameters<typeof batchReviews>[1]) {
   const { data: jobs, error } = await db.from(table)
     .select('id,task_id,order_reference,product_label,provider_ids,sent_at,resolved_at,state')
-    .eq('conversation_id',job.conversation_id).eq('channel',job.channel)
+    .eq('conversation_id',job.conversation_id).eq('channel',job.channel).neq('task_id',job.task_id)
     .in('state',['delivery','waiting','approved','revision','attention','no_response'])
     .order('sent_at',{ascending:false}).limit(41);
   if (error || !jobs || jobs.length > 40) throw Error('review_scope_unavailable');
-  const peers = jobs.filter(r => r.id !== job.id && r.sent_at && r.provider_ids?.length);
+  const peers = jobs.filter(r => r.sent_at && r.provider_ids?.length);
   const peerTasks = [...new Set(peers.filter(r => !r.resolved_at).map(r => r.task_id))];
   const current = peerTasks.length ? await db.from('ai_clickup_work_snapshots').select('task_id,clickup_status')
     .eq('list_id','18375902').in('task_id',peerTasks) : {data:[],error:null};
@@ -310,6 +332,7 @@ async function relatedReviews(job: Data, label: string, messages: Parameters<typ
 }
 
 async function response(job: Data, conn: ReturnType<typeof connectors>) {
+  if (await finishSuperseded(job)) return;
   const order = await currentOrder(job);
   const path = 'task/' + job.task_id;
   const request = {...readRequest(job),direct:order.directBinding};
@@ -327,7 +350,8 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
   }
   const batch = responseBatch(result.inbound || [],job.sent_at,Date.now(),job.response_cursor);
   if (job.state === 'delivery' && stage !== 'review by customer') {
-    if (norm(task.status?.status) !== 'review' || !designReady(stage)) {
+    const editingStage = job.previous_review_id && ['request editing','approved'].includes(stage);
+    if (norm(task.status?.status) !== 'review' || (!designReady(stage) && !editingStage)) {
       throw Error('review_delivery_clickup_conflict');
     }
     const option = options.find((o: Data) => norm(o.name) === 'review by customer');
@@ -336,7 +360,8 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
     if ((await taskState(path, job, conn.click)).stage !== 'review by customer') throw Error('review_stage_unconfirmed');
   }
   if (job.state === 'delivery') {
-    await noteOnce(path, job, 'delivery', 'Preview dihantar melalui ' + job.channel + ' dan disahkan oleh provider. Fail: ' + preview.name, conn);
+    await noteOnce(path,job,'delivery',(job.previous_review_id ? 'Preview terbaru selepas edit' : 'Preview') +
+      ' dihantar melalui ' + job.channel + ' dan disahkan oleh provider. Fail: ' + preview.name,conn);
     await update(job, { state: 'waiting', poll_at: poll() });
     return;
   }
@@ -357,8 +382,15 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
     await update(job, { poll_at: poll() });
     return;
   }
-  const { target, reviews } = await relatedReviews(job,job.product_label || productLabel(task,{},order),batch.messages);
-  const direct = exactDecision(job.channel,target,batch.messages);
+  const relevant = job.previous_review_id
+    ? batch.messages.filter(m => !m.reply_to || job.provider_ids.includes(m.reply_to))
+    : batch.messages;
+  if (!relevant.length) {
+    await update(job,{response_cursor:batch.cursor,poll_at:poll()});
+    return;
+  }
+  const { target, reviews } = await relatedReviews(job,job.product_label || productLabel(task,{},order),relevant);
+  const direct = exactDecision(job.channel,target,relevant);
   let decision: Result;
   if (direct) {
     decision = direct;
@@ -366,8 +398,8 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
     const apiKey = Deno.env.get('OPENAI_API_KEY');
     if (!apiKey || await openAiPauseResponse('clickup-order-brief')) throw Error('review_classifier_unavailable');
     try {
-      const output = await classify(apiKey,Deno.env.get('ICETAK_REVIEW_MODEL') || 'gpt-4.1-mini',reviews,batch.messages);
-      decision = naturalDecision(target,reviews,batch.messages,output);
+      const output = await classify(apiKey,Deno.env.get('ICETAK_REVIEW_MODEL') || 'gpt-4.1-mini',reviews,relevant);
+      decision = naturalDecision(target,reviews,relevant,output);
     } catch {
       throw Error('review_classifier_unavailable');
     }
@@ -376,6 +408,14 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
   if (latest.ok !== true) throw Error('review_response_unavailable');
   if (latest.truncated || responseBatch(latest.inbound || [],job.sent_at,Date.now(),job.response_cursor).signature !== batch.signature) {
     await update(job,{poll_at:poll()});
+    return;
+  }
+  if (job.previous_review_id && (
+    (decision.outcome === 'approved' && !approvalForLatestPreview(target,decision.evidence,relevant)) ||
+    (decision.outcome === 'attention' && !relevant.some(m => m.reply_to))
+  )) {
+    await noteOnce(path,job,'latest_preview_reply','Kelulusan masih menunggu balasan yang merujuk kepada preview terbaru. Semak Unified Inbox.',conn);
+    await update(job,{response_cursor:batch.cursor,poll_at:poll(),reason:'review_latest_preview_reply_required'});
     return;
   }
   if (decision.outcome === 'attention') {
@@ -389,12 +429,13 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
     return;
   }
   const replyId = decision.evidence.at(-1);
+  if (await finishSuperseded(job)) return;
   const targetStage = decision.outcome === 'approved' ? 'approved' : 'request editing';
-  const proof = customerProof(job.channel,job.id,decision.evidence,batch.messages,decision.outcome);
+  const proof = customerProof(job.channel,job.id,decision.evidence,relevant,decision.outcome);
   if (decision.outcome === 'approved' && !proof) throw Error('review_approval_proof_unavailable');
   const heading = decision.outcome === 'approved' ? 'Pelanggan luluskan preview versi ini.'
     : 'Pelanggan minta ubah preview versi ini.';
-  const editImages = decision.outcome === 'revision' ? revisionImages(target,reviews,batch.messages) : null;
+  const editImages = decision.outcome === 'revision' ? revisionImages(target,reviews,relevant) : null;
   const evidence = [...new Set([...decision.evidence,...(editImages?.matching.map(m => m.id) || [])])];
   let comment = heading + ' Fail: ' + preview.name + (proof ? '\n\n'+proof : '');
   const fresh = await taskState(path,job,conn.click);

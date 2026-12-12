@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { chooseReviewRoute, syncReviewNotice, REVIEW_NOTICE_ID } from "../supabase/functions/_shared/review-route.ts";
 import { reviewDecision, verifiedPreview } from "../supabase/functions/customer-design-review/decision.ts";
 import { customerReviewDecision } from "../supabase/functions/clickup-order-brief/lifecycle.ts";
-import { customerProof, cutoffFor, reviewCopy, responseBatch, naturalDecision, exactDecision, revisionImages } from "../supabase/functions/customer-design-review/conversation.ts";
+import { approvalForLatestPreview, customerProof, cutoffFor, reviewCopy, responseBatch, naturalDecision, exactDecision, revisionImages } from "../supabase/functions/customer-design-review/conversation.ts";
 
 test("Approval proof quotes only the matched customer evidence and records the local reply time", () => {
   const timestamp = '2030-05-18T22:07:19.000Z';
@@ -160,6 +160,31 @@ test("Dispatch chooses only the exact versioned print attachment, and rejects mu
   assert.equal(verifiedPreview([art], "ORDER1", "fixture-task")?.id, "asset");
   assert.equal(verifiedPreview([art, { ...art, id: "another" }], "ORDER1", "fixture-task"), null);
   assert.equal(verifiedPreview([{ ...art, name: "customer-reference.jpg" }], "ORDER1", "fixture-task"), null);
+});
+
+test("A resend selects the newest verified upload for the same final artwork", () => {
+  const original={id:'old',name:'PRINT-ORDER1-task1-1.jpg',is_image:true,at:'2030-05-18T22:00:00Z'};
+  const edited={id:'edited',name:'PRINT-ORDER1-task1-1-v2.jpg',is_image:true,at:'2030-05-18T22:10:00Z'};
+  const reference={...edited,id:'customer-photo',name:'REVIEW-REF-photo.jpg'};
+  assert.equal(verifiedPreview([edited,original,reference],'ORDER1','task1',true)?.id,'edited');
+  assert.equal(verifiedPreview([edited,original],'ORDER1','task1'),null);
+  assert.equal(verifiedPreview([{...edited,name:original.name},original],'ORDER1','task1',true)?.id,'edited');
+  assert.equal(verifiedPreview([{...edited,at:original.at},original],'ORDER1','task1',true),null);
+  assert.equal(verifiedPreview([{...edited,at:''},original],'ORDER1','task1',true),null);
+  assert.match(reviewCopy('ORDER1','Edible',null,null,true),/Reply pada gambar terbaru/);
+});
+
+test("A revised preview requires positive reply context for the exact new message", () => {
+  const target={id:'new-review',reference:'ORDER1',label:'Edible',providerIds:['new-preview','new-text'],sentAt:at};
+  const old={...reply,reply_to:'old-preview',text:'Dah okay'};
+  assert.equal(approvalForLatestPreview(target,[old.id],[old]),false);
+  assert.equal(approvalForLatestPreview(target,[old.id],[{...old,reply_to:null}]),false);
+  assert.equal(approvalForLatestPreview(target,[old.id],[{...old,reply_to:'new-preview'}]),true);
+  assert.equal(approvalForLatestPreview(target,[old.id,'unlinked'],[
+    {...old,reply_to:'new-preview'},{...old,id:'unlinked',reply_to:null},
+  ]),false);
+  assert.equal(approvalForLatestPreview(target,[old.id],[{...old,reply_to:'new-preview',button:'old-review:approve'}]),false);
+  assert.equal(approvalForLatestPreview(target,[old.id],[{...old,reply_to:'new-preview',button:'new-review:approve'}]),true);
 });
 
 const at = "2026-12-10T13:00:00.000Z";

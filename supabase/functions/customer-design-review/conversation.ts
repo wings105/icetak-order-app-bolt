@@ -36,16 +36,25 @@ export function cutoffFor(due: unknown, shipBy?: string): string | null {
   return new Date(cutoff).toISOString();
 }
 
-export function reviewCopy(reference: string, label: string, cutoff: string | null, due: unknown) {
+export function reviewCopy(reference: string, label: string, cutoff: string | null, due: unknown, revised = false) {
   const deadline = cutoff ? localDate.format(new Date(cutoff)) + ', 2.30 petang' : null;
   const dueAt = dueTime(due);
   const postage = Number.isFinite(dueAt)
     ? '\n\nKami jangka pos pada ' + localDate.format(dueAt) + ' sekitar pukul 5.00 petang.'
     : '';
-  return 'Hi! Ini preview untuk order ' + reference + '\n' + short(label) +
+  return (revised ? 'Hi! Ini preview terbaru untuk order ' : 'Hi! Ini preview untuk order ') + reference + '\n' + short(label) +
     '\n\nDesign dah okay? Kalau nak ubah apa-apa, bagitahu je ya. Confirm awal supaya kami boleh hantar lebih cepat ⚡' +
+    (revised ? '\n\nBoleh guna Reply pada gambar terbaru ni untuk confirm ya.' : '') +
     (deadline ? '\n\nKalau tiada balasan sebelum ' + deadline + ', kami akan teruskan dengan design ini.' : '') +
     postage;
+}
+
+export function approvalForLatestPreview(target: Review, evidence: string[], messages: Inbound[]) {
+  return evidence.length > 0 && evidence.every(id => {
+    const message = messages.find(m => m.id === id);
+    return message?.reply_to && target.providerIds.includes(message.reply_to) &&
+      (message.button ? message.button === target.id + ':approve' : !!message.text?.trim());
+  });
 }
 
 const proofTime = new Intl.DateTimeFormat('ms-MY', {
