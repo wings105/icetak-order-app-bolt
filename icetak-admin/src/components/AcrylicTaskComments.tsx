@@ -100,6 +100,9 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh,children}:
   return ()=>{request.current++;};
  },[nearby,updatedAt,refresh,load]);
 
+ const brief=showAutoBrief?page?.comments.map(comment=>autoBriefBody(comment.text,taskId)).find(Boolean):undefined;
+ const briefPhone=brief?.match(/^chat whatsapp:[^\r\n]*https:\/\/wa\.me\/(\d{8,15})(?!\d)/im)?.[1];
+ const phone=page?.phone||briefPhone;
  const note = page?.comments.find(isProductionNote);
  const hasHistory = Boolean(page?.comments.length);
  const comments = <section className="acp-comments" ref={section} aria-label="Komen ClickUp">
@@ -107,10 +110,10 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh,children}:
    <strong>NOTA PRODUKSI</strong>
    <CommentEntry comment={note} productionNote/>
   </aside>}
-  {(hasHistory || page?.phone || error) && <div className="acp-comment-tools">
+  {(hasHistory || phone || error) && <div className="acp-comment-tools">
    {hasHistory && <button type="button" onClick={()=>dialog.current?.showModal()}>Lihat semua komen</button>}
    {error && <button type="button" disabled={loading} onClick={()=>void load()}>Cuba semula komen</button>}
-   <WhatsAppShortcuts phone={page?.phone} name="customer"/>
+   <WhatsAppShortcuts phone={phone} name="customer"/>
   </div>}
   <dialog className="acp-comment-dialog" ref={dialog} aria-label="Komen ClickUp" onClick={event=>{
    if(event.target === event.currentTarget) event.currentTarget.close();
@@ -126,7 +129,6 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh,children}:
   </dialog>
  </section>;
  if(!showAutoBrief)return comments;
- const brief=page?.comments.map(comment=>autoBriefBody(comment.text,taskId)).find(Boolean);
  return <div className="acp-ai-artwork-layout" ref={artwork}>
   <div>{children}{comments}</div>
   <aside className="acp-ai-autobrief" aria-label="AutoBrief">

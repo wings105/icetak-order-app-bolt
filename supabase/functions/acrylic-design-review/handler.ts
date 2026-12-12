@@ -247,7 +247,7 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
   if (!REVIEW_STAGES.includes(statusOf(task))) throw Error('TASK_CHANGED');
   if (!job.receipt.validated) {
    if (String(task.date_updated)!==job.expected_task_updated ||
-       !task.attachments?.some((a:Data)=>String(a.id)===job.original_attachment&&!a.deleted&&!a.is_deleted)) throw Error('TASK_CHANGED');
+       (job.original_attachment && !task.attachments?.some((a:Data)=>String(a.id)===job.original_attachment&&!a.deleted&&!a.is_deleted))) throw Error('TASK_CHANGED');
    await record({validated:true});
   }
   let attachment=activeAttachment(task);
@@ -343,7 +343,7 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
     const list=await rpc('list');
     return reply({...list,items:list.items.flatMap((item:Data)=>{
      const original_url=clickUpAssetUrl(item.original_url);
-     return original_url?[{...item,original_url,image_url:clickUpAssetUrl(item.image_url)||original_url}]:[];
+     return [{...item,original_url,image_url:clickUpAssetUrl(item.image_url)||original_url}];
     })});
    }
    const task_id=String(body.task_id||'');
@@ -361,7 +361,7 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
     const selected=versions.find(item=>item.id===requested);
     if (!selected) return reply({ok:false,error:MESSAGE.VERSION_CHANGED},409);
     const original=clickUpAssetUrl(detail.original_url);
-    if (!original) throw Error('ATTACHMENT_MISSING');
+    if (detail.original_attachment && !original) throw Error('ATTACHMENT_MISSING');
     const image=selected.id?await sign(revisionPath(task_id,selected.id)):clickUpAssetUrl(detail.image_url)||original;
     return reply({ok:true,versions,selected:detail.selected,viewed:selected.id,
      updated_at:detail.updated_at,source_attachment_id:detail.original_attachment,action:detail.action,
@@ -373,7 +373,7 @@ export function createAcrylicDesignReview({url,key,aiKey,fetcher=fetch,schedule}
    const expected_task_updated=String(body.updated_at||'');
    const source_attachment_id=String(body.source_attachment_id||'');
    if (!['approve','edit','manual'].includes(operation) || !UUID.test(id||'') || (base_id&&!UUID.test(base_id)) ||
-      !/^\d{10,16}$/.test(expected_task_updated) || !source_attachment_id || source_attachment_id.length>200 || note.length>3000 || (operation==='edit'&&!note)) {
+      !/^\d{10,16}$/.test(expected_task_updated) || (operation!=='manual'&&!source_attachment_id) || source_attachment_id.length>200 || note.length>3000 || (operation==='edit'&&!note)) {
     return reply({ok:false,error:'Semak versi dan arahan sebelum hantar.'},400);
    }
    if (operation==='edit') {

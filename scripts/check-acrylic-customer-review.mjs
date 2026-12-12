@@ -9,9 +9,9 @@ const source=(await readFile(path,'utf8')).replace(/^import 'jsr:.*';$/m,'')
 let handle;
 globalThis.Deno={env:{get:k=>({SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'fixture',ICETAK_MCP_WHATSAPP_IMAGE_KEY:'fixture'})[k]},serve:fn=>{handle=fn;}};
 const id='acrylicQA', field='01cec4ef-a30b-443d-a43a-9ab09835b78c', asset='https://attachments.clickup.com/art.png';
-const current={id,list:{id:'18375902'},name:'QA',status:{status:'acrylic'},custom_fields:[{id:field,value:null,type_config:{options:[{id:'approved',name:'Approved',orderindex:1}]}}],attachments:[{id:'art',url:asset,title:'Artwork.png'}]};
+const current={id,list:{id:'18375902'},name:'QA',status:{status:'acrylic'},custom_fields:[{id:field,value:null,type_config:{options:[{id:'approved',name:'Approved',orderindex:1},{id:'edit',name:'Request Editing',orderindex:2}]}}],attachments:[{id:'art',url:asset,title:'Artwork.png',date:'1797000000000'}]};
 const cards={[id]:{stage:'acrylic',review_required:false}};
-let designAction=null, selected=null;
+let designAction=null, selected=null, previous=[];
 const writes=[];
 globalThis.fetch=async(input,init={})=>{
  const u=new URL(input), body=typeof init.body==='string'?JSON.parse(init.body):init.body;
@@ -23,6 +23,7 @@ globalThis.fetch=async(input,init={})=>{
   if(n==='icetak_acrylic_review_cards')return Response.json(cards);
   if(n==='icetak_acrylic_design_review')return Response.json({action:designAction,original_attachment:'art',selected});
   if(n==='icetak_acrylic_production_snapshot')return Response.json({rows:[{task_id:id,jobs:['Acrylic cake topper']}]});
+  if(n==='customer_design_review_jobs')return Response.json(previous);
   if(n==='icetak_project_clickup_work')return Response.json({});
  }
  if(u.hostname==='api.clickup.com'&&u.pathname.endsWith('/task/'+id)){
@@ -48,4 +49,12 @@ assert.equal(writes.length,0);
 assert.equal((await post(handoff)).data.status,'review');
 assert.equal((await post(handoff)).data.already,true);
 assert.deepEqual(writes,[{status:'review'}]);
+const resend={...handoff,action:'resend_review'};
+assert.equal((await post(resend)).status,409);
+current.custom_fields[0].value='edit';
+previous=[{attachment_id:'art',sent_at:'2026-12-01T01:00:00Z',state:'revision'}];
+assert.equal((await post(resend)).status,409);
+previous[0].attachment_id='older-art';
+assert.equal((await post(resend)).data.status,'review');
+assert.deepEqual(writes,[{status:'review'},{status:'acrylic'},{status:'review'}]);
 console.log('Acrylic handoff writes only Review status, rejects stale or pending artwork and repeats safely.');
