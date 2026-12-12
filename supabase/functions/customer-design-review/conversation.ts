@@ -48,6 +48,33 @@ export function reviewCopy(reference: string, label: string, cutoff: string | nu
     postage;
 }
 
+const proofTime = new Intl.DateTimeFormat('ms-MY', {
+  timeZone: 'Asia/Kuala_Lumpur', day: '2-digit', month: '2-digit', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
+export function approvalProof(
+  channel: 'shopee' | 'whatsapp', reviewId: string, evidence: string[], messages: Inbound[],
+) {
+  const ids = new Set(evidence);
+  const seen = new Set<string>();
+  const excerpts: string[] = [];
+  for (const message of messages) {
+    if (!ids.has(message.id) || seen.has(message.id)) continue;
+    seen.add(message.id);
+    const original = message.text?.trim();
+    const wording = channel === 'whatsapp' && message.button === reviewId + ':approve'
+      ? 'Butang “Lulus design”'
+      : original ? '“' + (original.length > 500 ? original.slice(0,500) + '…' : original) + '”' : '';
+    if (!wording) continue;
+    const at = Date.parse(message.timestamp || message.received_at || '');
+    excerpts.push(wording + (Number.isFinite(at) ? ' — ' + proofTime.format(at) + ' MYT' : ''));
+  }
+  if (!excerpts.length) return null;
+  return 'Bukti kelulusan pelanggan · ' + (channel === 'whatsapp' ? 'WhatsApp' : 'ShopeeChat') +
+    '\n' + excerpts.slice(-6).join('\n');
+}
+
 export function responseBatch(messages: Inbound[], sentAt: string, now: number, cursor?: string) {
   const limit = cursor ? Date.parse(cursor) : Date.parse(sentAt) - 1;
   const seen = new Set<string>();
