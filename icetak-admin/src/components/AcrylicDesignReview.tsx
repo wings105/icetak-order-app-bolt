@@ -245,7 +245,7 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
      <a href={'https://app.clickup.com/t/'+task.task_id} target="_blank" rel="noreferrer">Buka task ClickUp ↗</a>
     </div><div className="acp-ai-meta"><strong>Versi {Math.max(viewedIndex+1,1)}</strong><span>{task.due_at?<time dateTime={task.due_at}>Due {dueLabel(task.due_at)}</time>:'Tiada due date'}</span></div></header>
     <AcrylicCustomerReview key={'review:'+task.task_id} card={reviewCards[task.task_id]} taskId={task.task_id} image={original} defaultOpen
-      version={detail?.viewed} sourceAttachment={detail?.source_attachment_id}
+      sourceAttachment={detail?.source_attachment_id}
       canUseImage={Boolean(detail&&detail.viewed===detail.selected&&imageReady&&!changingVersion&&!blocked&&!manualNeedsSync&&!detailError&&!(mode==='manual'&&reference))} onChanged={onCustomerReviewChanged}/>
     {detail&&<div className="acp-ai-versions acp-pills" role="group" aria-label="Versi design">
      {detail.versions.map((version,index)=><button key={version.id||'original'} type="button" disabled={busy} aria-pressed={detail.viewed===version.id}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chooseReviewRoute, syncReviewNotice, REVIEW_NOTICE_ID } from "../supabase/functions/_shared/review-route.ts";
-import { dispatchChannel, reviewDecision, verifiedPreview } from "../supabase/functions/customer-design-review/decision.ts";
+import { acrylicReviewPreview, dispatchChannel, reviewDecision, latestReviewImage } from "../supabase/functions/customer-design-review/decision.ts";
 import { customerReviewDecision } from "../supabase/functions/clickup-order-brief/lifecycle.ts";
 import { approvalForLatestPreview, customerProof, cutoffFor, reviewCopy, responseBatch, naturalDecision, exactDecision, revisionImages } from "../supabase/functions/customer-design-review/conversation.ts";
 
@@ -173,22 +173,22 @@ test("With a phone, AutoBrief does not overwrite a conflicting staff route", asy
   assert.equal(fixture.writes.length, 0);
 });
 
-test("Dispatch chooses only the exact versioned print attachment, and rejects multiple matching files", () => {
-  const art = { id: "asset", is_image: true, name: "PRINT-ORDER1-fixture-task-1.jpg" };
-  assert.equal(verifiedPreview([art], "ORDER1", "fixture-task")?.id, "asset");
-  assert.equal(verifiedPreview([art, { ...art, id: "another" }], "ORDER1", "fixture-task"), null);
-  assert.equal(verifiedPreview([{ ...art, name: "customer-reference.jpg" }], "ORDER1", "fixture-task"), null);
+test("Acrylic handoff uses the projected task attachment, not a newer reference or an uncommitted edit", () => {
+  const manual={id:'design',is_image:true,mime:'image/png',source:'Attachment task'};
+  const photo={...manual,id:'other'};
+  const detail={original_attachment:'design'};
+  assert.equal(acrylicReviewPreview([photo,manual],detail),manual);
+  assert.equal(acrylicReviewPreview([photo],detail),null);
+  assert.equal(acrylicReviewPreview([manual],{...detail,selected:'private-version'}),null);
+  assert.equal(acrylicReviewPreview([manual],{...detail,action:{operation:'manual',state:'running'}}),null);
 });
-
-test("A resend selects the newest verified upload for the same final artwork", () => {
-  const original={id:'old',name:'PRINT-ORDER1-task1-1.jpg',is_image:true,at:'2030-05-18T22:00:00Z'};
-  const edited={id:'edited',name:'PRINT-ORDER1-task1-1-v2.jpg',is_image:true,at:'2030-05-18T22:10:00Z'};
+test("Auto Review selects a unique latest task image and excludes revision references", () => {
+  const original={id:'old',name:'print.jpg',is_image:true,at:'2030-05-18T22:00:00Z'};
+  const edited={id:'edited',name:'manual.png',is_image:true,at:'2030-05-18T22:10:00Z'};
   const reference={...edited,id:'customer-photo',name:'REVIEW-REF-photo.jpg'};
-  assert.equal(verifiedPreview([edited,original,reference],'ORDER1','task1',true)?.id,'edited');
-  assert.equal(verifiedPreview([edited,original],'ORDER1','task1'),null);
-  assert.equal(verifiedPreview([{...edited,name:original.name},original],'ORDER1','task1',true)?.id,'edited');
-  assert.equal(verifiedPreview([{...edited,at:original.at},original],'ORDER1','task1',true),null);
-  assert.equal(verifiedPreview([{...edited,at:''},original],'ORDER1','task1',true),null);
+  assert.equal(latestReviewImage([edited,original,reference])?.id,'edited');
+  assert.equal(latestReviewImage([{...edited,at:original.at},original]),null);
+  assert.equal(latestReviewImage([{...edited,at:''},original]),null);
   assert.match(reviewCopy('ORDER1','Edible',null,null,true),/Reply pada gambar terbaru/);
 });
 

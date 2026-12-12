@@ -1,7 +1,6 @@
 import {useEffect,useState} from 'react';
 
 export type ReviewCard={stage:string;production_stage?:string;approved?:boolean;review_required?:boolean;sent?:boolean;pending_sync?:boolean};
-type Channel={expires_at:string|null;available:boolean};
 const env=import.meta.env;
 const base=env.VITE_SUPABASE_URL||env.SUPABASE_URL||'';
 const endpoint=base+'/functions/v1/acrylic-customer-review';
@@ -35,56 +34,34 @@ async function request(input:Record<string,unknown>){
  return data;
 }
 
-function countdown(channel:Channel|undefined,now:number) {
- if(!channel)return 'Tiada chat dipautkan';
- const ms=Date.parse(channel.expires_at||'')-now;
- if(!(ms>0))return '24H Closed';
- const total=Math.floor(ms/60000);
- return Math.floor(total/60)+'j '+String(total%60).padStart(2,'0')+'m';
-}
-
-export default function AcrylicCustomerReview({card,taskId,image,version,sourceAttachment,canUseImage=true,defaultOpen=false,onChanged}:{
- card?:ReviewCard;taskId:string;image?:string;version?:string|null;sourceAttachment?:string;canUseImage?:boolean;defaultOpen?:boolean;onChanged:()=>void;
+export default function AcrylicCustomerReview({card,taskId,image,sourceAttachment,canUseImage=true,defaultOpen=false,onChanged}:{
+ card?:ReviewCard;taskId:string;image?:string;sourceAttachment?:string;canUseImage?:boolean;defaultOpen?:boolean;onChanged:()=>void;
 }) {
- const [open,setOpen]=useState(defaultOpen),[now,setNow]=useState(Date.now()),[busy,setBusy]=useState(false);
- const [error,setError]=useState(''),[message,setMessage]=useState('');
- const [channels,setChannels]=useState<Record<string,Channel>|null>(null);
- const eligible=Boolean(card&&!card.approved&&card.stage!=='cake topper - printing'&&(image||card.pending_sync));
- useEffect(()=>{
-  if(!open||!eligible||card?.pending_sync)return;
-  let active=true;
-  setChannels(null);setError('');
-  void request({action:'channels',task_id:taskId}).then(data=>{if(active)setChannels(data.channels);})
-   .catch(e=>{if(active)setError(e.message);});
-  const timer=window.setInterval(()=>setNow(Date.now()),1000);
-  return()=>{active=false;window.clearInterval(timer);};
- },[open,eligible,taskId,card?.pending_sync]);
- if(!card||!eligible)return null;
- const pending=Boolean(card.pending_sync);
- async function submit(channel?:string){
-  if(busy)return;
-  setBusy(true);setError('');setMessage('');
+ const [open,setOpen]=useState(defaultOpen),[busy,setBusy]=useState(false),[moved,setMoved]=useState(false);
+ const [error,setError]=useState('');
+ useEffect(()=>setMoved(false),[card?.stage]);
+ if(!card||card.approved||card.stage==='cake topper - printing'||!image)return null;
+ const inReview=moved||card.stage==='review';
+ async function submit(){
+  if(busy||inReview)return;
+  setBusy(true);setError('');
   try{
-   const data=await request({action:channel?'send':'sync',task_id:taskId,channel,image_url:image,version_id:version,source_attachment_id:sourceAttachment});
-   setMessage(data.message||'Review dihantar. Stage ClickUp disahkan sebagai Review by customer.');
-   onChanged();
-  }catch(e){setError(e instanceof Error?e.message:'Penghantaran tidak dapat disahkan.');}
+   await request({action:'move_to_review',task_id:taskId,source_attachment_id:sourceAttachment});
+   setMoved(true);onChanged();
+  }catch(e){setError(e instanceof Error?e.message:'Status Review belum disahkan.');}
   finally{setBusy(false);}
  }
  return <details className="acp-customer-review" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
-  <summary>{pending?'Review dihantar · stage belum disahkan':card.sent?'Review telah dihantar' :card.review_required?'Perlu review · Hantar review':'Hantar review kepada customer'}</summary>
+  <summary>{inReview?'Status Review':'Semakan customer'}</summary>
   {open&&<div className="acp-customer-review-body">
-   {error==='LOGIN_REQUIRED'?<a href={reviewLogin}>Log masuk admin untuk hantar review</a>:error&&<p role="alert">{error}</p>}
-   {message&&<p role="status">{message}</p>}
-   {pending?<button type="button" disabled={busy} onClick={()=>void submit()}>Sambung kemas kini stage</button>:
-    (['shopee','whatsapp'] as const).map(channel=>{
-     const detail=channels?.[channel],enabled=detail?.available&&Date.parse(detail.expires_at||'')>now;
-     return <div className="acp-review-channel" key={channel}>
-      <button type="button" className="acp-review-send" data-channel={channel} disabled={busy||!enabled||!image||!canUseImage}
-       onClick={()=>void submit(channel)}>Hantar review ke {channel==='shopee'?'ShopeeChat':'WhatsApp'}</button>
-      <small>{channels?countdown(detail,now):error?'Status chat tidak tersedia':'Semak status chat…'}{detail&&!detail.available?' · Tidak tersedia':''}</small>
-     </div>;
-    })}
+   {error==='LOGIN_REQUIRED'?<a href={reviewLogin}>Log masuk admin untuk pindah task ke Review</a>:error&&<p role="alert">{error}</p>}
+   {inReview?<p role="status">Task dalam Review. Auto Review ikut saluran dalam Notice ClickUp.</p>:
+    <>
+     <div><button className="acp-ai-submit" type="button" disabled={busy||!canUseImage} onClick={()=>void submit()}>
+      {busy?'Memindahkan…':'Masukkan ke Review'}
+     </button></div>
+     <small>Auto Review akan semak gambar dan saluran dalam Notice ClickUp.</small>
+    </>}
   </div>}
  </details>;
 }
