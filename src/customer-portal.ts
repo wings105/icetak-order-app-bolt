@@ -10,6 +10,7 @@ type Component = {
   workflow: string;
   reviewRequired: boolean;
   reviewStatus: string;
+  reviewVersion?: string;
   previewUrl?: string;
   legacy?: boolean;
 };
@@ -558,8 +559,10 @@ async function reviewAction(order: Order, main: HTMLElement, button: HTMLButtonE
   button.textContent = requestEdit ? 'Sending…' : 'Approving…';
   const legacy = button.dataset.cpLegacy === '1';
   const path = legacy ? 'items' : 'components';
+  const previewVersion = order.items.flatMap(item => item.components).find(component => component.id === componentId)?.reviewVersion;
   try {
-    await edgePost(`/api/orders/${encodeURIComponent(order.orderToken)}/${path}/${encodeURIComponent(componentId)}/${requestEdit ? 'request-edit' : 'approve'}`, { comment });
+    await edgePost(`/api/orders/${encodeURIComponent(order.orderToken)}/${path}/${encodeURIComponent(componentId)}/${requestEdit ? 'request-edit' : 'approve'}`,
+      { comment, ...(previewVersion && !legacy ? { preview_version: previewVersion } : {}) });
     toast(requestEdit ? 'Edit request dihantar' : 'Design approved');
     await loadFullOrder(main, order.orderToken);
   } catch (error) {

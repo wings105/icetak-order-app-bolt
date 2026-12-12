@@ -23,6 +23,10 @@ AutoBrief sets one review label in ClickUp Notice. A mapped Shopee order without
 - Upload the edited JPG or PNG to the same task as `PRINT-<order>-<task>-1` or `PRINT-<order>-<task>-1-v2` for an explicitly labelled revision. Then move the task back to Review. The worker requires a unique latest ClickUp upload added after the preceding dispatch and retains that dispatch's channel and conversation.
 - Each dispatch has its own attachment ID and provider message IDs. A revised preview requires a quote of its new message or its own WhatsApp approval button. An unlinked approval stays pending for a reply to the new preview.
 
+## Customer order portal
+
+The customer order portal records Approve and Request Edit for the selected production component. The review decision and ClickUp queue entry are committed together. A private worker checks the current component mapping and ClickUp attachment, sets Production Stage to Approved or Request Editing, and adds one comment with the source, preview and customer wording. Retries use the same decision receipt. When the current artwork differs, the earlier decision is held for staff review. ClickUp status projection supplies the customer-facing progress after writeback.
+
 ## Verification
 
 Run `node --test scripts/check-customer-design-review.mjs` and the Edible/Wafer AutoBrief fixture in `supabase/functions/clickup-order-brief/print-brief.test.ts`. Verify event ingestion, exact route selection, provider receipts, reply context and ClickUp readback. For WhatsApp, cover both an open window and an eligible approved template outside the window.

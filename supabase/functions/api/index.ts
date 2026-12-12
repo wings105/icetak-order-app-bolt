@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { recoverCustomerPod } from './customer-pod.ts';
+import { authorizePortalReview, processPortalReview } from './portal-review.ts';
 
 const cors = {
   'access-control-allow-origin': '*',
@@ -261,6 +262,7 @@ async function shapeOrder(order: any) {
         progressPercent: Number(component.progress_percent ?? 0),
         reviewRequired: Boolean(component.review_required),
         reviewStatus: component.review_status || (component.review_required ? 'pending' : 'not_required'),
+        reviewVersion: attachmentKey(component.preview_url),
         previewUrl: customerPreview(component.preview_url || item.design_preview_url, order.public_token,
           component.legacy ? 'items' : 'components', component.id, component.clickup_task_id),
         clickupTaskId: component.clickup_task_id || '',
@@ -412,58 +414,13 @@ async function uploadReceipt(path: string, bytes: Uint8Array, mime: string) {
   if (!response.ok) throw new Error((await response.text()) || 'Receipt upload failed');
 }
 
-async function reviewAction(order: any, componentId: string, requestEdit: boolean, comment = '') {
-  const rows = await db(`production_components?id=eq.${encodeURIComponent(componentId)}&order_id=eq.${order.id}&limit=1`);
-  const component = rows?.[0];
-  if (!component) throw new Error('Component not found');
-  if (!component.review_required || !component.preview_url) throw new Error('Design preview belum tersedia');
-  const now = new Date().toISOString();
-  const workflow = requestEdit ? 'Design Editing' : 'Approved';
-  const reviewStatus = requestEdit ? 'edit_requested' : 'approved';
-
-  await db(`production_components?id=eq.${component.id}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ workflow, review_status: reviewStatus, updated_at: now }),
-  });
-  await db('artwork_reviews', {
-    method: 'POST',
-    body: JSON.stringify({
-      order_id: order.id,
-      component_id: component.id,
-      customer_id: order.customer_id || null,
-      status: reviewStatus,
-      comment,
-      preview_url: component.preview_url,
-      approved_at: requestEdit ? null : now,
-      requested_edit_at: requestEdit ? now : null,
-      created_at: now,
-    }),
-  }).catch(() => null);
-
-  const siblings = await db(`production_components?order_id=eq.${order.id}&order_item_id=eq.${component.order_item_id}`);
-  const allApproved = (siblings || []).every((sibling: any) =>
-    !sibling.review_required || (sibling.id === component.id ? !requestEdit : key(sibling.review_status) === 'approved')
-  );
-  await db(`order_items?id=eq.${component.order_item_id}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      workflow: requestEdit ? 'Design Editing' : allApproved ? 'Approved' : 'Waiting Review',
-      updated_at: now,
-    }),
-  });
-
-  const allOrderComponents = await db(`production_components?order_id=eq.${order.id}`);
-  const pending = (allOrderComponents || []).filter((entry: any) =>
-    entry.review_required && (entry.id === component.id ? requestEdit : key(entry.review_status) !== 'approved')
-  ).length;
-  await db(`orders?id=eq.${order.id}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      status: requestEdit ? 'Design Revision Requested' : pending ? 'Waiting Design Review' : 'Design Approved',
-      admin_status: requestEdit ? 'Customer Requested Edit' : pending ? 'Waiting Customer Review' : 'Design Approved',
-      tab: 'progress',
-      updated_at: now,
-    }),
+async function reviewAction(order: any, componentId: string, requestEdit: boolean, comment = '', previewVersion = '') {
+  return rpc('icetak_submit_portal_review', {
+    p_order_id: order.id,
+    p_component_id: componentId,
+    p_request_edit: requestEdit,
+    p_comment: comment,
+    p_preview_version: previewVersion || null,
   });
 }
 
@@ -475,6 +432,11 @@ Deno.serve(async (request) => {
     const path = requestUrl.pathname.replace(/^\/functions\/v1\/api/, '').replace(/^(?:\/api)+/, '') || '/';
     const body = () => request.json().catch(() => ({}));
     let match: RegExpMatchArray | null;
+
+    if (request.method === 'POST' && path === '/internal/process-portal-review') {
+      if (!await authorizePortalReview(request, db)) return fail('Unauthorized', 401);
+      return output(await processPortalReview(db, rpc, selectDesignAttachment, attachmentKey));
+    }
 
     if (request.method === 'GET' && path === '/supabase/status') {
       return output({ configured: true, projectRef: 'buivecgahhmrhlmfujgt', bridge: 'api', reachable: true });
@@ -574,7 +536,8 @@ Deno.serve(async (request) => {
       const order = await findOrder(decodeURIComponent(match[1]));
       if (!order) return fail('Order not found', 404);
       const payload = await body();
-      await reviewAction(order, decodeURIComponent(match[2]), match[3] === 'request-edit', text(payload.comment));
+      await reviewAction(order, decodeURIComponent(match[2]), match[3] === 'request-edit',
+        text(payload.comment), text(payload.preview_version));
       return output({ ok: true, action: match[3] });
     }
 
