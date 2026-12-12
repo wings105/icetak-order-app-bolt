@@ -1,3 +1,12 @@
+# 2026-12-12 — Ordinary spelling verification
+
+AutoBrief worker v142 verifies previously unsupported ordinary-word spelling
+corrections through OpenAI using the exact current source and proposed output.
+Verified receipts are cached and retained in the private confirmation audit.
+The reported case confirmed at 98% with corrected Customize Name; protected
+identity and numeric fields retain their existing guards.
+See [AutoBrief product context](AUTOBRIEF_PRODUCT_CONTEXT.md).
+
 # 2026-12-07 — Customer wording corrections
 
 AutoBrief worker v132 validates final OpenAI wording against complete selected

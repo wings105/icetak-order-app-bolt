@@ -1,3 +1,4 @@
+import {approvedOrdinarySpelling,verifyOrdinarySpelling} from "./ordinary-spelling.ts";
 import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
 installOpenAiTelemetry('clickup-order-brief');
 import {formatPrintWording} from "./wording-style.ts";
@@ -804,7 +805,7 @@ function openAiGlossyDecision(input:Obj):Obj{
   const withoutLabels=surface(selected.map(span=>String(span.text).split(/\r?\n/).map((line:string)=>
    line.replace(/^\s*(?:custom\s*name|nama\s*custom|nama|name|umur|usia|age|wording|tulisan|text)\s*(?:[:=：-]\s*|\s+)(?=\S)/i,"")
   ).join("\n")).join(" "));
-  return [original,withoutLabels].some(candidate=>{
+  return approvedOrdinarySpelling(analysis.ordinary_spelling,original,wording)||[original,withoutLabels].some(candidate=>{
    const before=candidate.split(" ");
    return before.length===after.length&&before.every((word,i)=>{
     if(word.toLowerCase()===after[i].toLowerCase())return true;
@@ -836,7 +837,7 @@ function openAiGlossyDecision(input:Obj):Obj{
  return {eligible:true,reason:noteUsed?"AI_90_WITH_EXACT_BUYER_NOTE":"OPENAI_GLOSSY_WORDING",
   wording,original_wording:original,confidence:analysis.confidence,instruction:deliveryInstruction||instruction,
   delivery_instruction:deliveryInstruction,evidence_ids:[...new Set(selectedSpans.map((span:Obj)=>span.id).filter((id:string)=>id!=="buyer_note"))],
-  evidence_policy:"exact_selected_source_spans",wording_sources:selectedSpans,context_wording_sources:spans.filter((span:Obj)=>!selectedSpans.includes(span)),review_requested:analysis.review_requested===true};
+  evidence_policy:"exact_selected_source_spans",ordinary_spelling:analysis.ordinary_spelling?.ok?analysis.ordinary_spelling:null,wording_sources:selectedSpans,context_wording_sources:spans.filter((span:Obj)=>!selectedSpans.includes(span)),review_requested:analysis.review_requested===true};
 }
 
 function readingSummary(input:Obj):Obj{
@@ -1452,8 +1453,14 @@ async function process(job:Obj,clickupToken:string,bridge:string){
    Array.isArray(verifiedAllocation.note_spans)&&verifiedAllocation.note_spans.length>0&&
    Array.isArray(aiAnalysis.wording_sources)&&aiAnalysis.wording_sources.some((span:Obj)=>span.id==="buyer_note")&&
    checkoutCopy(existingWord)===checkoutCopy(originalNote);
-  const aiConfirmation=openAiGlossyDecision({analysis:aiAnalysis,current:!!analysisSignature&&aiAnalysis.input_hash===analysisSignature,
-   product,sku:productSku,note,messages:decisionMessages,context:decisionContext,existingWord:isDefault||skuPlaceholder||untouchedGroupedNote?"":existingWord,missing});
+  const decisionInput={analysis:aiAnalysis,current:!!analysisSignature&&aiAnalysis.input_hash===analysisSignature,
+   product,sku:productSku,note,messages:decisionMessages,context:decisionContext,existingWord:isDefault||skuPlaceholder||untouchedGroupedNote?"":existingWord,missing};
+  let aiConfirmation=openAiGlossyDecision(decisionInput);
+  if(aiConfirmation.reason==="AI_WORDING_NOT_GROUNDED"){
+   aiAnalysis.ordinary_spelling=await verifyOrdinarySpelling({analysis:aiAnalysis,sku:productSku,note,
+    messages:decisionMessages.map((m:Obj)=>({id:m.id,text:m.text_content||m.caption}))},{digest});
+   aiConfirmation=openAiGlossyDecision(decisionInput);
+  }
   aiConfirmation.evidence_scope=noteOnly?"order_buyer_note":"order_note_and_chat";
   const noteConfirmation=aiConfirmation.reason==="AI_90_WITH_EXACT_BUYER_NOTE";
   if(aiConfirmation.eligible){

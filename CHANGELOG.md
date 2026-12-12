@@ -1,3 +1,7 @@
+# 2026-12-12 — OpenAI ordinary spelling verification
+
+- [PRODUCTION] Glossy AutoBrief accepts ordinary-word typo corrections beyond its legacy typo list after exact-context OpenAI verification at confidence 90 or above. The audit records each letter-only correction while preserving source wording, names, ages and numbers. Tests cover multiple languages, cache invalidation, rejected identity/number/date/symbol edits, unavailable providers and actual worker writeback. Deployed worker v142 confirmed the reported case at 98% with corrected wording.
+
 # 2026-12-12 — ClickUp Review uses the Notice route
 
 - [PRODUCTION] A task entering Review on the production list uses its live Notice route for customer delivery regardless of the actor or Review Required checkbox. The active database trigger passed rollback replay checks. Controlled worker checks covered ShopeeChat and WhatsApp sends, receipt writeback and missing or conflicting routes. See [Customer Design Review](docs/CUSTOMER_DESIGN_REVIEW.md).

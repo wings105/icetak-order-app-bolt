@@ -1,3 +1,4 @@
+import {chooseReviewRoute,syncReviewNotice} from '../supabase/functions/_shared/review-route.ts';
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
@@ -7,7 +8,8 @@ const source=readFileSync(path,'utf8').replace(/^import .*;\n/gm,'');
 const lifecycle=existsSync(dirname(path)+'/lifecycle.ts')?readFileSync(dirname(path)+'/lifecycle.ts','utf8').replaceAll('export ',''):'';
 const group=existsSync(dirname(path)+'/group-context.ts')?readFileSync(dirname(path)+'/group-context.ts','utf8').replaceAll('export ',''):'';
 const chat=readFileSync(dirname(path)+'/chat-status.ts','utf8').replaceAll('export ','');
-const load=fetcher=>new Function('Deno','fetch','installOpenAiTelemetry','openAiPauseResponse',stripTypeScriptTypes(lifecycle+'\n'+group+'\n'+chat+'\n'+source)+';return {aiEvidenceConfirmation,openAiGlossyDecision,readingSummary,process};')({env:{get:k=>({SUPABASE_URL:'https://order.test',SUPABASE_SERVICE_ROLE_KEY:'test',OPENAI_API_KEY:'synthetic'})[k]||''},serve:()=>{}},fetcher,()=>{},()=>null);
+const spelling=readFileSync(dirname(path)+'/ordinary-spelling.ts','utf8').replaceAll('export ','');
+const load=fetcher=>new Function('Deno','fetch','installOpenAiTelemetry','openAiPauseResponse','chooseReviewRoute','syncReviewNotice',stripTypeScriptTypes(lifecycle+'\n'+group+'\n'+chat+'\n'+spelling+'\n'+source)+';return {aiEvidenceConfirmation,openAiGlossyDecision,readingSummary,process};')({env:{get:k=>({SUPABASE_URL:'https://order.test',SUPABASE_SERVICE_ROLE_KEY:'test',OPENAI_API_KEY:'synthetic'})[k]||''},serve:()=>{}},fetcher,()=>{},()=>null,chooseReviewRoute,syncReviewNotice);
 const items=[{item_sku:'CN1001',title:'Custom Name Alpha Hero Topper',provider_item_id:'1111111111',quantity:1},{item_sku:'CN1002',title:'Custom Name Beta United Topper',provider_item_id:'2222222222',quantity:1}];
 const catalogue=items.map((i,n)=>({item_id:i.provider_item_id,product_id:`00000000-0000-4000-8000-00000000000${n}`,sku:i.item_sku,title:i.title}));
 items.splice(1);
@@ -187,6 +189,7 @@ assert.equal(api.openAiGlossyDecision({...labelledCase,analysis:splitDuplicate})
 
 // Exercise the worker paths with actual field/comment writes and an unavailable model.
 for(const fixture of [
+ {note:'Nak tulis :\nHAPPY BIRYHDAY SAMPLE CHILD 6 TAHUN',messages:[],expected:'Happy Birthday SAMPLE CHILD 6 TAHUN',analysis:{...analysis,wording:'Happy Birthday SAMPLE CHILD 6 TAHUN',wording_sources:[{id:'buyer_note',text:'HAPPY BIRYHDAY SAMPLE CHILD 6 TAHUN'}]}},
  {note:correctionNote,messages:correctionMessages,expected:correctionAnalysis.wording,analysis:correctionAnalysis},
  {note:'',messages:labelledMessages,expected:labelledAnalysis.wording,analysis:labelledAnalysis},
  {note,messages,expected:wording,analysis:{...analysis,wording_sources:[{id:'m3',text:wording}]}},
@@ -227,6 +230,7 @@ for(const fixture of [
   }
   if(u.hostname==='api.openai.com'){
    const modelInput=JSON.parse(b.input[0].content[0].text);
+   if(modelInput.purpose==='ordinary_spelling_verification')return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify({approved:true,confidence:99,ordinary_words_only:true,protected_text_unchanged:true,reason:'Ordinary birthday typo only'})}]}]});
    if(modelInput.target){
     assert.equal(fixture.sharedAllocation,true);
     return Response.json({model:'test-model',output:[{content:[{type:'output_text',text:JSON.stringify({
