@@ -2,7 +2,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { originalAttachment, panelFields, reviewField, REVIEW_FIELD, taskAttachments } from '../task-clickup/panel.ts';
 import { reviewPhone } from '../_shared/review-route.ts';
-import { dispatchChannel, previewUploadedAt, verifiedPreview } from './decision.ts';
+import { acrylicReviewPreview, dispatchChannel, latestReviewImage, previewUploadedAt } from './decision.ts';
 import { approvalForLatestPreview, batchReviews, classify, customerProof, cutoffFor, exactDecision, naturalDecision, responseBatch, reviewCopy, revisionImages } from './conversation.ts';
 import type { Inbound, Review, Result } from './conversation.ts';
 import { reviewReferenceImage } from './reference.ts';
@@ -69,9 +69,9 @@ async function update(job: Data, changes: Data, release = true) {
 
 async function currentOrder(job: Data) {
   const { data: s, error } = await db.from('ai_clickup_work_snapshots')
-    .select('order_reference,order_id,marketplace_order_id,list_id').eq('task_id', job.task_id).eq('list_id', '18375902').maybeSingle();
+    .select('order_reference,order_id,marketplace_order_id,list_id,mapping_status').eq('task_id', job.task_id).eq('list_id', '18375902').maybeSingle();
   if (error || !s?.order_reference || (!s.order_id && !s.marketplace_order_id)) throw Error('review_order_unverified');
-  if (job.order_reference && job.order_reference !== s.order_reference) throw Error('review_order_changed');
+  let reference = s.order_reference;
   let orderId = s.order_id;
   let shipBy = '';
   let variation = '';
@@ -98,11 +98,13 @@ async function currentOrder(job: Data) {
   if (orderId) {
     const { data, error: orderError } = await db.from('orders')
       .select('order_no,status,admin_status,fulfillment_stage,whatsapp_opt_in,delivery_phone,customer_id').eq('id', orderId).maybeSingle();
-    if (orderError || !data || (!s.marketplace_order_id && data.order_no !== s.order_reference) ||
+    if (orderError || !data || (!s.marketplace_order_id && data.order_no !== s.order_reference && s.mapping_status !== 'webapp_id') ||
         [data.status, data.admin_status, data.fulfillment_stage].some(terminal)) throw Error('review_order_not_active');
     whatsapp = data.whatsapp_opt_in !== false;
     templateOptIn = data.whatsapp_opt_in === true;
     if (!s.marketplace_order_id) {
+      if (!data.order_no) throw Error('review_order_unverified');
+      reference = data.order_no;
       const { data: sessions, error: sessionError } = await db.from('order_sessions')
         .select('conversation_id').eq('order_id',orderId).not('conversation_id','is',null).limit(11);
       if (sessionError || (sessions?.length || 0) > 10) throw Error('review_direct_identity_unverified');
@@ -130,7 +132,8 @@ async function currentOrder(job: Data) {
     if (itemError || (!s.marketplace_order_id && items?.length !== 1)) throw Error('review_item_scope_unverified');
     if (items?.length === 1) variation = [items[0].size, items[0].style].filter(Boolean).join(' · ');
   }
-  return { reference: s.order_reference, shopee: Boolean(s.marketplace_order_id), whatsapp, templateOptIn,
+  if (job.order_reference && job.order_reference !== reference) throw Error('review_order_changed');
+  return { reference, shopee: Boolean(s.marketplace_order_id), whatsapp, templateOptIn,
     shipBy, variation, marketplaceLines, directBinding };
 }
 
@@ -155,10 +158,13 @@ async function taskState(path: string, job: Data, click: ReturnType<typeof conne
   const task = await click(path);
   if (task.id !== job.task_id || String(task.list?.id) !== '18375902' || task.archived) throw Error('review_task_inactive');
   const attachments = taskAttachments(task);
-  const prefix = ('PRINT-' + job.order_reference + '-' + job.task_id + '-').toLowerCase();
-  if (attachments.some(a => a.is_image && String(a.name).toLowerCase().startsWith(prefix) &&
-    /^(?:[2-9]\d*|1\d+)(?:-v[1-9]\d*)?\./i.test(String(a.name).slice(prefix.length)))) throw Error('review_multiple_artworks');
-  const preview = verifiedPreview(attachments,job.order_reference,job.task_id,!!job.previous_review_id);
+  let preview = latestReviewImage(attachments);
+  const products = panelFields(task).products.map(norm);
+  if (products.includes('acrylic cake topper') && !products.includes('artpaper')) {
+    const {data:detail,error} = await db.rpc('icetak_acrylic_design_review',{p_action:'detail',p_data:{task_id:job.task_id}});
+    if (!error && detail) preview = acrylicReviewPreview(attachments,detail);
+    else if (error && error.message !== 'TASK_NOT_REVIEWABLE') throw Error('review_preview_unverified');
+  }
   if (!preview || (job.attachment_id && job.attachment_id !== preview.id)) throw Error('review_preview_unverified');
   const field = reviewField(task);
   const stage = field.options.find((o: Data) => o.id === field.value)?.name;
@@ -176,6 +182,10 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
   const scoped = {...job,order_reference:order.reference,previous_review_id:previous?.id || null};
   const { task, preview } = await taskState(path,scoped,conn.click);
   const channel = dispatchChannel(task);
+  const {data:legacy,error:legacyError} = await db.from('acrylic_customer_review_sends')
+    .select('id').eq('task_id',job.task_id).eq('artwork_key',preview.id).in('state',['sending','sent','synced','unknown']).limit(1);
+  if (legacyError) throw Error('review_history_unavailable');
+  if (legacy?.length) throw Error('review_legacy_preview_already_sent');
   if (previous && (!previous.attachment_id || !previous.provider_ids?.length || preview.id === previous.attachment_id ||
       !(previewUploadedAt(preview.at) > Date.parse(previous.sent_at)))) {
     throw Error('review_needs_new_preview');
@@ -199,6 +209,10 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
     .eq('task_id', job.task_id).eq('order_reference', order.reference).maybeSingle();
   const label = productLabel(task,brief?.brief || {},order);
   const asset = await originalAttachment(preview);
+  const supportedImage = asset.mime === 'image/png' || asset.mime === 'image/jpeg';
+  if (!supportedImage && !(channel === 'shopee' && asset.mime === 'image/gif')) {
+    throw Error('review_preview_format_unsupported');
+  }
   const fresh = await taskState(path,{...scoped,attachment_id:preview.id},conn.click);
   if (fresh.task.date_updated !== task.date_updated || dispatchChannel(fresh.task) !== channel) {
     throw Error('review_task_changed_before_send');

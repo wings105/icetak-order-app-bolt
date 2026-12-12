@@ -7,9 +7,13 @@ AutoBrief sets one review label in ClickUp Notice. A mapped Shopee order without
 - Order System owns the review queue, ClickUp state changes, order and artwork checks, and short-lived media links. Unified Inbox owns conversation matching, provider sends and inbound receipts.
 - Use the existing authenticated ClickUp ingress, private Order-to-Inbox bridge and official senders. Verify the native webhook and history item ID. Keep the actor for audit.
 - The private runtime switch retains the activation time and authorised webhook IDs. Capture applies to new Review transitions on the production list. The scheduler uses the same runtime switch.
-- The initial dispatch verifies the order, recipient and one final preview for the task. Attach a unique `PRINT-<order>-<task>-1` JPG or PNG. Unverified attachments or ambiguous artwork enter the exception queue.
+- The initial dispatch verifies the order, recipient and one final preview for the task. Use a verified JPG or PNG task attachment. For Acrylic, Auto Review uses the selected artwork from the production preview when available. Images recorded as `REVIEW-REF-*` are customer references. Unverified attachments or ambiguous artwork enter the exception queue.
 - Deploy `customer-design-review` to Order System and `customer-review-inbox` to Unified Inbox. Both use their in-code private authentication. Reconcile newer deployed sources before deployment.
 - In-window WhatsApp uses the existing external sender with identity and window preflight. Outside the window the Inbox setting must identify an active approved Malay utility template with one order-reference variable, an image header and the two quick replies. The canonical order must explicitly permit WhatsApp. A missing or incompatible template leaves the review in the exception queue.
+
+## Acrylic handoff
+
+**Masukkan ke Review** validates the current task and attachment and changes only the ClickUp status. The native status webhook queues Auto Review. The worker reads Notice to choose the channel and sets **Review by customer** after delivery confirmation. An Acrylic AI edit must be saved as a task attachment before entering Review. Previously sent legacy artwork is held to prevent a duplicate send.
 
 ## Dispatch and recovery
 
@@ -20,7 +24,7 @@ AutoBrief sets one review label in ClickUp Notice. A mapped Shopee order without
 
 ## Resend after an edit
 
-- Upload the edited JPG or PNG to the same task as `PRINT-<order>-<task>-1` or `PRINT-<order>-<task>-1-v2` for an explicitly labelled revision. Then move the task back to Review. The worker requires a unique latest ClickUp upload added after the preceding dispatch and retains that dispatch's channel and conversation.
+- Upload the edited JPG or PNG to the same task, then move the task back to Review from its current design status. The worker requires a unique latest ClickUp upload added after the preceding dispatch and retains that dispatch's channel and conversation.
 - Each dispatch has its own attachment ID and provider message IDs. A revised preview requires a quote of its new message or its own WhatsApp approval button. An unlinked approval stays pending for a reply to the new preview.
 
 ## Customer order portal

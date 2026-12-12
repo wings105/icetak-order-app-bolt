@@ -20,19 +20,24 @@ export function previewUploadedAt(value: unknown) {
   return /^\d{13}$/.test(String(value)) ? Number(value) : Date.parse(String(value || ''));
 }
 
-export function verifiedPreview<T extends { id?: string; name?: string; title?: string; is_image?: boolean; at?: string }>(
-  attachments: T[], reference: string, task: string, revised = false,
+export function latestReviewImage<T extends { id?: string; name?: string; is_image?: boolean; at?: string }>(attachments: T[]) {
+  // Reference photos copied from a customer's edit request are input for the designer.
+  const images = attachments.filter(image => image.id && image.is_image && !/^REVIEW-REF-/i.test(image.name ?? ''));
+  if (images.length <= 1) return images[0] ?? null;
+  const dated = images.map(image => ({ image, uploadedAt: previewUploadedAt(image.at) }));
+  if (dated.some(candidate => !Number.isFinite(candidate.uploadedAt))) return null;
+  dated.sort((a, b) => b.uploadedAt - a.uploadedAt);
+  return dated[0].uploadedAt > dated[1].uploadedAt ? dated[0].image : null;
+}
+
+export function acrylicReviewPreview<T extends { id?: string; is_image?: boolean; mime?: string; source?: string }>(
+  attachments: T[], detail: { original_attachment?: string; selected?: string | null; action?: {operation?: string; state?: string; release_started?: boolean} },
 ) {
-  const filename = ("PRINT-" + reference + "-" + task + "-1").toLowerCase();
-  const candidates = attachments.filter(a => {
-    const name = String(a.name || a.title || "").toLowerCase();
-    return a.id && a.is_image && name.startsWith(filename) &&
-      /^(?:-v[1-9]\d*)?\.(?:jpe?g|png)$/.test(name.slice(filename.length));
-  });
-  if (candidates.length <= 1) return candidates[0] || null;
-  if (!revised || candidates.some(a => !Number.isFinite(previewUploadedAt(a.at)))) return null;
-  const sorted = candidates.sort((a,b) => previewUploadedAt(b.at) - previewUploadedAt(a.at));
-  return previewUploadedAt(sorted[0].at) > previewUploadedAt(sorted[1].at) ? sorted[0] : null;
+  const action=detail.action;
+  if (detail.selected || !detail.original_attachment || ['queued','running'].includes(action?.state || '') ||
+      (action?.operation === 'manual' && action.state === 'failed' && action.release_started)) return null;
+  return attachments.find(a => a.id === detail.original_attachment && a.is_image && a.source === 'Attachment task' &&
+    /^(image\/png|image\/jpeg)$/.test(a.mime || '')) || null;
 }
 
 export function reviewDecision(input: {
