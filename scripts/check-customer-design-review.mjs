@@ -3,7 +3,18 @@ import { test } from "node:test";
 import { chooseReviewRoute, syncReviewNotice, REVIEW_NOTICE_ID } from "../supabase/functions/_shared/review-route.ts";
 import { reviewDecision, verifiedPreview } from "../supabase/functions/customer-design-review/decision.ts";
 import { customerReviewDecision } from "../supabase/functions/clickup-order-brief/lifecycle.ts";
-import { cutoffFor, reviewCopy, responseBatch, naturalDecision, exactDecision } from "../supabase/functions/customer-design-review/conversation.ts";
+import { approvalProof, cutoffFor, reviewCopy, responseBatch, naturalDecision, exactDecision } from "../supabase/functions/customer-design-review/conversation.ts";
+
+test("Approval proof quotes only the matched customer evidence and records the local reply time", () => {
+  const timestamp = '2030-05-18T22:07:19.000Z';
+  const messages = [{id:'customer',timestamp,text:'Ya, design cantik. Boleh teruskan.'},
+    {id:'unrelated',timestamp,text:'Bila parcel sampai?'}];
+  assert.equal(approvalProof('shopee','r1',['customer'],messages),
+    'Bukti kelulusan pelanggan · ShopeeChat\n“Ya, design cantik. Boleh teruskan.” — 19/05/2030, 06:07:19 MYT');
+  assert.equal(approvalProof('whatsapp','r1',['button'],[{id:'button',timestamp,button:'r1:approve'}]),
+    'Bukti kelulusan pelanggan · WhatsApp\nButang “Lulus design” — 19/05/2030, 06:07:19 MYT');
+  assert.equal(approvalProof('shopee','r1',['missing'],messages),null);
+});
 
 test("The message uses the due date for the 5 pm MYT postage estimate separately from the reply cutoff", () => {
   assert.equal(cutoffFor('2026-12-15T00:56:00+08:00'), '2026-12-15T06:30:00.000Z');

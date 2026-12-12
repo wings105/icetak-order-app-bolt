@@ -4,7 +4,7 @@ import { originalAttachment, panelFields, reviewField, REVIEW_FIELD, taskAttachm
 import { reviewNotice, reviewPhone } from '../_shared/review-route.ts';
 import { hasReviewRequired } from '../clickup-order-brief/lifecycle.ts';
 import { verifiedPreview } from './decision.ts';
-import { batchReviews, classify, cutoffFor, exactDecision, naturalDecision, responseBatch, reviewCopy } from './conversation.ts';
+import { approvalProof, batchReviews, classify, cutoffFor, exactDecision, naturalDecision, responseBatch, reviewCopy } from './conversation.ts';
 import type { Review, Result } from './conversation.ts';
 import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
 
@@ -354,21 +354,26 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
   }
   const replyId = decision.evidence.at(-1);
   const targetStage = decision.outcome === 'approved' ? 'approved' : 'request editing';
+  let comment = 'Pelanggan minta ubah preview versi ini. Semak mesej dan gambar di Unified Inbox. Fail: ' + preview.name;
+  if (decision.outcome === 'approved') {
+    const proof = approvalProof(job.channel,job.id,decision.evidence,batch.messages);
+    if (!proof) throw Error('review_approval_proof_unavailable');
+    comment = 'Pelanggan luluskan preview versi ini. Fail: ' + preview.name + '\n\n' + proof;
+  }
   const fresh = await taskState(path,job,conn.click);
-  if (!hasReviewRequired(fresh.task) || norm(fresh.task.status?.status) !== 'review' ||
-      (fresh.stage !== 'review by customer' && !(fresh.stage === targetStage && job.reply_id === replyId))) {
+  const stageAlreadySaved = fresh.stage === targetStage && job.reply_id === replyId;
+  if (!hasReviewRequired(fresh.task) || (!stageAlreadySaved &&
+      (norm(fresh.task.status?.status) !== 'review' || fresh.stage !== 'review by customer'))) {
     throw Error('review_decision_clickup_conflict');
   }
-  if (fresh.stage !== targetStage) {
+  if (!stageAlreadySaved) {
     const option = fresh.options.find((o: Data) => norm(o.name) === targetStage);
     if (!option) throw Error('review_decision_option_missing');
     await update(job, { reply_id: replyId, response_evidence: decision.evidence }, false);
     await conn.click(path + '/field/' + REVIEW_FIELD, { value: option.id });
     if ((await taskState(path, job, conn.click)).stage !== targetStage) throw Error('review_stage_unconfirmed');
   }
-  await noteOnce(path, job, decision.outcome,
-    decision.outcome === 'approved' ? 'Pelanggan luluskan preview versi ini. Fail: ' + preview.name
-      : 'Pelanggan minta ubah preview versi ini. Semak mesej dan gambar di Unified Inbox. Fail: ' + preview.name, conn);
+  await noteOnce(path,job,decision.outcome,comment,conn);
   await update(job, { state: decision.outcome, reply_id: replyId, response_evidence: decision.evidence,
     resolved_at:new Date().toISOString(), reason:null });
 }
