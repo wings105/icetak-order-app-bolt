@@ -3,13 +3,21 @@ import type {ClipboardEvent,FormEvent} from 'react';
 import AcrylicCustomerReview,{ApprovedBadge,type ReviewCard} from './AcrylicCustomerReview';
 import {CopyValue} from './TaskPanelControls';
 import AcrylicTaskComments from './AcrylicTaskComments';
+import ProductionTaskActions from './ProductionTaskActions';
 import {dueDateMatches,dueFilters,type DueFilter} from '../lib/acrylicDueDates';
 import {localDay} from '../lib/taskDashboard';
 
 type Action = {id:string;operation:'edit'|'approve'|'manual';state:'queued'|'running'|'succeeded'|'failed';error?:string;release_started?:boolean;attachment_id?:string};
-type Task = {task_id:string;title:string;order_reference:string;due_at:string|null;updated_at:string;image_url:string;original_url:string;operation?:Action['operation'];state?:Action['state']};
+type Task = {task_id:string;status?:string;title:string;order_reference:string;due_at:string|null;updated_at:string;image_url:string;original_url:string;operation?:Action['operation'];state?:Action['state']};
 type Version = {id:string|null;note:string|null;created_at:string|null};
-type Detail = {selected:string|null;viewed:string|null;versions:Version[];image_url:string;original_url:string;updated_at:string;source_attachment_id:string;action:Action|null};
+type Detail = {selected:string|null;viewed:string|null;versions:Version[];image_url:string;original_url:string;updated_at:string;source_attachment_id:string|null;action:Action|null};
+type WorkspaceStage='design'|'review'|'production'|'all';
+const workspaceStages=[['design','Kerja design'],['review','Review customer'],['production','Sedia cut'],['all','Semua task']] as const;
+function taskStage(status:string|undefined):Exclude<WorkspaceStage,'all'>{
+ if(status==='review')return 'review';
+ if(status==='cake topper - printing')return 'production';
+ return 'design';
+}
 const loginLink='/?admin=v2&view=acrylic-production&aiReview=1';
 const fileTypes=['image/png','image/jpeg','image/webp'];
 const productionNoteSnippets=[
@@ -55,6 +63,10 @@ const pending=(action:Action|null|undefined)=>action?.state==='queued'||action?.
 export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefresh=true,reviewCards={},onCustomerReviewChanged=onReleased}:{onReleased:()=>void;refreshSignal?:number;autoRefresh?:boolean;reviewCards?:Record<string,ReviewCard>;onCustomerReviewChanged?:()=>void}) {
  const [tasks,setTasks]=useState<Task[]>([]);
  const [selection,setSelection]=useState('');
+ const [workspaceStage,setWorkspaceStage]=useState<WorkspaceStage>('design');
+ const [query,setQuery]=useState('');
+ const [statusOverrides,setStatusOverrides]=useState<Record<string,string>>({});
+ const completedTasks=useRef(new Set<string>());
  const [detail,setDetail]=useState<Detail|null>(null);
  const [history,setHistory]=useState<string|null>(null);
  const [mode,setMode]=useState<Action['operation']>('approve');
@@ -75,14 +87,16 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
  const [readyImage,setReadyImage]=useState('');
  const [filePreview,setFilePreview]=useState('');
  const listRun=useRef(0),detailRun=useRef(0),sending=useRef(false);
- const request=useRef<{id:string;action:string;note:string;file:File|null;version:string|null;source:string}|null>(null);
+ const request=useRef<{id:string;action:string;note:string;file:File|null;version:string|null;source:string|null}|null>(null);
 
  const loadList=useCallback(async()=>{
   const run=++listRun.current;
   try{
    const list=await api({action:'list'});
    if(run!==listRun.current)return;
-   setTasks(list.items);
+   setTasks(list.items.filter((item:Task)=>!completedTasks.current.has(item.task_id)));
+   setStatusOverrides(current=>Object.fromEntries(Object.entries(current).filter(([id,status])=>
+    list.items.some((item:Task)=>item.task_id===id&&item.status!==status))));
    setEditEnabled(list.edit_enabled);
    setListError('');
   }catch(cause){
@@ -165,7 +179,10 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
   const file=Array.from(event.clipboardData.items).find(item=>item.kind==='file'&&item.type.startsWith('image/'))?.getAsFile();
   if(file){event.preventDefault();pickFile(file);}
  }
- const task=tasks.find(item=>item.task_id===selection);
+ const statusFor=(item:Task)=>statusOverrides[item.task_id]||item.status||reviewCards[item.task_id]?.stage;
+ const matchesStage=(item:Task)=>workspaceStage==='all'||taskStage(statusFor(item))===workspaceStage;
+ const task=tasks.find(item=>item.task_id===selection&&matchesStage(item));
+ const cutting=task?taskStage(statusFor(task))==='production':false;
  const primaryImage=detail?.image_url||task?.image_url||'';
  const original=detail?.original_url||task?.original_url||'';
  const preview=fallbackFor===primaryImage?original:primaryImage;
@@ -174,7 +191,7 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
  async function send(event:FormEvent<HTMLFormElement>,retry=false) {
   event.preventDefault();
   const manualRetry=retry&&detail?.action?.operation==='manual';
-  if(!detail || detailError || changingVersion || sending.current || pending(detail.action) || (!retry&&(!imageReady||detail.viewed!==detail.selected)))return;
+  if(!task || (!retry&&cutting) || !detail || detailError || changingVersion || sending.current || pending(detail.action) || (!retry&&((mode==='manual'?!reference:!imageReady)||detail.viewed!==detail.selected)))return;
   sending.current=true;
   setBusy(true);setError('');setMessage('');
   try {
@@ -203,12 +220,20 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
   finally{sending.current=false;setBusy(false);}
  }
 
- if(listError==='LOGIN_REQUIRED')return <div className="acp-empty"><h2>Log masuk admin untuk semak design AI</h2><a className="btn btn-outline" href={loginLink}>Buka halaman admin</a></div>;
+ if(listError==='LOGIN_REQUIRED')return <div className="acp-empty"><h2>Log masuk admin untuk buka Workspace Acrylic</h2><a className="btn btn-outline" href={loginLink}>Buka halaman admin</a></div>;
 
  const today=localDay(Date.now());
- const visible=tasks.filter(item=>exactDate
-  ? Boolean(item.due_at&&Number.isFinite(Date.parse(item.due_at))&&localDay(Date.parse(item.due_at))===exactDate)
-  : dueDateMatches(item.due_at,filter,today));
+ const visible=tasks.filter(item=>matchesStage(item)
+  && `${item.title} ${item.order_reference}`.toLowerCase().includes(query.trim().toLowerCase())
+  && (exactDate
+   ? Boolean(item.due_at&&Number.isFinite(Date.parse(item.due_at))&&localDay(Date.parse(item.due_at))===exactDate)
+   : dueDateMatches(item.due_at,filter,today)));
+ function moveToReview(taskId:string){
+  setStatusOverrides(current=>({...current,[taskId]:'review'}));
+  setMessage('Task dipindahkan ke Review customer.');
+  onCustomerReviewChanged();
+  void loadList();
+ }
  const action=detail?.action;
  const failedApproval=action?.operation==='approve'&&action.state==='failed'&&action.release_started;
  const blocked=pending(action)||busy;
@@ -217,19 +242,24 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
  const manualReady=action?.operation==='manual'&&action.state==='succeeded'&&action.attachment_id===detail?.source_attachment_id;
  const viewedIndex=detail?.versions.findIndex(version=>version.id===detail.viewed)??-1;
  const viewed=detail?.versions[viewedIndex];
- return <section className="acp-ai-review" aria-label="Semak AI">
+ return <section className="acp-ai-review" aria-label="Workspace Acrylic">
   <aside className="acp-ai-tasks">
-   <header><h2>Semak design AI</h2><button type="button" className="btn btn-outline" disabled={busy} onClick={()=>{setError('');refresh();}}>Refresh</button></header>
+   <header><h2>Workspace Acrylic</h2><button type="button" className="btn btn-outline" disabled={busy} onClick={()=>{setError('');refresh();}}>Refresh</button></header>
+   <div className="acp-pills" role="group" aria-label="Peringkat Workspace Acrylic">
+    {workspaceStages.map(([key,label])=><button key={key} type="button" aria-pressed={workspaceStage===key} disabled={busy}
+     onClick={()=>{setWorkspaceStage(key);changeTask('');setMessage('');}}>{label}<span>{tasks.filter(item=>key==='all'||taskStage(statusFor(item))===key).length}</span></button>)}
+   </div>
    <div className="acp-ai-date">
+    <label>Cari task <input type="search" placeholder="Order ID atau nama task" value={query} onChange={event=>setQuery(event.target.value)}/></label>
     <label>Filter due date <select value={filter} onChange={event=>{setFilter(event.target.value as DueFilter);setExactDate('');}}>
      {dueFilters.map(([value,label])=><option key={value} value={value}>{label}</option>)}
     </select></label>
     <label>Pilih tarikh <input type="date" value={exactDate} onChange={event=>{setExactDate(event.target.value);setFilter('all');}}/></label>
    </div>
-   {loading&&!tasks.length?<p role="status">Memuatkan design…</p>:visible.length===0?<p>{tasks.length?'Tiada design untuk tarikh ini.':'Tiada design AI menunggu semakan.'}</p>:<ul>
+   {loading&&!tasks.length?<p role="status">Memuatkan task…</p>:visible.length===0?<p>{tasks.length?'Tiada task untuk pilihan ini.':'Tiada task Acrylic aktif.'}</p>:<ul>
     {visible.map(item=><li key={item.task_id}><button type="button" disabled={busy} aria-pressed={selection===item.task_id} onClick={()=>changeTask(item.task_id)}>
      <strong>{item.title} <ApprovedBadge card={reviewCards[item.task_id]}/></strong><span>{item.order_reference||item.task_id}</span>
-     <small>{item.due_at?'Due '+dueLabel(item.due_at):'Tiada due date'}</small>
+     <small>{item.due_at?'Due '+dueLabel(item.due_at):'Tiada due date'}{!item.image_url?' · Belum ada gambar':''}</small>
      {(item.state==='queued'||item.state==='running')&&<small>{item.operation==='edit'?'Edit AI sedang diproses':item.operation==='manual'?'Manual edit sedang diproses':'Kelulusan sedang diproses'}</small>}
     </button></li>)}
    </ul>}
@@ -244,24 +274,29 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
      <div className="acp-order"><span>{task.order_reference||'Order ID belum tersedia'}</span>{task.order_reference&&<CopyValue value={task.order_reference} label="Order ID"/>}</div>
      <a href={'https://app.clickup.com/t/'+task.task_id} target="_blank" rel="noreferrer">Buka task ClickUp ↗</a>
     </div><div className="acp-ai-meta"><strong>Versi {Math.max(viewedIndex+1,1)}</strong><span>{task.due_at?<time dateTime={task.due_at}>Due {dueLabel(task.due_at)}</time>:'Tiada due date'}</span></div></header>
-    <AcrylicCustomerReview key={'review:'+task.task_id} card={reviewCards[task.task_id]} taskId={task.task_id} image={original} defaultOpen
-      sourceAttachment={detail?.source_attachment_id}
-      canUseImage={Boolean(detail&&detail.viewed===detail.selected&&imageReady&&!changingVersion&&!blocked&&!manualNeedsSync&&!detailError&&!(mode==='manual'&&reference))} onChanged={onCustomerReviewChanged}/>
-    {detail&&<div className="acp-ai-versions acp-pills" role="group" aria-label="Versi design">
+    {!cutting&&<AcrylicCustomerReview key={'review:'+task.task_id} card={reviewCards[task.task_id]} taskId={task.task_id} image={original} defaultOpen
+      sourceAttachment={detail?.source_attachment_id||undefined}
+      canUseImage={Boolean(detail&&detail.viewed===detail.selected&&imageReady&&!changingVersion&&!blocked&&!manualNeedsSync&&!detailError&&!(mode==='manual'&&reference))} onChanged={()=>moveToReview(task.task_id)}/>}
+    {detail&&original&&<div className="acp-ai-versions acp-pills" role="group" aria-label="Versi design">
      {detail.versions.map((version,index)=><button key={version.id||'original'} type="button" disabled={busy} aria-pressed={detail.viewed===version.id}
       onClick={()=>{if(version.id===detail.viewed)return;setHistory(version.id??'original');}}>{manualReady&&!version.id?'Manual edit':'V'+(index+1)}{version.id===detail.selected?' · Terkini':''}</button>)}
     </div>}
     {viewed?.note&&<p className="acp-ai-version-note">{viewed.note}</p>}
     <AcrylicTaskComments key={task.task_id} taskId={task.task_id} updatedAt={task.updated_at} refresh={commentRefresh}>
-    <a className="acp-ai-artwork" href={original} target="_blank" rel="noreferrer" aria-label="Buka design penuh">
+    {original?<a className="acp-ai-artwork" href={original} target="_blank" rel="noreferrer" aria-label="Buka design penuh">
      <img src={preview} alt={'Design Acrylic versi '+Math.max(viewedIndex+1,1)} referrerPolicy="no-referrer" onLoad={()=>setReadyImage(preview)} onError={()=>{
       if(preview!==original)setFallbackFor(primaryImage);
       else {setReadyImage('');setError('Gambar gagal dimuat. Tekan Refresh.');}
      }}/>
-    </a>
+    </a>:<div className="acp-ai-artwork acp-no-image">Belum ada gambar design</div>}
     </AcrylicTaskComments>
+    {cutting&&<ProductionTaskActions taskId={task.task_id} onComplete={()=>{
+     completedTasks.current.add(task.task_id);
+     changeTask('');setTasks(current=>current.filter(item=>item.task_id!==task.task_id));
+     setMessage('Task selesai dan dikeluarkan daripada Workspace Acrylic.');onReleased();
+    }}/>}
     {!detail&&!detailError&&<p role="status">Memuatkan versi design…</p>}
-    {detail&&<>
+    {detail&&(!cutting||failedApproval)&&<>
     {pending(action)&&<p role="status">{action&&pendingLabels[action.operation]}</p>}
     {manualReady&&imageReady&&detail.viewed===detail.selected&&<p className="acp-action-success" role="status">Design manual disimpan pada task. Preview ini ialah design terkini.</p>}
     {action?.state==='failed'&&<p className="acp-alert" role="alert">{issues[action.error||'']||(action.operation==='edit'?'Edit tidak berjaya.':manualFailed?'Design manual belum disahkan.':'Kelulusan belum disahkan oleh ClickUp.')}</p>}
@@ -270,14 +305,14 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
     </form>}
     {manualNeedsSync?null:detail.viewed!==detail.selected?<p>Pilih versi terkini untuk lulus atau minta edit.</p>:<>
      <div className="acp-pills acp-ai-decisions" role="group" aria-label="Tindakan semakan">
-      <button type="button" aria-pressed={mode==='approve'} disabled={blocked} onClick={()=>changeMode('approve')}>Luluskan</button>
-      <button type="button" aria-pressed={mode==='edit'} disabled={blocked||!editEnabled||Boolean(failedApproval&&action.release_started)} onClick={()=>changeMode('edit')}>Minta edit AI</button>
-      <button type="button" aria-pressed={mode==='manual'} disabled={blocked||Boolean(failedApproval)} onClick={()=>changeMode('manual')}>Manual edit</button>
+      <button type="button" aria-pressed={mode==='approve'} disabled={blocked||!original} onClick={()=>changeMode('approve')}>Luluskan</button>
+      <button type="button" aria-pressed={mode==='edit'} disabled={blocked||!original||!editEnabled||Boolean(failedApproval&&action.release_started)} onClick={()=>changeMode('edit')}>Minta edit AI</button>
+      <button type="button" aria-pressed={mode==='manual'} disabled={blocked||Boolean(failedApproval)} onClick={()=>changeMode('manual')}>{original?'Manual edit':'Upload gambar'}</button>
      </div>
      {!editEnabled&&mode==='edit'&&<p>Edit AI dijeda dalam OpenAI Control.</p>}
-     <form className="acp-ai-form" onSubmit={event=>void send(event,Boolean(failedApproval&&mode==='approve'))}>
+     {(original||mode==='manual')&&<form className="acp-ai-form" onSubmit={event=>void send(event,Boolean(failedApproval&&mode==='approve'))}>
       <label htmlFor="acp-ai-note">{mode==='edit'?'Arahan edit':mode==='manual'?'Paste design baru dan tulis komen (pilihan)':'Nota untuk production (pilihan)'}</label>
-      {mode==='approve'&&<div className="acp-pills" role="group" aria-label="Snippet nota production">
+      {mode==='approve'&&original&&<div className="acp-pills" role="group" aria-label="Snippet nota production">
        {productionNoteSnippets.map(snippet=>{
         const value=customNote?customNote+'\n'+snippet:snippet;
         return <button key={snippet} type="button" disabled={blocked||Boolean(failedApproval)||value.length>maxNoteLength}
@@ -287,14 +322,15 @@ export default function AcrylicDesignReview({onReleased,refreshSignal=0,autoRefr
       <textarea id="acp-ai-note" onPaste={mode==='approve'?undefined:paste} value={note} onChange={event=>setNote(event.target.value)} maxLength={maxNoteLength} required={mode==='edit'}
        disabled={blocked||Boolean(failedApproval&&mode==='approve')} placeholder={mode==='edit'?'Taip arahan edit dan paste gambar rujukan di sini jika perlu.':mode==='manual'?'Paste design Photoshop di sini. Komen disimpan pada task.':'Nota ini muncul dalam komen ClickUp.'}/>
       {mode!=='approve'&&<div className="acp-ai-reference">
+       {mode==='manual'&&<label>Pilih gambar <input type="file" accept="image/png,image/jpeg,image/webp" disabled={blocked} onChange={event=>pickFile(event.target.files?.[0])}/></label>}
        <span>Paste gambar di atas dengan Ctrl+V atau ⌘V. PNG, JPG atau WebP sehingga 8 MB.</span>
        {reference&&<div>{filePreview&&<img src={filePreview} alt={mode==='manual'?'Design baru untuk upload':'Gambar rujukan terpilih'}/>}<span>{reference.name}</span>
         <button type="button" className="btn btn-outline" disabled={blocked} onClick={()=>setReference(null)}>Buang gambar</button></div>}
       </div>}
-      <button className="acp-ai-submit" type="submit" disabled={blocked||Boolean(detailError)||changingVersion||!imageReady||(mode==='edit'&&(!editEnabled||!note.trim()))||(mode==='manual'&&!reference)}>
-       {busy?'Menghantar…':mode==='edit'?'Hantar edit ke AI':mode==='manual'?'Simpan design manual':failedApproval?'Sambung kelulusan':'Lulus & masuk printing'}
+      <button className="acp-ai-submit" type="submit" disabled={blocked||Boolean(detailError)||changingVersion||(mode!=='manual'&&!imageReady)||(mode==='edit'&&(!editEnabled||!note.trim()))||(mode==='manual'&&!reference)}>
+       {busy?'Menghantar…':mode==='edit'?'Hantar edit ke AI':mode==='manual'?'Simpan gambar design':failedApproval?'Sambung kelulusan':'Lulus & masuk printing'}
       </button>
-     </form>
+     </form>}
     </>}
     </>}
    </>}

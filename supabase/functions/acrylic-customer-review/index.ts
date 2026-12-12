@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {reviewField,taskAttachments} from '../task-clickup/panel.ts';
-import {acrylicReviewPreview} from '../customer-design-review/decision.ts';
+import {acrylicReviewPreview,previewUploadedAt} from '../customer-design-review/decision.ts';
 
 const url=Deno.env.get('SUPABASE_URL')||'',key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')||'';
 const service={apikey:key,authorization:'Bearer '+key,'content-type':'application/json'};
@@ -39,7 +39,8 @@ Deno.serve(async req=>{
   if(req.method!=='POST')return out({ok:false},405);
   const staff=await actor(req);if(!staff)return out({ok:false,error:'Log masuk admin dengan kebenaran approve production.'},403);
   const b=await req.json(),id=String(b.task_id||'');
-  if(b.action!=='move_to_review')return out({ok:false,error:'Muat semula paparan. Gunakan butang Masukkan ke Review.'},409);
+  const resend=b.action==='resend_review';
+  if(b.action!=='move_to_review'&&!resend)return out({ok:false,error:'Muat semula paparan. Gunakan butang Masukkan ke Review.'},409);
   if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id))return out({ok:false},400);
   const [cards,snapshot]=await Promise.all([rpc('icetak_acrylic_review_cards',{}),rpc('icetak_acrylic_production_snapshot',{})]);
   const card=cards[id],row=snapshot.rows?.find((r:any)=>r.task_id===id);
@@ -55,16 +56,34 @@ Deno.serve(async req=>{
   if(String(current.id)!==id||String(current.list?.id)!=='18375902'||current.archived||!validStage(current))
    throw Error('Task tidak tersedia untuk dipindahkan ke Review.');
   const field=reviewField(current);
-  if(field.options.some((o:any)=>o.id===field.value&&o.name.trim().toLowerCase()==='approved'))
+  const stage=field.options.find((o:any)=>o.id===field.value)?.name.trim().toLowerCase();
+  const currentStatus=String(current.status?.status).toLowerCase();
+  if(stage==='approved')
    throw Error('Stage task sudah Approved.');
-  if(String(current.status?.status).toLowerCase()==='review')return out({ok:true,status:'review',already:true});
+  if(currentStatus==='review'&&!resend)return out({ok:true,status:'review',already:true});
+  let preview;
   if(!row.jobs?.some((name:string)=>String(name).trim().toLowerCase()==='artpaper')){
    const artwork=await reviewArtwork(id);
    if(artwork.selected)throw Error('Simpan versi AI terkini pada task melalui Manual edit sebelum masuk Review.');
-   if(!acrylicReviewPreview(taskAttachments(current),artwork))
+   preview=acrylicReviewPreview(taskAttachments(current),artwork);
+   if(!preview)
     throw Error('Lampiran JPG atau PNG terkini belum disahkan pada ClickUp.');
    if(b.source_attachment_id&&b.source_attachment_id!==artwork.original_attachment)
     throw Error('Versi design berubah. Refresh sebelum masuk Review.');
+  }
+  if(resend){
+   if(stage!=='request editing'||!preview||!b.source_attachment_id)throw Error('Hantar semula tersedia selepas customer minta edit dan gambar baharu disimpan.');
+   const [previous]=await db('customer_design_review_jobs?task_id=eq.'+id+'&sent_at=not.is.null&select=attachment_id,sent_at,state&order=sent_at.desc&limit=1');
+   if(!previous||previous.state!=='revision'||preview.id===previous.attachment_id||!(previewUploadedAt(preview.at)>Date.parse(previous.sent_at)))
+    throw Error('Simpan JPG atau PNG baharu selepas permintaan edit sebelum hantar semula.');
+   if(currentStatus==='review'){
+    const fresh=await click(path);
+    if(fresh.date_updated!==current.date_updated||String(fresh.status?.status).toLowerCase()!=='review')throw Error('Task berubah. Muat semula sebelum hantar.');
+    await click(path,{status:'acrylic'},'PUT');
+    const reopened=await click(path);
+    if(String(reopened.status?.status).toLowerCase()!=='acrylic'||!taskAttachments(reopened).some(a=>a.id===preview.id))
+     throw Error('Design baharu belum disahkan. Muat semula sebelum masuk Review.');
+   }
   }
   await click(path,{status:'review'},'PUT');
   const task=await click(path);

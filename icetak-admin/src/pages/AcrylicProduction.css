@@ -119,6 +119,7 @@
 @media(max-width:700px){.acp-ai-review{grid-template-columns:1fr}}
 .acp-ai-date{display:grid;gap:.5rem;margin:.85rem 0}
 .acp-ai-date label{display:grid;gap:.25rem;font-size:.8rem;font-weight:600}
+.acp-ai-artwork.acp-no-image{min-height:180px}
 .acp-ai-date :is(select,input){width:100%;min-width:0;border:1px solid #cbd5e1;border-radius:7px;padding:.4rem;background:#fff;color:inherit;font:inherit;font-weight:400}
 .acp-ai-meta{display:grid;gap:.25rem;text-align:right}
 .acp-ai-meta span{font-size:.8rem;color:#596773}

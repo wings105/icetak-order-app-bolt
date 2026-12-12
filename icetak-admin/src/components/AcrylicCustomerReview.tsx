@@ -42,11 +42,12 @@ export default function AcrylicCustomerReview({card,taskId,image,sourceAttachmen
  useEffect(()=>setMoved(false),[card?.stage]);
  if(!card||card.approved||card.stage==='cake topper - printing'||!image)return null;
  const inReview=moved||card.stage==='review';
+ const resend=!moved&&card.stage==='review'&&card.production_stage?.toLowerCase()==='request editing'&&Boolean(sourceAttachment);
  async function submit(){
-  if(busy||inReview)return;
+  if(busy||(inReview&&!resend))return;
   setBusy(true);setError('');
   try{
-   await request({action:'move_to_review',task_id:taskId,source_attachment_id:sourceAttachment});
+   await request({action:resend?'resend_review':'move_to_review',task_id:taskId,source_attachment_id:sourceAttachment});
    setMoved(true);onChanged();
   }catch(e){setError(e instanceof Error?e.message:'Status Review belum disahkan.');}
   finally{setBusy(false);}
@@ -55,10 +56,10 @@ export default function AcrylicCustomerReview({card,taskId,image,sourceAttachmen
   <summary>{inReview?'Status Review':'Semakan customer'}</summary>
   {open&&<div className="acp-customer-review-body">
    {error==='LOGIN_REQUIRED'?<a href={reviewLogin}>Log masuk admin untuk pindah task ke Review</a>:error&&<p role="alert">{error}</p>}
-   {inReview?<p role="status">Task dalam Review. Auto Review ikut saluran dalam Notice ClickUp.</p>:
+   {inReview&&!resend?<p role="status">Task dalam Review. Auto Review ikut saluran dalam Notice ClickUp.</p>:
     <>
      <div><button className="acp-ai-submit" type="button" disabled={busy||!canUseImage} onClick={()=>void submit()}>
-      {busy?'Memindahkan…':'Masukkan ke Review'}
+      {busy?'Memindahkan…':resend?'Hantar semula ke Review':'Masukkan ke Review'}
      </button></div>
      <small>Auto Review akan semak gambar dan saluran dalam Notice ClickUp.</small>
     </>}

@@ -94,3 +94,10 @@ The original design is V1. **Minta edit AI** accepts text and an optional PNG, J
 **Lulus & masuk printing** verifies the exact version and current ClickUp task. It posts the approval, includes the optional production note with `#NOTA`, and moves the task to **Cake Topper – Printing**. The worker verifies the final status and associates the approved attachment with the production snapshot. A disrupted release can be resumed with its existing receipt. A generation with an uncertain outcome is never charged again automatically.
 
 Checks use the actual gateway and worker with controlled ClickUp and OpenAI responses, a PostgreSQL queue fixture, and desktop/mobile browser flows. No customer task is edited for testing.
+
+
+## Workspace Acrylic
+
+Open **Workspace Acrylic** in Acrylic Production. It lists active Acrylic tasks in **Kerja design**, **Review customer**, **Sedia cut** and **Semua task**. Design work includes tasks with and without artwork and does not require an AI generation record. Search by order or task name, filter by due date, open AutoBrief and comments, copy the order reference, or open WhatsApp where a number is verified.
+
+Use **Upload gambar** for a first design or **Manual edit** to replace a design. Paste or choose a PNG, JPG or WebP, with an optional ClickUp comment. Once the attachment is verified in the preview, put the task in Review or approve it for printing. Auto Review handles the customer send and picks its route from ClickUp Notice. A review task with a recorded Request Editing decision can re-enter Review with a new JPG or PNG. Cutting and completion actions are available under Sedia cut.
