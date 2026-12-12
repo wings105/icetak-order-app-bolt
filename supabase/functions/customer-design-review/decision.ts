@@ -30,13 +30,13 @@ export function latestReviewImage<T extends { id?: string; name?: string; is_ima
   return dated[0].uploadedAt > dated[1].uploadedAt ? dated[0].image : null;
 }
 
-export function acrylicReviewPreview<T extends { id?: string; is_image?: boolean; mime?: string; source?: string }>(
+export function acrylicReviewPreview<T extends { id?: string; is_image?: boolean; mime?: string; source?: string; name?: string }>(
   attachments: T[], detail: { original_attachment?: string; selected?: string | null; action?: {operation?: string; state?: string; release_started?: boolean} },
 ) {
   const action=detail.action;
   if (detail.selected || !detail.original_attachment || ['queued','running'].includes(action?.state || '') ||
       (action?.operation === 'manual' && action.state === 'failed' && action.release_started)) return null;
-  return attachments.find(a => a.id === detail.original_attachment && a.is_image && a.source === 'Attachment task' &&
+  return attachments.find(a => a.id === detail.original_attachment && a.is_image && a.source === 'Attachment task' && !/^REVIEW-REF-/i.test(a.name || '') &&
     /^(image\/png|image\/jpeg)$/.test(a.mime || '')) || null;
 }
 
