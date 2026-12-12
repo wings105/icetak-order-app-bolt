@@ -1,3 +1,7 @@
+# 2026-12-12 — ClickUp Review uses the Notice route
+
+- [PRODUCTION] A task entering Review on the production list uses its live Notice route for customer delivery regardless of the actor or Review Required checkbox. The active database trigger passed rollback replay checks. Controlled worker checks covered ShopeeChat and WhatsApp sends, receipt writeback and missing or conflicting routes. See [Customer Design Review](docs/CUSTOMER_DESIGN_REVIEW.md).
+
 # 2026-12-10 — Manual artwork in Acrylic AI review
 
 - [VERIFIED] Semak AI accepts pasted Photoshop artwork with an optional ClickUp comment. After the task attachment is verified, the preview displays the upload and the operator can send it for customer review or approve it for printing. Worker and rendered desktop/mobile checks covered pending uploads, the exact new attachment, and explicit review sending. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).

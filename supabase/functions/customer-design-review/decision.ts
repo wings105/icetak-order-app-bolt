@@ -1,4 +1,20 @@
+import { reviewNotice } from '../_shared/review-route.ts';
+
 type Message = { id?: string; timestamp?: string; text?: string; type?: string; button?: string; reply_to?: string };
+
+export function dispatchChannel(task: { status?: { status?: string }; custom_fields?: unknown[] }) {
+  if (String(task.status?.status ?? '').trim().toLowerCase() !== 'review') {
+    throw Error('review_task_not_ready');
+  }
+  const notice = reviewNotice(task);
+  if (!notice) throw Error('review_notice_unavailable');
+  const whatsapp = notice.values.includes(notice.choices.whatsapp);
+  const shopee = notice.values.includes(notice.choices.shopee);
+  if (whatsapp && shopee) throw Error('review_notice_conflict');
+  if (whatsapp) return 'whatsapp';
+  if (shopee) return 'shopee';
+  throw Error('review_route_missing');
+}
 
 export function previewUploadedAt(value: unknown) {
   return /^\d{13}$/.test(String(value)) ? Number(value) : Date.parse(String(value || ''));
