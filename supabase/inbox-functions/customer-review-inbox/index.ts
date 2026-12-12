@@ -125,7 +125,7 @@ Deno.serve(async (req) => {
       if (input.after && (!Number.isFinite(Date.parse(input.after)) || Date.parse(input.after) < Date.parse(input.sent_at))) {
         return reply({ ok: false, reason: 'review_cursor_invalid' }, 400);
       }
-      const incoming = db.from('messages').select('provider_message_id,reply_to_provider_message_id,text_content,message_type,raw_payload,sent_at,created_at')
+      const incoming = db.from('messages').select('provider_message_id,reply_to_provider_message_id,text_content,message_type,caption,media_url,raw_payload,sent_at,created_at')
         .eq('conversation_id', c.id).eq('channel', channel).eq('direction', 'inbound')
         .gte('created_at', input.sent_at).not('is_history','is',true);
       if (input.after) incoming.gt('created_at', input.after);
@@ -154,8 +154,12 @@ Deno.serve(async (req) => {
         truncated: inbound.data.length > 40,
         inbound: inbound.data.slice(0, 40).map(m => {
           const raw = m.raw_payload?.data?.raw?.message || {};
+          const image = m.message_type === 'image';
+          const caption = image ? (m.caption || raw.image?.caption || m.text_content || '') : m.text_content;
           return {
-            id: m.provider_message_id, timestamp: m.sent_at || m.created_at, received_at: m.created_at, text: m.text_content, type: m.message_type,
+            id: m.provider_message_id, timestamp: m.sent_at || m.created_at, received_at: m.created_at,
+            text: image && /^\[(?:image|gambar)\]$/i.test(String(caption).trim()) ? '' : caption,
+            type: m.message_type, ...(image && m.media_url ? {image_ref:m.media_url} : {}),
             button: raw.interactive?.button_reply?.id || raw.button?.payload || null,
             reply_to: m.reply_to_provider_message_id || raw.context?.id || null,
           };

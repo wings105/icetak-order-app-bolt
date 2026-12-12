@@ -4,8 +4,9 @@ import { originalAttachment, panelFields, reviewField, REVIEW_FIELD, taskAttachm
 import { reviewNotice, reviewPhone } from '../_shared/review-route.ts';
 import { hasReviewRequired } from '../clickup-order-brief/lifecycle.ts';
 import { verifiedPreview } from './decision.ts';
-import { approvalProof, batchReviews, classify, cutoffFor, exactDecision, naturalDecision, responseBatch, reviewCopy } from './conversation.ts';
-import type { Review, Result } from './conversation.ts';
+import { batchReviews, classify, customerProof, cutoffFor, exactDecision, naturalDecision, responseBatch, reviewCopy, revisionImages } from './conversation.ts';
+import type { Inbound, Review, Result } from './conversation.ts';
+import { reviewReferenceImage } from './reference.ts';
 import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
 
 installOpenAiTelemetry('clickup-order-brief');
@@ -38,11 +39,12 @@ async function equalToken(a: string, b: string) {
 }
 
 function connectors(clickToken: string, bridgeToken: string) {
-  const click = async (path: string, body?: Data) => {
+  const click = async (path: string, body?: Data | FormData) => {
+    const multipart = body instanceof FormData;
     const r = await fetch('https://api.clickup.com/api/v2/' + path, {
       method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(12000),
-      headers: { Authorization: clickToken, 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: { Authorization: clickToken, ...(multipart ? {} : { 'Content-Type': 'application/json' }) },
+      body: multipart ? body : body ? JSON.stringify(body) : undefined,
     });
     if (!r.ok) throw Error('clickup_review_' + r.status);
     return r.json();
@@ -56,7 +58,8 @@ function connectors(clickToken: string, bridgeToken: string) {
     });
     return r.json();
   };
-  return { click, bridge };
+  return { click, bridge, referenceImage: (source: string, channel: 'whatsapp' | 'shopee') =>
+    reviewReferenceImage(source,channel,inbox,bridgeToken) };
 }
 
 async function update(job: Data, changes: Data, release = true) {
@@ -246,6 +249,39 @@ async function noteOnce(path: string, job: Data, marker: string, body: string, c
   if (!saved?.id) throw Error('review_comment_unconfirmed');
 }
 
+async function revisionReferences(
+  path: string, job: Data, task: Data, images: Inbound[], ambiguous: boolean, conn: ReturnType<typeof connectors>,
+) {
+  const existing = taskAttachments(task);
+  const selected = await Promise.all(images.slice(0,4).map(async message => {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(message.id)));
+    const name = 'REVIEW-REF-' + job.id + '-' + Array.from(digest.slice(0,8), b => b.toString(16).padStart(2,'0')).join('');
+    const alreadyAttached = existing.some(a => a.is_image && a.name.startsWith(name + '.'));
+    const file = !alreadyAttached && message.image_ref
+      ? await conn.referenceImage(message.image_ref,job.channel).catch(() => null)
+      : null;
+    return { name, file };
+  }));
+  let attemptedUpload = false;
+  for (const {name,file} of selected) {
+    if (!file) continue;
+    const form = new FormData();
+    form.append('attachment',new File([file.bytes],name+'.'+file.ext,{type:file.type}));
+    attemptedUpload = true;
+    await conn.click(path+'/attachment',form).catch(() => null);
+  }
+  const confirmed = attemptedUpload ? taskAttachments((await taskState(path,job,conn.click)).task) : existing;
+  const lines = selected.flatMap(({name},i) => {
+    const found = confirmed.find(a => a.is_image && a.name.startsWith(name+'.'));
+    return found ? ['Gambar ' + (i+1) + '\n' + found.url] : [];
+  });
+  const missing = images.length - lines.length;
+  if (missing || ambiguous) {
+    lines.push('Semak baki gambar rujukan dalam Unified Inbox: https://shop.decocake.my/inbox/');
+  }
+  return { lines, complete: !missing && !ambiguous };
+}
+
 function readRequest(job: Data) {
   return { action: 'read', reference: job.order_reference, channel: job.channel,
     conversation_id: job.conversation_id, provider_ids: job.provider_ids, sent_at: job.sent_at,
@@ -354,28 +390,38 @@ async function response(job: Data, conn: ReturnType<typeof connectors>) {
   }
   const replyId = decision.evidence.at(-1);
   const targetStage = decision.outcome === 'approved' ? 'approved' : 'request editing';
-  let comment = 'Pelanggan minta ubah preview versi ini. Semak mesej dan gambar di Unified Inbox. Fail: ' + preview.name;
-  if (decision.outcome === 'approved') {
-    const proof = approvalProof(job.channel,job.id,decision.evidence,batch.messages);
-    if (!proof) throw Error('review_approval_proof_unavailable');
-    comment = 'Pelanggan luluskan preview versi ini. Fail: ' + preview.name + '\n\n' + proof;
-  }
+  const proof = customerProof(job.channel,job.id,decision.evidence,batch.messages,decision.outcome);
+  if (decision.outcome === 'approved' && !proof) throw Error('review_approval_proof_unavailable');
+  const heading = decision.outcome === 'approved' ? 'Pelanggan luluskan preview versi ini.'
+    : 'Pelanggan minta ubah preview versi ini.';
+  const editImages = decision.outcome === 'revision' ? revisionImages(target,reviews,batch.messages) : null;
+  const evidence = [...new Set([...decision.evidence,...(editImages?.matching.map(m => m.id) || [])])];
+  let comment = heading + ' Fail: ' + preview.name + (proof ? '\n\n'+proof : '');
   const fresh = await taskState(path,job,conn.click);
   const stageAlreadySaved = fresh.stage === targetStage && job.reply_id === replyId;
   if (!hasReviewRequired(fresh.task) || (!stageAlreadySaved &&
       (norm(fresh.task.status?.status) !== 'review' || fresh.stage !== 'review by customer'))) {
     throw Error('review_decision_clickup_conflict');
   }
+  let stageTask = fresh.task;
   if (!stageAlreadySaved) {
     const option = fresh.options.find((o: Data) => norm(o.name) === targetStage);
     if (!option) throw Error('review_decision_option_missing');
-    await update(job, { reply_id: replyId, response_evidence: decision.evidence }, false);
+    await update(job, { reply_id: replyId, response_evidence: evidence }, false);
     await conn.click(path + '/field/' + REVIEW_FIELD, { value: option.id });
-    if ((await taskState(path, job, conn.click)).stage !== targetStage) throw Error('review_stage_unconfirmed');
+    const checked = await taskState(path,job,conn.click);
+    if (checked.stage !== targetStage) throw Error('review_stage_unconfirmed');
+    stageTask = checked.task;
+  }
+  let referenceProblem = false;
+  if (editImages) {
+    const media = await revisionReferences(path,job,stageTask,editImages.matching,editImages.ambiguous,conn);
+    if (media.lines.length) comment += '\n\nGambar rujukan pelanggan\n' + media.lines.join('\n');
+    referenceProblem = !media.complete;
   }
   await noteOnce(path,job,decision.outcome,comment,conn);
-  await update(job, { state: decision.outcome, reply_id: replyId, response_evidence: decision.evidence,
-    resolved_at:new Date().toISOString(), reason:null });
+  await update(job, { state: decision.outcome, reply_id: replyId, response_evidence: evidence,
+    resolved_at:new Date().toISOString(), reason:referenceProblem ? 'review_reference_incomplete' : null });
 }
 
 Deno.serve(async (req) => {
