@@ -3,17 +3,35 @@ import { test } from "node:test";
 import { chooseReviewRoute, syncReviewNotice, REVIEW_NOTICE_ID } from "../supabase/functions/_shared/review-route.ts";
 import { reviewDecision, verifiedPreview } from "../supabase/functions/customer-design-review/decision.ts";
 import { customerReviewDecision } from "../supabase/functions/clickup-order-brief/lifecycle.ts";
-import { approvalProof, cutoffFor, reviewCopy, responseBatch, naturalDecision, exactDecision } from "../supabase/functions/customer-design-review/conversation.ts";
+import { customerProof, cutoffFor, reviewCopy, responseBatch, naturalDecision, exactDecision, revisionImages } from "../supabase/functions/customer-design-review/conversation.ts";
 
 test("Approval proof quotes only the matched customer evidence and records the local reply time", () => {
   const timestamp = '2030-05-18T22:07:19.000Z';
   const messages = [{id:'customer',timestamp,text:'Ya, design cantik. Boleh teruskan.'},
     {id:'unrelated',timestamp,text:'Bila parcel sampai?'}];
-  assert.equal(approvalProof('shopee','r1',['customer'],messages),
+  assert.equal(customerProof('shopee','r1',['customer'],messages),
     'Bukti kelulusan pelanggan · ShopeeChat\n“Ya, design cantik. Boleh teruskan.” — 19/05/2030, 06:07:19 MYT');
-  assert.equal(approvalProof('whatsapp','r1',['button'],[{id:'button',timestamp,button:'r1:approve'}]),
+  assert.equal(customerProof('whatsapp','r1',['button'],[{id:'button',timestamp,button:'r1:approve'}]),
     'Bukti kelulusan pelanggan · WhatsApp\nButang “Lulus design” — 19/05/2030, 06:07:19 MYT');
-  assert.equal(approvalProof('shopee','r1',['missing'],messages),null);
+  assert.equal(customerProof('shopee','r1',['missing'],messages),null);
+});
+
+test("Edit evidence preserves the customer's wording and associates images only with the matching review", () => {
+  const sentAt='2030-05-18T22:07:00Z';
+  const timestamp='2030-05-18T22:07:19Z';
+  const target={id:'r1',reference:'ORDER123',label:'Edible 7 inci',providerIds:['preview1'],sentAt};
+  const other={id:'r2',reference:'ORDER123',label:'Edible 4 inci',providerIds:['preview2'],sentAt};
+  const wording={id:'edit',timestamp,text:'Boleh tukar tarikh ke 20 Mei?'};
+  const a={id:'image-a',timestamp,type:'image',reply_to:'preview1'};
+  const b={id:'image-b',timestamp,type:'image',reply_to:'preview2'};
+  const unquoted={id:'image-c',timestamp,type:'image'};
+  assert.equal(customerProof('shopee',target.id,['edit'],[wording,a,b],'revision'),
+    'Arahan edit pelanggan · ShopeeChat\n“Boleh tukar tarikh ke 20 Mei?” — 19/05/2030, 06:07:19 MYT');
+  const images=revisionImages(target,[target,other],[wording,a,b,unquoted]);
+  assert.deepEqual(images,{matching:[a],ambiguous:true});
+  assert.deepEqual(revisionImages(target,[target],[wording,a,b,unquoted]),{matching:[a,unquoted],ambiguous:false});
+  assert.deepEqual(revisionImages(target,[target,other],[{...unquoted,text:'Untuk edible 7 inci'}]).matching.map(x=>x.id),['image-c']);
+  assert.match(customerProof('whatsapp',target.id,['edit'],[{...wording,button:'r1:revise'}],'revision'),/Butang “Minta ubah”/);
 });
 
 test("The message uses the due date for the 5 pm MYT postage estimate separately from the reply cutoff", () => {

@@ -2,7 +2,7 @@ import { reviewDecision } from './decision.ts';
 
 export type Inbound = {
   id: string; timestamp: string; received_at?: string; text?: string;
-  type?: string; button?: string; reply_to?: string;
+  type?: string; button?: string; reply_to?: string; image_ref?: string;
 };
 export type Review = {
   id: string; reference: string; label: string; sentAt: string;
@@ -53,8 +53,9 @@ const proofTime = new Intl.DateTimeFormat('ms-MY', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
 
-export function approvalProof(
+export function customerProof(
   channel: 'shopee' | 'whatsapp', reviewId: string, evidence: string[], messages: Inbound[],
+  outcome: 'approved' | 'revision' = 'approved',
 ) {
   const ids = new Set(evidence);
   const seen = new Set<string>();
@@ -63,15 +64,17 @@ export function approvalProof(
     if (!ids.has(message.id) || seen.has(message.id)) continue;
     seen.add(message.id);
     const original = message.text?.trim();
-    const wording = channel === 'whatsapp' && message.button === reviewId + ':approve'
-      ? 'Butang “Lulus design”'
+    const action = outcome === 'approved' ? 'approve' : 'revise';
+    const wording = channel === 'whatsapp' && message.button === reviewId + ':' + action
+      ? (outcome === 'approved' ? 'Butang “Lulus design”' : 'Butang “Minta ubah”')
       : original ? '“' + (original.length > 500 ? original.slice(0,500) + '…' : original) + '”' : '';
     if (!wording) continue;
     const at = Date.parse(message.timestamp || message.received_at || '');
     excerpts.push(wording + (Number.isFinite(at) ? ' — ' + proofTime.format(at) + ' MYT' : ''));
   }
   if (!excerpts.length) return null;
-  return 'Bukti kelulusan pelanggan · ' + (channel === 'whatsapp' ? 'WhatsApp' : 'ShopeeChat') +
+  return (outcome === 'approved' ? 'Bukti kelulusan pelanggan · ' : 'Arahan edit pelanggan · ') +
+    (channel === 'whatsapp' ? 'WhatsApp' : 'ShopeeChat') +
     '\n' + excerpts.slice(-6).join('\n');
 }
 
@@ -92,7 +95,7 @@ export function responseBatch(messages: Inbound[], sentAt: string, now: number, 
     nextAt: now < end ? new Date(end).toISOString() : null,
     messages: all,
     cursor: new Date(received(all.at(-1)!)).toISOString(),
-    signature: JSON.stringify(all.map(m => [m.id,m.text,m.type,m.button,m.reply_to])),
+    signature: JSON.stringify(all.map(m => [m.id,m.text,m.type,m.button,m.reply_to,m.image_ref])),
   };
 }
 
@@ -121,6 +124,17 @@ function supportedTarget(review: Review, reviews: Review[], messages: Inbound[])
       reviews.filter(r => productSize(r.label).includes(size)).length === 1) ||
     (reviews.filter(r => r.reference === review.reference).length === 1 &&
       (' ' + words + ' ').includes(' ' + normalized(review.reference) + ' '));
+}
+
+export function revisionImages(target: Review, reviews: Review[], messages: Inbound[]) {
+  const images = messages.filter(m => m.type === 'image');
+  const matches = (m: Inbound, r: Review) => m.reply_to
+    ? r.providerIds.includes(m.reply_to)
+    : supportedTarget(r,reviews,[m]);
+  return {
+    matching: images.filter(m => matches(m,target)),
+    ambiguous: images.some(m => !m.reply_to && !reviews.some(r => matches(m,r))),
+  };
 }
 
 export function naturalDecision(target: Review, reviews: Review[], messages: Inbound[], output: unknown): Result {
@@ -183,10 +197,10 @@ export async function classify(apiKey: string, model: string, reviews: Review[],
         'Bind replies to their quoted preview ID when present. For several previews, require a clear design label or unique order reference. Use attention for ambiguous messages and waiting for unrelated reviews or unrelated conversation.',
         'Approve only clear agreement with the design itself, including Malaysian Malay shorthand like ya ok, boleh proceed, ok lulus. Do not approve delivery acknowledgements, questions, quotations, conditional statements or standalone media.',
         'Examples of revision: boleh edit ke, tukar tarikh, saya nak selamat bertunang. Read the whole group including later corrections. A requested design change overrides an earlier yes for that design. Multiple items may have different outcomes.',
-        'Use only supplied message IDs as evidence. Copy the exact shortest design-identifying text into target_phrase, such as "7 inch"; use an empty string if unnecessary. Do not infer missing facts, infer image content, or interpret payment and delivery messages as artwork approval.',
+        'Use only supplied message IDs as evidence. For revision include the messages that contain the requested changes, including follow-up instructions after a button. Copy the exact shortest design-identifying text into target_phrase, such as "7 inch"; use an empty string if unnecessary. Do not infer missing facts, infer image content, or interpret payment and delivery messages as artwork approval.',
       ].join(' '),
       input: JSON.stringify({ reviews, messages: messages.map(m => ({
-        ...m, text: short(m.text,900),
+        id: m.id, timestamp: m.timestamp, type: m.type, button: m.button, reply_to: m.reply_to, text: short(m.text,900),
       })) }),
       text: { format: { type: 'json_schema', name: 'artwork_feedback', strict: true, schema } },
     }),
