@@ -510,3 +510,29 @@ other evidence IDs for correction context. Cached high-confidence decisions can
 be verified again without another model request. Controlled real-worker tests
 cover stale-note/replacement-chat, duplicate and split quotes, invalid evidence,
 changed names/ages and existing staff edits.
+
+
+## Ordinary spelling verification — 12 December 2026
+
+Glossy wording that fails exact grounding solely because of small letter-only
+word edits can request an independent OpenAI spelling assessment. This extends
+the legacy typo exceptions without enumerating every misspelling. The verifier
+receives the exact note, bound messages, selected source spans and proposed
+changes, and approves only unambiguous ordinary-word corrections in the same
+language/meaning at confidence 90 or higher. It must preserve personal names,
+initials, brands, abbreviations, ages, dates and customer exact-spelling intent.
+
+Word count and unchanged tokens stay fixed; number, symbol, word insertion or
+deletion changes cannot use this path. Each lexical edit is bounded to at most
+three character edits and one third of word length (rounded up). The full source
+quotes still need to pass order-scoped grounding. Source and output must match
+the saved verification receipt exactly. The existing primary decision confidence,
+SKU, session, unpaid-order and staff-edit guards remain active.
+
+Successful and rejected checks are cached against the complete current context,
+source and output; failed checks retry after five minutes. The job stores the
+receipt in AI analysis and successful confirmation audit. No new spelling call
+is made for unchanged wording or existing exact/legacy-typo matches. Tests cover
+English/Malay ordinary spelling, protected name rejection, number/date/symbol
+changes, additions, provider errors, confidence and cache invalidation, plus the
+actual glossy Customize Name/Confirmed/comment writeback.
