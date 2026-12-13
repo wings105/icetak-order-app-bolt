@@ -2,7 +2,7 @@ import { decide, identify, type Data, type Facts } from './policy.ts';
 import { asksShopee, exactArticles, usableAnswer } from './questions.ts';
 
 type ReadOnly = Pick<Facts,'price'|'link'>;
-export const revision='2026-12-13.2';
+export const revision='2026-12-13.3';
 export const articleFields='id,published,published_version';
 export const publishedPath='reply_knowledge?published=not.is.null&select='+articleFields+'&order=updated_at.desc,id&limit=200';
 

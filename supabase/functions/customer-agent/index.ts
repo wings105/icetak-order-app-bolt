@@ -1,3 +1,4 @@
+import { whatsappRules } from './dialogue.ts';
 import { canTeach, previewCorrection, publishedPath, revision, simulate } from './simulator.ts';
 import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
 import { identity } from '../admin-ai-dashboard/analysis.ts';
@@ -20,12 +21,12 @@ async function request(url:string,headers:Record<string,string>,data?:Data) {
  return res.json();
 }
 const db=(path:string,data?:Data)=>request(base+'/rest/v1/'+path,{apikey:key,authorization:'Bearer '+key},data);
-async function infer(messages:Data[]){
+async function infer(messages:Data[],whatsapp:boolean){
  const transcript=messages.filter(m=>m.direction==='inbound').slice(-5).map(m=>
    String(m.text_content||'').replace(/(?:alamat|address|e-?mail|no tel|phone|nama penuh|akaun)\s*[:=-]?.*/gi,'[…]').replace(/\+?\d(?:[\s-]?\d){6,}/g,'[…]').replace(/https?:\/\/\S+|\S+@\S+|\d{7,}/gi,'[…]').slice(0,280));
  const data=await request('https://api.openai.com/v1/chat/completions',{authorization:'Bearer '+aiKey},{
     model,store:false,max_completion_tokens:220,response_format:{type:'json_object'},
-    messages:[{role:'system',content:instructions},{role:'user',content:JSON.stringify(transcript)}]});
+    messages:[{role:'system',content:instructions(whatsapp)},{role:'user',content:JSON.stringify(transcript)}]});
  return JSON.parse(data.choices[0].message.content);
 }
 async function productLink(k:Kind,marketplace:boolean,shop:string){
@@ -82,7 +83,7 @@ async function plan(b:Data,token:string) {
      if(access.allowed){
        const budget=await request(inbox,{'x-admin-window-token':token},{action:'budget',payload:b.job});
        if(budget.data?.allowed){
-         const recommendation=await infer(messages);
+         const recommendation=await infer(messages,c.channel==='whatsapp');
          result=await decide({...facts,recommendation});
          engine='GPT + SOP';
        }
@@ -162,6 +163,6 @@ Deno.serve(async req=>{
    }
    const result=await request(inbox,{'x-admin-window-token':token},{action,payload,actor:admin.username});
    const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'}).catch(()=>({allowed:false}));
-   return output({...result,manage,takeover,ai:!!aiKey&&access.allowed,model,rules,products});
+   return output({...result,manage,takeover,ai:!!aiKey&&access.allowed,model,rules:[...rules,...whatsappRules],products});
  }catch{return output({ok:false,error:'Semakan gagal. Muat semula tetapan.'},503);}
 });

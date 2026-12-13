@@ -213,3 +213,115 @@ test('authenticated simulator and owner preview never send, write Knowledge or c
    assert.deepEqual(unexpected,[]);
  }finally{globalThis.fetch=originalFetch;globalThis.Deno=savedDeno;}
 });
+
+async function conversation(...inputs){
+ const messages=[],results=[];
+ for(const question of inputs){
+   messages.push(incoming(question));
+   const result=await ask('',{messages});
+   results.push(result);
+   messages.push(sent(result.text));
+ }
+ return results;
+}
+
+test('WhatsApp keeps greetings short and respects explicit answers',async()=>{
+ assert.equal((await sim('Slm')).text,'Wsalam. Nak order apa ya?');
+ assert.equal((await sim('salam nk order edible')).text,'Wsalam. Nak saiz berapa ya?');
+ assert.match((await sim('hi')).text,/kami/);
+ assert.doesNotMatch((await sim('salam',[],'shopee')).text,/Wsalam/);
+ assert.equal((await sim('ok baik')).action,'ignore');
+ const article={...live,published:{...snap,title:'salam',product_scope:'',answer:'Salam daripada kedai.'}};
+ assert.equal((await sim('salam',[article])).text,article.published.answer);
+ assert.equal((await sim('ada jual edible?',[])).text,'Ada dalam katalog. Nak saiz berapa ya?');
+ assert.equal((await ask('ada jual edible?',{link:async()=>''})).action,'staff');
+});
+test('one missing detail per turn and no draft until confirmation',async()=>{
+ const steps=await conversation('nk order edible','6 inci','bulat','gambar dah ready','2 keping','20/12','pos','confirm');
+ assert.deepEqual(steps.slice(0,6).map(x=>x.text),['Nak saiz berapa ya?','Nak bulat, petak atau bentuk love?',
+   'Boleh hantar gambar yang nak print?','Nak berapa keping ya?','Nak guna bila ya?','Nak pickup atau pos ya?']);
+ assert.match(steps[6].text,/CONFIRM/);
+ assert.equal(steps[7].action,'prepaid');
+ assert.match((await sim('nk order edible 5 inci bulat 1 pc')).text,/gambar/);
+ assert.match((await sim('nak order edible gambar sendiri 5 inci bulat 2 pcs')).text,/guna bila/);
+ assert.match((await sim('boleh order edible guna gambar sendiri?')).text,/Boleh guna gambar sendiri/);
+ assert.match((await sim('nk order edible sz 5 inci')).text,/petak/);
+ assert.match((await sim('nak order edible kek 6 inci')).text,/border/);
+ assert.match((await sim('nk order wafer 6 inci')).text,/gambar/);
+ assert.match((await sim('nk order burn away 6 inci')).text,/atas dengan bawah/);
+});
+test('enquiries stay separate from direct purchase and from price questions',async()=>{
+ const flow=await conversation('blh order edible?','5 inci','bulat','gambar dah ready','1 pc','20/12','pos','confirm');
+ assert.match(flow[1].text,/bulat/);
+ assert.ok(flow.every(a=>!['pickup','prepaid'].includes(a.action)));
+ assert.match((await conversation('can i order edible?','5 inch'))[1].text,/Round/);
+ assert.match((await conversation('boleh order?','edible'))[1].text,/saiz/);
+ const topper=await conversation('nk order topper','acrylic','A6','Happy Birthday Mira');
+ assert.match(topper[0].text,/acrylic, printed atau mirror/);
+ assert.match(topper[1].text,/A6/);
+ assert.match(topper[2].text,/tulis/);
+ assert.match(topper[3].text,/keping/);
+ assert.match((await sim('nk order printed')).text,/tema/);
+ assert.match((await sim('nk order mirror gold A6')).text,/tulis/);
+});
+test('variant-only replies resolve the immediately preceding direct price request',async()=>{
+ const price=await conversation('harga edible','4 inci','petak');
+ assert.match(price[0].text,/saiz cetakan/);
+ assert.match(price[1].text,/bulat, petak/);
+ assert.match(price[2].text,/Petak.*RM20 seunit/);
+ assert.match((await conversation('brp harga topper','acrylic','A6'))[2].text,/A6 Standard.*RM20/);
+ assert.match((await conversation('harga acrylic','A6'))[1].text,/RM20/);
+ assert.doesNotMatch((await conversation('harga acrylic','harga di Shopee','A6'))[2].text,/RM20/);
+ assert.doesNotMatch((await sim('harga edible 4 inci di shopee')).text,/RM|shop\.decocake/);
+ assert.doesNotMatch((await sim('harga edible kek 6 inci')).text,/RM/);
+ assert.equal((await sim('harga acrylic urgent')).action,'staff');
+});
+test('use cake measurements for the requested placement, never as an order size',async()=>{
+ const wrap=await conversation('edible keliling kek','6 inci','3 inci');
+ assert.match(wrap[0].text,/Diameter/);
+ assert.match(wrap[1].text,/Tinggi/);
+ assert.equal(wrap[2].action,'staff');
+ assert.match((await sim('nak balut keliling kek 6 inci')).text,/Tinggi/);
+ assert.match((await conversation('topper sz apa sesuai?','6 inci'))[1].text,/5–5.5/);
+ assert.match((await sim('topper sz apa sesuai kek sz 6 inch')).text,/5–5.5/);
+ assert.doesNotMatch((await sim('topper tepi kek 6 inci sz apa')).text,/5–5.5/);
+});
+test('existing orders ask for a copy of the Order ID once, never assume order identity',async()=>{
+ for(const q of ['dh order shopee','dah beli kat shopee','dah checkout','dah pos ke?','tracking saya']){
+   const a=await sim(q);
+   assert.match(a.text,/copy Order ID/);
+   assert.equal(a.action,'reply');assert.equal(a.link,undefined);
+ }
+ assert.equal((await conversation('dah beli','dh order'))[1].action,'staff');
+ assert.equal((await conversation('261212ABCDEFGH','status order'))[1].action,'staff');
+ assert.equal((await sim('dah beli 261212ABCDEFGH')).action,'staff');
+ assert.equal((await sim('dh order shopee',[],'shopee')).text.includes('copy Order ID'),false);
+});
+test('time-sensitive requests give staff a useful draft with no dispatch commitment',async()=>{
+ for(const channel of ['whatsapp','shopee']){
+   for(const q of ['boleh pos hari ni ke?','blh pos harini','boleh pos hari ini?','pos hr ni?','boleh pos arini?']){
+     const a=await sim(q,[{...live,published:{...snap,channels:[channel],product_scope:'',title:q,answer:'Boleh.'}}],channel);
+     assert.equal(a.action,'staff');assert.match(a.text,/check slot.*produk apa/);
+     assert.doesNotMatch(a.text,/boleh pos|confirm|jamin/i);
+   }
+ }
+ assert.match((await sim('edible boleh pos hari ni?')).text,/guna bila/);
+ assert.match((await sim('dah beli shopee, sempat pos hari ni?')).text,/Order ID/);
+ assert.doesNotMatch((await sim('261212ABCDEFGH hari ni boleh pos?')).text,/Order ID/);
+ assert.match((await sim('esok sampai tak?')).text,/courier/);
+ assert.match((await conversation('boleh pos hari ni?','edible'))[1].text,/guna bila/);
+ assert.equal((await sim('dah bayar boleh pos hari ni?')).text,'');
+ assert.equal((await sim('refund, boleh pos hari ni?')).text,'');
+ assert.equal((await ask('boleh pos hari ni?',{activeReview:true})).text,'');
+});
+test('edible guidance does not promise production or accept approval or payment',async()=>{
+ const a=await sim('edible print terus dengan review biasa beza apa?');
+ assert.match(a.text,/Print Terus.*Pre-order.*Urgent \+ Review/);
+ assert.doesNotMatch(a.text,/RM|hari|pukul/);
+ assert.equal((await ask('edible print terus ke?',{activeReview:true})).action,'staff');
+ assert.match((await sim('nk order edible print terus 6 inci bulat')).text,/gambar/);
+ const pay=await sim('saya dah bayar');
+ assert.equal(pay.action,'staff');assert.match(pay.text,/check bayaran/);
+ assert.equal((await sim('jgn hantar')).action,'staff');
+ assert.equal((await sim('tak nak order topper')).action,'staff');
+});

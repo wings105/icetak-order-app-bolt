@@ -1,3 +1,7 @@
+# 2026-12-13 — WhatsApp conversation style in Admin Pelanggan
+
+- [VERIFIED] WhatsApp replies ask for the next missing detail, distinguish size choices for quotes from order intake and request an Order ID for purchases already made. Same-day enquiries on both channels give staff a suggested response without committing to a dispatch date. All 30 agent tests passed, including checkout, review, order confirmation and message delivery guards. Customer delivery and signed-in staff acceptance remain untested. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-13 — Customer checkout and inline FAQ corrections
 
 - [VERIFIED] Admin Pelanggan recognizes conversational Shopee checkout requests and keeps the product link tied to the current listing. Managers can correct and preview an answer, add alternative questions, publish to Knowledge and check the selected version. Desktop and mobile simulations, a rollback-only Knowledge lifecycle check and 22 agent tests passed. Signed-in hosted publication and customer delivery were not exercised. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
