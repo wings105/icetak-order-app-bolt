@@ -1,3 +1,4 @@
+import { canTeach, previewCorrection, publishedPath, revision, simulate } from './simulator.ts';
 import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
 import { identity } from '../admin-ai-dashboard/analysis.ts';
 import { decide, history, manualBuyer, instructions, products, rules, staff, type Data, type Kind } from './policy.ts';
@@ -63,7 +64,7 @@ async function plan(b:Data,token:string) {
  const [contexts,reviews,articles]=await Promise.all([
    db('rpc/icetak_ai_dashboard_context',{p_identities:[identity(c)]}),
    db('customer_design_review_jobs?conversation_id=eq.'+c.id+'&state=in.(queued,dispatching,delivery,waiting,attention)&resolved_at=is.null&select=id&limit=1'),
-   db('reply_knowledge?published=not.is.null&select=id,published,published_version&order=updated_at.desc&limit=200')
+   db(publishedPath)
  ]);
  const ctx=contexts[c.id];
  if(!ctx)throw Error('NO_CONTEXT');
@@ -95,8 +96,8 @@ async function plan(b:Data,token:string) {
    if(pending.length)result=staff('Draf aktif ditemui');
  }
  if(result.action==='reply'&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
-   conversation_id:c.id,inbound_revision:c.inbound_revision,text:result.text,article_id:null,article_version:null}});
- return output({ok:true,result:{...result,engine,policy:'2026-12-13.1'}});
+   conversation_id:c.id,inbound_revision:c.inbound_revision,text:result.text,article_id:result.faq?.id??null,article_version:result.faq?.version??null}});
+ return output({ok:true,result:{...result,engine,policy:revision}});
 }
 
 Deno.serve(async req=>{
@@ -129,18 +130,35 @@ Deno.serve(async req=>{
    const takeover=manage||permissions.includes('manage_customers');
    if(!takeover&&!permissions.includes('view_customers'))return output({ok:false},403);
    const raw=await req.text();
-   if(raw.length>4000)return output({ok:false},413);
+   if(raw.length>18000)return output({ok:false},413);
    const {action,payload={}}=JSON.parse(raw);
-   if(!['snapshot','save','pause','test'].includes(action))return output({ok:false},400);
-   if((action==='save'&&!manage)||(action==='pause'&&!takeover))return output({ok:false},403);
-   if(action==='test'){
-     const body=String(payload.message||'').trim().slice(0,800);
-     const channel=payload.channel==='shopee'?'shopee':'whatsapp';
-     const articles=await db('reply_knowledge?published=not.is.null&select=published,published_version&limit=200');
-     const result=await decide({conversation:{channel},messages:[{direction:'inbound',sender_type:'customer',message_type:'text',text_content:body}],
-       context:{},articles,activeReview:false,status:async()=>'',link:(k,m)=>productLink(k,m,'188218638'),
-       price:async(k,size,style)=>Number(await db('rpc/icetak_quick_order_price',{p_kind:k,p_size:size,p_style:style,p_process:'Pre-order'}))});
-     return output({ok:true,result});
+   if(!['snapshot','save','pause','test','preview'].includes(action))return output({ok:false},400);
+   if((['save','preview'].includes(action)&&!manage)||(action==='pause'&&!takeover))return output({ok:false},403);
+   if(action==='test'||action==='preview'){
+     const message=String(payload.message||'').trim();
+     const channel=payload.channel;
+     if(!message||message.length>800||!['whatsapp','shopee'].includes(channel))return output({ok:false,error:'Semak mesej ujian.'},400);
+     const articles=await db(publishedPath);
+     const read={
+       link:(k:Kind,m:boolean)=>productLink(k,m,'188218638'),
+       price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
+         p_kind:k,p_size:size,p_style:style,p_process:'Pre-order',p_review:'No Review'}))};
+     if(action==='preview')return output(await previewCorrection({...payload,message},articles,read));
+     const result=await simulate(message,channel,articles,read);
+     let article=null;
+     if(manage&&result.faq?.id){
+       const [row]=await db('reply_knowledge?id=eq.'+result.faq.id+'&select=id,draft,version,published,published_version&limit=1');
+       if(!row||row.published_version!==result.faq.version)return output({ok:false,error:'FAQ berubah. Uji semula.'});
+       article=row;
+     }
+     const editable=manage&&await canTeach(message,channel,articles,result);
+     if(editable&&!article&&message.length<=200){
+       const rows=await db('reply_knowledge?published=is.null&draft->>title=eq.'+encodeURIComponent(message)
+         +'&select=id,draft,version,published,published_version&limit=10');
+       const drafts=rows.filter((r:Data)=>r.draft?.channels?.includes(channel));
+       if(drafts.length===1)article=drafts[0];
+     }
+     return output({ok:true,result,article,editable});
    }
    const result=await request(inbox,{'x-admin-window-token':token},{action,payload,actor:admin.username});
    const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'}).catch(()=>({allowed:false}));

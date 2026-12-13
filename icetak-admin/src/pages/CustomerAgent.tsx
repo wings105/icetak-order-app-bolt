@@ -1,3 +1,4 @@
+import CustomerAnswerTest from './CustomerAnswerTest';
 import CustomerConcept from './CustomerConcept';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {supabase} from '../lib/supabase';
@@ -23,7 +24,6 @@ async function api(action:string,payload:object={}):Promise<ResponseData>{
 }
 export default function CustomerAgent(){
  const [info,setInfo]=useState<ResponseData>(),[form,setForm]=useState<Settings>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [message,setMessage]=useState('Kek 6 inci, topper saiz apa sesuai?'),[channel,setChannel]=useState('whatsapp'),[preview,setPreview]=useState<Result>();
  const [state,setState]=useState(''),[offset,setOffset]=useState(0),[notice,setNotice]=useState('');
  const seq=useRef(0);
  const load=useCallback(async (reset=false)=>{
@@ -37,9 +37,8 @@ export default function CustomerAgent(){
  async function act(action:string,payload:object){
   setBusy(true);setError('');setNotice('');
   try{
-   const res=await api(action,payload);
-   if(action==='test')setPreview(res.result);
-   else {await load(action==='save');setNotice(action==='save'?'Tetapan disimpan.':'Kawalan chat dikemas kini.');}
+   await api(action,payload);
+   await load(action==='save');setNotice(action==='save'?'Tetapan disimpan.':'Kawalan chat dikemas kini.');
   }catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
  if(!info||!form)return <section className="auto-panel">{error||'Memuat Admin Pelanggan…'} {error&&<button onClick={()=>void load(true)}>Cuba lagi</button>}</section>;
@@ -68,12 +67,7 @@ export default function CustomerAgent(){
     <button className="ca-main" disabled={form.daily_limit<0||form.daily_limit>5000||!Number.isInteger(form.daily_limit)} onClick={()=>save(form)}>Simpan tetapan</button>
     </fieldset>{!info.manage&&<p>Hanya pengurus boleh ubah tetapan.</p>}
    </section>
-   <section><h3>Uji mesej</h3><p>Simulasi SOP dan katalog. Tiada panggilan GPT, penghantaran atau order sebenar.</p>
-    <label>Saluran<select disabled={busy} value={channel} onChange={e=>{setChannel(e.target.value);setPreview(undefined);}}><option value="whatsapp">WhatsApp</option><option value="shopee">Shopee</option></select></label>
-    <label>Mesej contoh<textarea rows={3} disabled={busy} maxLength={800} value={message} onChange={e=>{setMessage(e.target.value);setPreview(undefined);}}/></label>
-    <button disabled={busy||!message.trim()} onClick={()=>void act('test',{channel,message})}>Lihat jawapan</button>
-    {preview&&<div className="ca-reply" role="status">{describe(preview)}<small>{preview.source}</small></div>}
-   </section>
+   <CustomerAnswerTest manage={info.manage}/>
   </div>
   <section><CustomerConcept/></section>
   <section><div className="ca-row"><h3>Aktiviti hari ini</h3><small>MYT · kemas kini setiap 30 saat</small></div>

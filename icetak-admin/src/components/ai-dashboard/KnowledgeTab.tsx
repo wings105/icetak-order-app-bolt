@@ -1,14 +1,10 @@
 import WhatsAppExamples from './WhatsAppExamples';
 import { useEffect, useRef, useState } from 'react';
-import { supabase } from '../../lib/supabase';
+import { knowledgeApi } from '../../lib/knowledgeApi';
+export { knowledgeApi };
 import './KnowledgeTab.css';
 type Data=Record<string,any>;
 const blank=()=>({title:'',answer:'',category:'Umum',keywords:'',aliases:'',source:'',review_note:'',product_scope:'',channels:['whatsapp','shopee']});
-export async function knowledgeApi(body:Data){
- const {data,error}=await supabase.functions.invoke('admin-ai-knowledge',{body});
- if(error){let message=error.message;try{message=(await error.context?.json())?.error||message;}catch{}throw Error(message);}
- if(!data?.ok)throw Error(data?.error||'Permintaan gagal');return data;
-}
 export default function KnowledgeTab({api=knowledgeApi,onDirtyChange=()=>{},onBusyChange=()=>{}}:{api?:(body:Data)=>Promise<Data>;onDirtyChange?:(dirty:boolean)=>void;onBusyChange?:(busy:boolean)=>void}){
  const [rows,setRows]=useState<Data[]>([]),[styles,setStyles]=useState<Data[]>([]),[canManage,setCanManage]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[search,setSearch]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false);

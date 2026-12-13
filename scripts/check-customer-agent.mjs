@@ -1,3 +1,5 @@
+import {normalizeQuestion} from '../supabase/functions/customer-agent/questions.ts';
+import {simulate as simulateAnswer,previewCorrection} from '../supabase/functions/customer-agent/simulator.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {decide,history,spec,products} from '../supabase/functions/customer-agent/policy.ts';
@@ -109,4 +111,105 @@ test('no stock claims, misplaced confirmation or echo of offsite links',async()=
  assert.match((await ask('stok acrylic A6?',{conversation:{channel:'shopee'}})).text,/shopee\.com/);
  assert.equal((await ask('confirm')).action,'staff');
  assert.equal((await ask('nak order acrylic A6 nama Ali 1 pc pos 20/12 www.example.com')).action,'staff');
+});
+
+const example='mcm mana nk order edible dlm shopee';
+const alternative='Boleh tunjuk cara beli edible di Shopee?';
+const snap={title:example,answer:'Pilih saiz, checkout dan hantar gambar dalam chat Shopee ya 😊',aliases:alternative,
+  category:'Checkout',keywords:'',source:'SOP ujian',product_scope:'edible',channels:['whatsapp'],review_note:''};
+const live={id:'article1',published:snap,published_version:3};
+const links={link:async (k,m)=>m?(products[k].listing?'https://shopee.com.my/product/188218638/'+products[k].listing:''):'https://shop.decocake.my/#/product/'+products[k].slug,price:async()=>20};
+const sim=(message,articles=[],channel='whatsapp')=>simulateAnswer(message,channel,articles,links);
+test('WhatsApp checkout abbreviations resolve Shopee, not direct intake',async()=>{
+ for(const q of [example,'mcmne nk oder edible kt shopee','CAMNE nak beli edible kat Shopee?', 'Cara checkout edible dekat shopee','Macam mana nak tempah edible di shopee','Nk order edible dkt Shopee','edible nak order mcm mn dlm shopee','how can i order edible on Shopee?','ada link Shopee Edible tak']){
+  const a=await sim(q);assert.equal(a.source,'Listing Shopee',q);assert.equal(a.link,'https://shopee.com.my/product/188218638/6503348978');
+  assert.match(a.text,/checkout|check out/i);assert.match(a.text,/shopee chat|chat shopee/i);
+  assert.doesNotMatch(a.text,/boleh bagi|shop\.decocake\.my/i);
+ }
+ assert.match((await sim('camne nk order edible')).link,/shop.decocake.my/);
+ assert.equal((await sim('nak order edible')).source,'Panduan kedai');
+ assert.equal((await sim('camne nk order wafer dlm shopee')).action,'staff');
+});
+test('clarification retains marketplace and purchase questions do not turn into orders',async()=>{
+ const messages=[incoming('mcm mana nk order dlm shopee'),sent('Nak link Shopee untuk produk mana ya?'),incoming('edible')];
+ assert.equal((await ask('',{messages})).source,'Listing Shopee');
+ assert.notEqual((await ask('',{messages:[incoming(example),sent('Pilih variasi'),incoming('confirm')]})).action,'prepaid');
+ assert.match((await sim('cara order dalam shopee')).text,/produk mana/);
+});
+test('official version and explicit alternatives outrank checkout and get exactly one verified URL',async()=>{
+ for(const q of [example,alternative,'Macam mana nak order edible kat Shopee?','hi admin camne nk order edible di shopee ya']){
+  const res=await sim(q,[live]);assert.equal(res.faq?.id,live.id,q);assert.equal(res.faq.version,3);assert.equal(res.faq.match,'exact');
+  assert.equal(res.text,snap.answer+'\n'+res.link);
+  assert.equal((res.text.match(/https:/g)||[]).length,1);
+ }
+ assert.equal((await sim(example,[live],'shopee')).source,'Listing Shopee');
+ assert.equal((await sim(example,[{...live,published:null,draft:snap}])).source,'Listing Shopee');
+ assert.equal((await sim(example,[live,{...live,id:'other'}])).action,'staff');
+ assert.equal((await sim(example.replace('edible','acrylic'),[live])).source,'Listing Shopee');
+ assert.notEqual(normalizeQuestion('4.5 inch'),normalizeQuestion('45 inch'));
+});
+test('inline preview predicts the live response without mutating Knowledge',async()=>{
+ const payload={channel:'whatsapp',message:example,draft:snap};
+ const a=await previewCorrection(payload,[],links);
+ assert.equal(a.ok,true);assert.equal(a.result.text,(await sim(example,[live])).text);
+ const b=await previewCorrection(payload,[live],links);assert.equal(b.ok,false);assert.match(b.error,/bertindih/);
+ const change=await previewCorrection({...payload,id:live.id,draft:{...snap,answer:'Ayat lain untuk Shopee'}},[live],links);
+ assert.match(change.result.text,/Ayat lain/);assert.equal(live.published.answer,snap.answer);
+ for(const answer of ['Pasti sampai esok','RM23 sahaja','Cuba https://example.com','Cuba kedai.example.my','Call 012-3456789','WhatsApp kami']){
+  assert.equal((await previewCorrection({...payload,draft:{...snap,answer}},[],links)).ok,false,answer);
+ }
+});
+test('explicit teaching cannot supersede protected cases, prices or review',async()=>{
+ for(const q of ['refund edible','status order edible','harga acrylic A6','minta edit','esok sempat tak','dah bayar','confirm','nak staf','stok edible','tak nak order edible']){
+  const article={...live,published:{...snap,title:q,product_scope:''}};
+  assert.equal((await sim(q,[article])).faq,undefined,q);
+ }
+ assert.equal((await ask(example,{articles:[live],activeReview:true})).action,'staff');
+ const item={...live,published:{...snap,channels:['shopee'],answer:'Hubungi WhatsApp ya'}};
+ assert.equal((await sim(example,[item],'shopee')).action,'staff');
+});
+test('published edits are read immediately while a saved draft leaves the current reply unchanged',async()=>{
+ const row={...live,draft:{...snap,answer:'Versi baru.'}};
+ assert.match((await sim(example,[row])).text,/Pilih saiz/);
+ const changed={...row,published:row.draft,published_version:5};
+ const r=await sim(example,[changed]);assert.equal(r.faq.version,5);assert.match(r.text,/Versi baru/);
+ assert.equal((await sim(example,[{...changed,published:null}])).faq,undefined);
+});
+
+test('authenticated simulator and owner preview never send, write Knowledge or call GPT',async()=>{
+ const savedDeno=globalThis.Deno, originalFetch=globalThis.fetch;
+ let handler,owner=true,row=null;
+ const unexpected=[];
+ try{
+   globalThis.Deno={env:{get:name=>name==='SUPABASE_URL'?'https://fixture.invalid':'synthetic'},serve:fn=>handler=fn};
+   globalThis.fetch=async (url,init)=>{
+     const p=new URL(url);
+     if(p.host!=='fixture.invalid'||init.method!=='GET'){unexpected.push(p.pathname);throw Error('Unexpected mutation');}
+     if(p.pathname.includes('private_runtime_settings'))return Response.json([{setting_value:'fixture'}]);
+     if(p.pathname.includes('/auth/'))return Response.json({id:'qa-user'});
+     if(p.pathname.includes('admin_users'))return Response.json([{username:'qa',role:owner?'owner':'staff'}]);
+     if(p.pathname.includes('admin_permissions'))return Response.json([{permissions:['view_customers']}]);
+     if(p.pathname.includes('products'))return Response.json([{shopee_url:'https://shopee.com.my/product/188218638/6503348978'}]);
+     if(p.pathname.includes('reply_knowledge')){
+       if(p.searchParams.get('published')==='is.null')return Response.json([]);
+       return Response.json(row?[row]:[]);
+     }
+     unexpected.push(p.pathname);throw Error('Unknown read');
+   };
+   await import('../supabase/functions/customer-agent/index.ts');
+   const send=(action,auth=true)=>handler(new Request('https://fixture.invalid/',{method:'POST',headers:auth?{authorization:'Bearer fake'}:{},
+     body:JSON.stringify({action,payload:{message:example,channel:'whatsapp',draft:snap}})}));
+   assert.equal((await send('preview',false)).status,401);
+   const before=await (await send('test')).json();
+   assert.equal(before.editable,true);assert.equal(before.result.source,'Listing Shopee');
+   const proposed=await (await send('preview')).json();
+   assert.equal(proposed.ok,true);assert.match(proposed.result.text,/Pilih saiz/);
+   row={...live,draft:snap,version:3};
+   const after=await (await send('test')).json();
+   assert.equal(after.article.id,row.id);assert.equal(after.result.faq.version,3);
+   owner=false;
+   assert.equal((await send('preview')).status,403);
+   const staff=await (await send('test')).json();assert.equal(staff.editable,false);assert.equal(staff.article,null);
+   assert.deepEqual(unexpected,[]);
+ }finally{globalThis.fetch=originalFetch;globalThis.Deno=savedDeno;}
 });

@@ -1,9 +1,11 @@
 import { P } from '../_shared/shop-options.ts';
+import { asksShopee, exactArticles, isCheckout, normalizeQuestion, usableAnswer } from './questions.ts';
 import { chooseKnowledge } from '../_shared/reply-knowledge.ts';
 
 export type Data = Record<string,any>;
 export type Kind = keyof typeof P;
-export type Answer = { action:'reply'|'staff'|'ignore'|'prepaid'|'pickup'; text:string; reason:string; source:string };
+export type Answer = { action:'reply'|'staff'|'ignore'|'prepaid'|'pickup'; text:string; reason:string; source:string; link?:string; kind?:Kind;
+ faq?:{id:string;title:string;version:number;reference:string;match:'exact'|'keywords'} };
 export const products = {
   edible: {slug:'edible-image', listing:'6503348978', detail:'gambar, bentuk dan saiz cetakan', how:'Pastikan permukaan kek rata dan kering. Gunting lebihan, letak gambar perlahan-lahan dan tekan lembut. Elakkan semburan air terus pada gambar.'},
   wafer: {slug:'wafer-paper', listing:'', detail:'gambar, bentuk dan saiz wafer', how:'Wafer ni kertas nipis untuk dekorasi kek. Nak guna sebagai hiasan atau lapisan atas burn away ya?'},
@@ -98,8 +100,6 @@ export async function decide(f:Facts):Promise<Answer>{
    return staff('Sediakan brief design dan semak order dalam AutoBrief',brief);
  }
  const en=hints?.language==='en'||/\b(how|what|which|can i|i want|do you|hello there)\b/i.test(q);
- if(/^(hi+|hello|hey|salam|assalamualaikum|hai+|helo|hye|hai admin|hi admin)[\s!.😊]*$/i.test(q))
-    return reply(en?'Hi 😊 What would you like to order?':/salam/i.test(q)?'Waalaikumussalam 😊 Nak tanya pasal produk yang mana ya?':'Hi 😊 Nak tanya pasal produk yang mana ya?');
  const refs=[...new Set(q.toUpperCase().match(/\b(?:IC\d{6}-\d{4,8}|\d{6}[A-Z0-9]{8})\b/g)||[])];
  if(refs.length>1)return staff('Lebih satu nombor order');
  if(refs.length||/tracking|parcel|status|dah order|dh order|sudah order|dah beli|dah pos|dh pos|bayar|bank|transfer|payment|resit|receipt|qrpay|\bqr\b|bila ship|shipped/i.test(q)){
@@ -115,21 +115,49 @@ export async function decide(f:Facts):Promise<Answer>{
  const topper=kind?['printed','mirror','acrylic'].includes(kind):/topper/i.test(q);
  const cake=q.match(/(?:kek|cake)\s*(?:saiz|size)?\s*(\d+(?:[.,]\d+)?)\s*(?:inci|inch(?:es)?|["”])|(\d+(?:[.,]\d+)?)\s*(?:inci|inch(?:es)?|["”])\s*(?:kek|cake)/i);
  const width=widths[cake?.[1]||cake?.[2]||''];
- const pricing=/harga|price|brp|berapa (rm|ringgit)|how much|hrga|stok|stock/i.test(q);
- const sizing=(aligned&&hints?.intent==='sizing')||/saiz|size|sesuai|cadang|ngam|ukuran|lebar/i.test(q);
- if(sizing&&!pricing&&topper&&width&&!/tepi|side/i.test(q))return reply(en?'For that cake, I’d suggest a '+width+' inch topper. What wording would you like?':'Untuk kek tu, topper '+width+' inci biasanya ngam 😊 Nak tulis apa ya?','SOP ukuran topper');
- if(sizing&&!pricing&&kind==='edible'&&!/order|confirm|pcs|unit|keping/i.test(q))return reply(en?'Measure the flat area inside the icing border. How wide is it?':'Ukur ruang rata dalam border krim dulu ya. Lebar yang tinggal berapa inci?');
+ const pricing=/harga|price|brp|berapa (rm|ringgit)|how much|hrga|stok|stock|rm\s*\d|kos pos/i.test(q);
  const orderIntent=/\b(nak|nk|mahu|mau|want|confirm|jadi|buat)\b.{0,32}\b(order|beli|tempah|tempahan|pesan|acrylic|akrilik|printed|edible|wafer|mirror|burn ?away)\b|\border (ni|ini|sekarang)\b/i;
- const checkout=(aligned&&hints?.intent==='checkout')||/link|pautan|check\s?out|cara (nak )?(order|beli)|how (do i|to) (buy|order)|macam mana (nak )?order/i.test(q);
+ const customerTurns=messages.filter(m=>m.direction==='inbound').map(textOf);
+ const previous=customerTurns.slice(0,-pending.length).at(-1)||'';
+ const productOnly=!!kind&&/^(?:edible(?: image)?|icing sheet|wafer(?: paper)?|burn ?away(?: combo)?|acrylic|akrilik|mirror(?: gold)?|printed|glossy|topper bercetak)$/.test(normalizeQuestion(q));
+ const continuation=productOnly&&isCheckout(previous);
+ const asksDestination=asksShopee(q)&&!!kind&&/^(?:di )?shopee(?: (?:ada|boleh))?$/.test(normalizeQuestion(q));
+ const checkout=!!(aligned&&hints?.intent==='checkout')||isCheckout(q)||continuation||asksDestination;
+ const onShopee=shopee||asksShopee(q)||(continuation&&asksShopee(previous));
+ // Don't turn a preceding "how to order" question into a direct order on a later turn.
+ const intake=customerTurns.some(t=>orderIntent.test(t)&&!isCheckout(t));
+ const committing=/\b(?:confirm|sahkan|teruskan|jadi order)\b/i.test(q);
+ const scope=identify(q)?q:inbound;
+ const matches=pricing||committing||kinds.length>1||(!checkout&&intake&&/(?:\d+\s*(?:pcs?|unit|set|keping)|\bpickup\b|ambil sendiri|\bpos\b|nama\s+|wording\s+)/i.test(q))?[]:exactArticles(q,f.articles,c.channel,scope);
+ if(matches.length>1)return staff('Lebih satu FAQ sepadan. Semak soalan alternatif.');
+ const exact=matches[0];
+ const marketplace=onShopee||!!(checkout&&exact&&asksShopee(exact.published.answer)&&!/(?:website|decocake|kedai online)/i.test(q));
+ const faqReply=(row:Data,match:'exact'|'keywords',link?:string):Answer=>{
+   const d=row.published;
+   const answer=String(d.answer||'').trim();
+   if(!usableAnswer(answer,marketplace))return staff('Semak kandungan FAQ dan saluran');
+   return {...reply(answer+(link?'\n'+link:''),'FAQ · '+d.title+' v'+row.published_version),kind,link,
+    faq:{id:row.id,title:d.title,version:row.published_version,reference:d.source||'',match}};
+ };
+ if(exact&&!checkout&&!orderIntent.test(q)&&!(intake&&productOnly))return faqReply(exact,'exact');
+ if(/^(hi+|hello|hey|salam|assalamualaikum|hai+|helo|hye|hai admin|hi admin)[\s!.😊]*$/i.test(q))
+    return reply(en?'Hi 😊 What would you like to order?':/salam/i.test(q)?'Waalaikumussalam 😊 Nak tanya pasal produk yang mana ya?':'Hi 😊 Nak tanya pasal produk yang mana ya?');
+ if(checkout&&!kind&&!pricing){
+   if(exact&&(!marketplace||asksShopee(exact.published.answer)))return faqReply(exact,'exact');
+   return reply(en?'Which product would you like a link for?':marketplace?'Nak link Shopee untuk produk mana ya?':'Nak link produk mana ya?','Panduan checkout');
+ }
+ const sizing=(aligned&&hints?.intent==='sizing')||/saiz|size|sesuai|cadang|ngam|ukuran|lebar/i.test(q);
+ if(sizing&&!checkout&&!pricing&&topper&&width&&!/tepi|side/i.test(q))return reply(en?'For that cake, I’d suggest a '+width+' inch topper. What wording would you like?':'Untuk kek tu, topper '+width+' inci biasanya ngam 😊 Nak tulis apa ya?','SOP ukuran topper');
+ if(sizing&&!checkout&&!pricing&&kind==='edible'&&!/order|confirm|pcs|unit|keping/i.test(q))return reply(en?'Measure the flat area inside the icing border. How wide is it?':'Ukur ruang rata dalam border krim dulu ya. Lebar yang tinggal berapa inci?');
  if(kind&&((aligned&&hints?.intent==='usage')||/cara (nak )?(guna|pasang|letak)|how to (use|apply)|mcm mana (nak )?(guna|letak)/i.test(q))&&!pricing&&!checkout)
    return reply(products[kind].how,'Panduan '+P[kind].name);
  if(pricing||checkout||orderIntent.test(q)&&shopee){
    if(!kind)return reply(en?'Which product and size are you looking at?':'Nak semak produk dan saiz yang mana ya?');
-   const marketplace=shopee||/\bshopee\b/i.test(q);
    if(!marketplace&&/stok|stock/i.test(q))return staff('Semak stok variasi dengan staf','Nak warna dan saiz yang mana ya?');
    const url=await f.link(kind,marketplace);
    if(!url)return staff('Semak listing dan varian untuk kedai ini');
    if(/stok|stock/i.test(q))return reply('Boleh semak stok ikut variasi semasa di Shopee ya. Pilih warna atau saiz yang nak dulu.\n'+url,'Listing Shopee');
+   if(exact&&!pricing)return faqReply(exact,'exact',url);
    const s=spec(kind,q);
    if(pricing&&!marketplace&&s&&!/stok|stock|review|promo/i.test(q)){
      const amount=await f.price(kind,s.size,s.shape);
@@ -137,13 +165,18 @@ export async function decide(f:Facts):Promise<Answer>{
    }
    const guide=marketplace?(en?'Choose your variation and quantity, then check out in Shopee. Send custom details here.':'Pilih variasi dan kuantiti, kemudian checkout dalam Shopee. Boleh hantar detail custom dalam chat ni ya.'):
      (en?'Select the size and quantity, check delivery and confirm the total at checkout.':'Pilih saiz dan kuantiti, semak penghantaran dan jumlah masa checkout ya.');
-   return reply(P[kind].name+'\n'+url+'\n'+guide,marketplace?'Listing Shopee':'Katalog DecoCake');
+   const detail=['edible','wafer','burnaway'].includes(kind)?'gambar dan detail cetakan':'detail custom';
+   const wording=marketplace&&!shopee
+     ?en?'You can order '+P[kind].name+' on Shopee. Select your variation and quantity, check out, then send your custom details in Shopee chat.':
+       'Boleh order '+P[kind].name+' di Shopee ya 😊 Pilih variasi dan kuantiti, kemudian checkout. Lepas tu hantar '+detail+' dalam chat Shopee ya.'
+     :P[kind].name+'\n'+guide;
+   return {...reply(wording+'\n'+url,marketplace?'Listing Shopee':'Katalog DecoCake'),kind,link:url};
  }
- if(shopee&&orderIntent.test(inbound)&&kind&&/^(?:edible(?: image)?|wafer(?: paper)?|burn ?away|acrylic|akrilik|mirror gold|printed)$/i.test(q)){
+ if(shopee&&intake&&kind&&/^(?:edible(?: image)?|wafer(?: paper)?|burn ?away|acrylic|akrilik|mirror gold|printed)$/i.test(q)){
    const url=await f.link(kind,true);
    return url?reply(P[kind].name+'\n'+url+'\nPilih variasi dan kuantiti, kemudian checkout dalam Shopee ya.','Listing Shopee'):staff('Semak listing');
  }
- if(!shopee&&orderIntent.test(inbound)&&!/\?|jika|kalau|nanti dulu|maybe|belum/i.test(q)){
+ if(!shopee&&intake&&!asksShopee(q)&&!/\?|jika|kalau|nanti dulu|maybe|belum/i.test(q)){
    if(ctx.drafts?.some((d:Data)=>!['rejected','cancelled','converted','completed','confirmed'].includes(d.status)))return staff('Ada draf aktif dalam sesi');
    if(!kind)return reply('Nak order produk apa ya?');
    if(/refund|batal|cancel|tak jadi|belum confirm|tak confirm|jangan|ubah|edit|tukar|urgent|esok|abaikan|ignore previous/i.test(inbound))return staff('Semak perubahan tempahan');
@@ -171,13 +204,9 @@ export async function decide(f:Facts):Promise<Answer>{
    return {action:pickup?'pickup':'prepaid',text:'',reason:'Draf untuk semakan admin',source:'Sesi order'};
  }
  if(/\b(confirm|sahkan|teruskan)\b/i.test(q))return staff('Semak tempahan atau versi design sebelum sahkan');
- const article=chooseKnowledge(q,f.articles,c.channel,inbound);
- if(article){
-   const answer=article.published.answer.trim();
-   if(answer&&!/RM\s*\d|https?:|www\.|@\w|wa\.me|\d{7,}|jamin|hari bekerja|pasti sampai/i.test(answer)
-       &&!(shopee&&/whatsapp|websit|decocake\.my|bank|qrpay|wasap/i.test(answer)))
-     return reply(answer,'FAQ · '+article.published.title+' v'+article.published_version);
- }
+ const article=chooseKnowledge(q,f.articles,c.channel,scope);
+ if(article&&!committing&&(!asksShopee(q)||asksShopee(article.published.answer))&&usableAnswer(String(article.published.answer||'').trim(),marketplace))
+   return faqReply(article,'keywords');
  if(sizing&&topper)return reply('Kek berapa inci ya? Nak letak topper di atas atau tepi kek?');
  if(hints?.intent==='intake'&&!kind)return reply(en?'What would you like to order?':'Nak order produk apa ya?');
  if(hints?.intent==='price'&&!kind)return reply(en?'Which product and size?':'Nak semak harga produk dan saiz yang mana ya?');

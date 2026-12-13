@@ -1,3 +1,7 @@
+# 2026-12-13 — Customer checkout and inline FAQ corrections
+
+- [VERIFIED] Admin Pelanggan recognizes conversational Shopee checkout requests and keeps the product link tied to the current listing. Managers can correct and preview an answer, add alternative questions, publish to Knowledge and check the selected version. Desktop and mobile simulations, a rollback-only Knowledge lifecycle check and 22 agent tests passed. Signed-in hosted publication and customer delivery were not exercised. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-13 — Admin Pelanggan in Automation
 
 - [VERIFIED] Admin Pelanggan adds channel controls, staff takeover, a safe message simulator, six product guides and lettering drafts. Controlled desktop and mobile checks, synthetic order intake and mocked sends passed. Hosted sign-in, provider delivery, real checkout and review acceptance remain unverified. See [operator guide](docs/CUSTOMER_AGENT.md).

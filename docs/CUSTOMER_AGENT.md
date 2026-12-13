@@ -1,6 +1,6 @@
 # Admin Pelanggan iCetak · Panduan AI dan staf
 
-Versi operasi 2026-12-13.1 • Disemak pada 13 Disember 2026 (MYT)
+Versi operasi 2026-12-13.2 • Disemak pada 13 Disember 2026 (MYT)
 
 [Admin Pelanggan](https://shop.decocake.my/?admin=v2&view=automation&automation_tab=customer) · [FAQ dalam AI Dashboard](https://shop.decocake.my/?admin=v2&view=ai-dashboard&ai_tab=knowledge) · [Draf order](https://shop.decocake.my/?admin=v2&view=draft-orders) · [OpenAI Control](https://shop.decocake.my/?admin=v2&view=openai)
 
@@ -31,6 +31,17 @@ Dua contoh melibatkan tarikh dan resit ialah cadangan untuk staf. Kes itu masuk 
 5. Semasa membalas, guna FAQ yang diterbitkan untuk saluran itu, katalog aktif dan rekod backend yang tepat. Harga standard direct menggunakan Quick Order bagi variasi yang jelas. Harga muktamad, penghantaran dan promo ikut checkout. Harga Shopee ikut listing kedai yang sepadan. Jangan gunakan harga direct untuk tawaran Shopee.
 
 Panduan ini menterjemahkan SOP kepada tindakan agent. Runtime membaca peraturan dalam [policy.ts](../supabase/functions/customer-agent/policy.ts) bersama FAQ dan data kedai. Ia tidak memuat turun Google Docs setiap kali pelanggan chat. Selepas SOP berubah, semak beza, kemas kini FAQ atau kod polisi, ubah versi, uji kedua-dua channel dan semak semula dalam Draft. Penerbitan FAQ tidak memberi kebenaran baharu untuk perubahan bayaran, order atau pengeluaran.
+
+## Betulkan jawapan di Admin Pelanggan
+
+1. Di **Uji mesej**, pilih saluran yang menerima mesej. Jika customer tanya cara beli di Shopee melalui WhatsApp, kekalkan WhatsApp. Masukkan contoh tanpa butiran peribadi dan klik **Lihat jawapan**.
+2. Buka **Lihat sumber jawapan** untuk menyemak sumber, versi FAQ atau pautan produk yang disahkan. **Betulkan jawapan** tersedia untuk pengurus bagi soalan yang boleh diajar.
+3. Ubah **Jawapan rasmi**. Tulis arahan ringkas tanpa tampal URL atau harga tetap. Pautan checkout datang daripada katalog aktif. Semak sumber, skop produk dan saluran. Jika artikel digunakan di dua saluran, perubahan mempengaruhi kedua-duanya.
+4. Di **Ajar AI untuk soalan serupa**, pilih ayat yang sesuai atau tambah sendiri, satu ayat setiap baris. Gunakan contoh yang merujuk produk dan destinasi yang sama. Singkatan seperti “mcm mana nk order edible dlm shopee” dinormalkan sebelum padanan. Soalan ini memerlukan panduan checkout Shopee. “Nak order edible” di WhatsApp bermula dengan pengumpulan detail.
+5. **Uji draf** memaparkan cadangan tanpa menulis ke Knowledge. **Simpan draf** mengekalkan jawapan aktif. Untuk menggunakannya, pilih **Simpan sebagai jawapan rasmi** dan sahkan. Sistem menyimpan versi melalui Knowledge, menerbitkan dan menguji soalan asal semula. Pastikan versi yang dipaparkan betul. Jika berlaku konflik, salin perubahan, tutup editor dan muatkan versi terbaru sebelum mencuba semula.
+6. Semak soalan alternatif pada saluran sasaran dan klik **Uji semula**. Gunakan [Knowledge](https://shop.decocake.my/?admin=v2&view=ai-dashboard&ai_tab=knowledge) untuk sejarah versi dan **Tarik penerbitan**. Draf yang disimpan tanpa diterbitkan juga boleh dibuka di situ.
+
+Padanan tajuk dan soalan alternatif yang diterbitkan boleh menetapkan ayat jawapan. Pautan checkout mesti sepadan dengan kedai dan produk. Semakan bayaran, status, harga, komitmen masa, pengesahan draf order dan review aktif kekal di bawah aliran rasmi. Ujian tidak menggunakan GPT atau menghantar mesej. Menerbitkan FAQ juga tidak menghidupkan suis Auto. FAQ dan soalan alternatif digunakan sebagai rujukan, tanpa melatih semula model GPT.
 
 ## Rujukan produk
 
