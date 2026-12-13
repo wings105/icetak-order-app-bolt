@@ -1,3 +1,7 @@
+# 2026-12-13 — Full conversation testing in Admin Pelanggan
+
+- [VERIFIED] Admin Pelanggan adds a conversation simulator with customer and staff turns, channel reset, per-answer sources and a simulated order-draft endpoint. Current SOP, FAQ and catalogue drive the conversation. Rendered React interactions, protected staff handoff, retry/reset, completed intake and input bounds passed in CI. Production backend probes confirmed quote and intake context and no real order or send. Hosted signed-in staff acceptance remains untested. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-13 — WhatsApp conversation style in Admin Pelanggan
 
 - [VERIFIED] WhatsApp replies ask for the next missing detail, distinguish size choices for quotes from order intake and request an Order ID for purchases already made. Same-day enquiries on both channels give staff a suggested response without committing to a dispatch date. All 30 agent tests passed, including checkout, review, order confirmation and message delivery guards. Customer delivery and signed-in staff acceptance remain untested. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

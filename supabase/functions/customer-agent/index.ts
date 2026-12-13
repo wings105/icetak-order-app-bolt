@@ -131,9 +131,11 @@ Deno.serve(async req=>{
    if(internal){
      if(token!==internal)return output({ok:false},401);
      const raw=await req.text();
-     if(raw.length>18000)return output({ok:false},413);
      const body=JSON.parse(raw);
-     if(body.action==='conversation')return await conversationTest(body.payload);
+     if(body.action==='conversation'){
+       if(raw.length>18000)return output({ok:false},413);
+       return await conversationTest(body.payload);
+     }
      if(body.action==='health'){
        const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
        const data=await request(inbox,{'x-admin-window-token':token},{action:'snapshot',payload:{state:'health'}});
