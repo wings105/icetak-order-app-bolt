@@ -1,3 +1,7 @@
+# 2026-12-13 — Admin Pelanggan in Automation
+
+- [VERIFIED] Admin Pelanggan adds channel controls, staff takeover, a safe message simulator, six product guides and lettering drafts. Controlled desktop and mobile checks, synthetic order intake and mocked sends passed. Hosted sign-in, provider delivery, real checkout and review acceptance remain unverified. See [operator guide](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-12 — OpenAI ordinary spelling verification
 
 - [PRODUCTION] Glossy AutoBrief accepts ordinary-word typo corrections beyond its legacy typo list after exact-context OpenAI verification at confidence 90 or above. The audit records each letter-only correction while preserving source wording, names, ages and numbers. Tests cover multiple languages, cache invalidation, rejected identity/number/date/symbol edits, unavailable providers and actual worker writeback. Deployed worker v142 confirmed the reported case at 98% with corrected wording.

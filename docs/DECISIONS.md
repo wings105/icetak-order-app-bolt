@@ -530,3 +530,7 @@ fail closed on unavailable control state. Reuse the Inbox bridge for cross-proje
 access. Preserve desired settings across master pauses, authorize every admin write,
 and record idempotent, version-checked changes. Already-sent provider requests cannot
 be recalled by a switch. See `OPENAI_CONTROL.md`.
+
+## 2026-12-13 — Admin Pelanggan uses the existing Inbox and Order System boundaries
+
+Unified Inbox owns inbound deduplication, the queue, staff takeover, channel modes and receipt state. The Order System checks the authenticated administrator, active review, session, published answers and canonical product and order evidence. GPT only disambiguates messages and suggests questions within the policy. It cannot call senders or mutate an order. An explicit per-channel Auto selection authorizes eligible actions. The WhatsApp sender verifies the recipient and open window. The Shopee sender verifies the latest conversation. Unknown outcomes require receipt reconciliation. The standard draft engine retains admin and customer confirmation. AutoBrief and Customer Design Review retain ownership of production artwork and approval. See [Admin Pelanggan](CUSTOMER_AGENT.md).

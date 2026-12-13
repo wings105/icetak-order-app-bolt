@@ -35,6 +35,8 @@ type ConvOverride = Partial<Pick<Conversation, 'unreadCount' | 'isUrgent' | 'isA
 type Page = 'inbox' | 'orders' | 'monitor' | 'templates' | 'snippets' | 'tags' | 'contacts' | 'settings';
 
 function pendingConversationId(): string | null {
+  const id = new URLSearchParams(window.location.search).get('conversation');
+  if (id && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) return id;
   return window.sessionStorage.getItem('icetak-open-conversation');
 }
 
@@ -126,7 +128,15 @@ function InboxApp() {
     if (conversations.some((conversation) => conversation.id === pendingId)) {
       setSelectedId(pendingId);
       setMobileView('chat');
+    } else {
+      void ensureConversation(pendingId).catch(() => {
+        setMobileView('list');
+        window.alert('Chat tidak ditemui atau akses tiada.');
+      });
     }
+    const url = new URL(window.location.href);
+    url.searchParams.delete('conversation');
+    window.history.replaceState(window.history.state, '', url);
     window.sessionStorage.removeItem('icetak-open-conversation');
   }, [pendingId, loading, conversations]);
 

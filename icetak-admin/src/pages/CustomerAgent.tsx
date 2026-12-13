@@ -1,0 +1,104 @@
+import CustomerConcept from './CustomerConcept';
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {supabase} from '../lib/supabase';
+import './CustomerAgent.css';
+
+type Settings={enabled:boolean;revision:number;shopee:string;whatsapp:string;daily_limit:number};
+type Result={text?:string;reason?:string;source?:string;action?:string;engine?:string;policy?:string};
+type Job={id:string;conversation_id:string;display_name:string;channel:string;question:string;result:Result;paused:boolean;
+ state:string;reason?:string;created_at:string;receipt?:string;draft_id?:string};
+type ResponseData={data:{settings:Settings;jobs:Job[];counts:Record<string,number>;used:number;paused:{conversation_id:string;actor:string}[]};
+ manage:boolean;takeover:boolean;ai:boolean;model:string;rules:string[];products:Record<string,{detail:string;how:string;slug:string}>;result:Result};
+const states:Record<string,string>={queued:'Menunggu',working:'Memproses',draft:'Draf',staff:'Perlu staf',skipped:'Dilangkau',
+ sending:'Menghantar',sent:'Diterima penyedia',creating:'Menyediakan order',created:'Draf order dibuat',failed:'Gagal',uncertain:'Semak resit'};
+const modes=['off','draft','auto'];
+const names:Record<string,string>={edible:'Edible Image',wafer:'Wafer Paper',printed:'Cake Topper',mirror:'Mirror Gold Artpaper',acrylic:'Acrylic',burnaway:'Burn Away Combo'};
+const describe=(r:Result)=>r.text||(r.action==='pickup'?'Draf pickup tunai':r.action==='prepaid'?'Draf prepaid':r.reason);
+const chat=(id:string)=>'/inbox/?conversation='+encodeURIComponent(id);
+async function api(action:string,payload:object={}):Promise<ResponseData>{
+ const {data,error}=await supabase.functions.invoke('customer-agent',{body:{action,payload}});
+ if(data?.data?.error==='STALE_SETTINGS')throw Error('Tetapan dah berubah. Muat semula dulu.');
+ if(error||!data?.ok||data?.data?.error)throw Error('Tak dapat jalankan tindakan. Semak akses dan sambungan.');
+ return data;
+}
+export default function CustomerAgent(){
+ const [info,setInfo]=useState<ResponseData>(),[form,setForm]=useState<Settings>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [message,setMessage]=useState('Kek 6 inci, topper saiz apa sesuai?'),[channel,setChannel]=useState('whatsapp'),[preview,setPreview]=useState<Result>();
+ const [state,setState]=useState(''),[offset,setOffset]=useState(0),[notice,setNotice]=useState('');
+ const seq=useRef(0);
+ const load=useCallback(async (reset=false)=>{
+   const id=++seq.current;
+   try{const res=await api('snapshot',{state,offset});
+     if(id===seq.current){setInfo(res);setForm(v=>reset||!v?res.data.settings:v);setError('');}
+   }catch(e){if(id===seq.current)setError((e as Error).message);}
+ },[state,offset]);
+ useEffect(()=>{void load();const t=window.setInterval(()=>{if(!document.hidden)void load();},30000);
+  return()=>{window.clearInterval(t);seq.current++;};},[load]);
+ async function act(action:string,payload:object){
+  setBusy(true);setError('');setNotice('');
+  try{
+   const res=await api(action,payload);
+   if(action==='test')setPreview(res.result);
+   else {await load(action==='save');setNotice(action==='save'?'Tetapan disimpan.':'Kawalan chat dikemas kini.');}
+  }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+ }
+ if(!info||!form)return <section className="auto-panel">{error||'Memuat Admin Pelanggan…'} {error&&<button onClick={()=>void load(true)}>Cuba lagi</button>}</section>;
+ const {settings,jobs,counts,paused,used}=info.data;
+ const stale=settings.revision!==form.revision;
+ const save=(v:Settings)=>{
+   if(v.enabled&&[v.shopee,v.whatsapp].includes('auto')&&!window.confirm('Auto akan membalas pelanggan sebenar dan boleh mencipta draf order untuk semakan. Teruskan?'))return;
+   void act('save',v);
+ };
+ const pause=(id:string,on:boolean)=>void act('pause',{conversation_id:id,paused:on});
+ return <div className="ca">
+  <div className="ca-row"><h2>Admin Pelanggan</h2><span className={'ca-pill '+(settings.enabled?'on':'')}>{settings.enabled?'ON':'OFF'}</span>
+   <button disabled={busy} onClick={()=>{setNotice('');void load(true);}}>Muat semula</button>
+   {settings.enabled&&info.manage&&<button className="ca-stop" disabled={busy} onClick={()=>save({...settings,enabled:false})}>Matikan semua</button>}
+  </div>
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {stale&&<p role="alert">Tetapan berubah. Muat semula untuk sambung.</p>}
+  <div className="ca-split">
+   <section><h3>Kawalan balasan</h3>
+    <fieldset disabled={busy||!info.manage||stale}>
+    <label className="ca-check"><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> Aktifkan Admin Pelanggan</label>
+    <div className="ca-pair">{(['whatsapp','shopee'] as const).map(k=><label key={k}>{k==='whatsapp'?'WhatsApp':'Shopee'}<select value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}>{modes.map(m=><option key={m} value={m}>{m==='off'?'Off':m==='auto'?'Auto':'Draft'}</option>)}</select></label>)}</div>
+    <p>Draft simpan cadangan untuk staf. Auto hantar jawapan yang lulus semakan. Tukar tetapan membatalkan kerja yang belum dihantar. Permintaan yang sudah dihantar ke penyedia masih boleh selesai.</p>
+    <label>Had panggilan GPT sehari (MYT)<input type="number" min={0} max={5000} value={form.daily_limit} onChange={e=>setForm({...form,daily_limit:Number(e.target.value)})}/></label>
+    <p>{info.ai?info.model+' tersedia':'GPT tidak tersedia'} · {used} digunakan hari ini · <a href="/?admin=v2&view=openai">OpenAI Control</a></p>
+    <button className="ca-main" disabled={form.daily_limit<0||form.daily_limit>5000||!Number.isInteger(form.daily_limit)} onClick={()=>save(form)}>Simpan tetapan</button>
+    </fieldset>{!info.manage&&<p>Hanya pengurus boleh ubah tetapan.</p>}
+   </section>
+   <section><h3>Uji mesej</h3><p>Simulasi SOP dan katalog. Tiada panggilan GPT, penghantaran atau order sebenar.</p>
+    <label>Saluran<select disabled={busy} value={channel} onChange={e=>{setChannel(e.target.value);setPreview(undefined);}}><option value="whatsapp">WhatsApp</option><option value="shopee">Shopee</option></select></label>
+    <label>Mesej contoh<textarea rows={3} disabled={busy} maxLength={800} value={message} onChange={e=>{setMessage(e.target.value);setPreview(undefined);}}/></label>
+    <button disabled={busy||!message.trim()} onClick={()=>void act('test',{channel,message})}>Lihat jawapan</button>
+    {preview&&<div className="ca-reply" role="status">{describe(preview)}<small>{preview.source}</small></div>}
+   </section>
+  </div>
+  <section><CustomerConcept/></section>
+  <section><div className="ca-row"><h3>Aktiviti hari ini</h3><small>MYT · kemas kini setiap 30 saat</small></div>
+   <div className="ca-row">{['draft','staff','created','sent','failed','uncertain'].map(s=><button key={s} aria-pressed={state===s} onClick={()=>{setState(state===s?'':s);setOffset(0);}}>{states[s]} <b>{counts[s]||0}</b></button>)}</div>
+   <div className="ca-row"><h3>Rekod semua tarikh</h3><select aria-label="Tapis rekod" value={state} onChange={e=>{setState(e.target.value);setOffset(0);}}><option value="">Semua status</option>{Object.entries(states).map(([s,name])=><option key={s} value={s}>{name}</option>)}</select></div>
+   {!jobs.length&&<p>Belum ada rekod untuk paparan ini.</p>}
+   {jobs.slice(0,30).map(j=><article key={j.id}>
+    <div className="ca-row"><strong>{j.display_name}</strong><span className="ca-pill">{states[j.state]}</span><small>{j.channel} · {new Date(j.created_at).toLocaleString('ms-MY',{timeZone:'Asia/Kuala_Lumpur'})}</small></div>
+    <p>{j.question}</p>
+    {['staff','draft','created'].includes(j.state)&&/wording|nama|design|topper|acrylic|akrilik|draft/i.test(j.question)&&<CustomerConcept question={j.question}/>}
+    {describe(j.result)&&<div className="ca-reply">{describe(j.result)}<small>{[j.result.source,j.result.engine,j.result.policy].filter(Boolean).join(' · ')}</small></div>}
+    {j.reason&&j.reason!==describe(j.result)&&<p>{j.reason}</p>}{j.receipt&&<small>Resit {j.receipt}</small>}
+    <div className="ca-row"><a href={chat(j.conversation_id)} target="_blank" rel="noreferrer">Buka chat</a>
+     {j.result.text&&['staff','draft'].includes(j.state)&&<button onClick={()=>void navigator.clipboard.writeText(j.result.text!).then(()=>setNotice('Draf disalin. Semak chat terkini sebelum hantar.')).catch(()=>setError('Salin teks secara manual.'))}>Salin draf</button>}
+     <button disabled={busy||!info.takeover} onClick={()=>pause(j.conversation_id,!j.paused)}>{j.paused?'Sambung agent':'Ambil alih'}</button>
+     {j.draft_id&&<a href="/?admin=v2&view=draft-orders">Semak draf order</a>}
+    </div>
+   </article>)}
+   {(offset>0||jobs.length>30)&&<div className="ca-row"><button disabled={!offset} onClick={()=>setOffset(offset-30)}>Sebelum</button><button disabled={jobs.length<=30} onClick={()=>setOffset(offset+30)}>Seterusnya</button></div>}
+  </section>
+  {!!paused.length&&<section><h3>Chat diambil alih staf</h3>{paused.map(p=><div className="ca-row" key={p.conversation_id}><a href={chat(p.conversation_id)} target="_blank" rel="noreferrer">Buka chat · {p.actor}</a><button disabled={busy||!info.takeover} onClick={()=>pause(p.conversation_id,false)}>Sambung agent</button></div>)}</section>}
+  <section><details><summary>Rujukan AI dan panduan produk</summary>
+    {info.rules.map(r=><p key={r}>{r}</p>)}
+    {Object.entries(info.products).map(([k,v])=><article key={k}><b>{names[k]}</b><p>Minta {v.detail}. {v.how}</p></article>)}
+    <a href="/?admin=v2&view=ai-dashboard&ai_tab=knowledge">Urus FAQ dan rujukan</a>
+  </details></section>
+ </div>;
+}
