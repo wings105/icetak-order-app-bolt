@@ -1,3 +1,4 @@
+import CustomerConversationTest from './CustomerConversationTest';
 import CustomerAnswerTest from './CustomerAnswerTest';
 import CustomerConcept from './CustomerConcept';
 import {useCallback,useEffect,useRef,useState} from 'react';
@@ -69,6 +70,7 @@ export default function CustomerAgent(){
    </section>
    <CustomerAnswerTest manage={info.manage}/>
   </div>
+  <CustomerConversationTest/>
   <section><CustomerConcept/></section>
   <section><div className="ca-row"><h3>Aktiviti hari ini</h3><small>MYT · kemas kini setiap 30 saat</small></div>
    <div className="ca-row">{['draft','staff','created','sent','failed','uncertain'].map(s=><button key={s} aria-pressed={state===s} onClick={()=>{setState(state===s?'':s);setOffset(0);}}>{states[s]} <b>{counts[s]||0}</b></button>)}</div>

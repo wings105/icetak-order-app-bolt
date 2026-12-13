@@ -44,6 +44,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check customer conversation simulator and rendered admin flow
+        run: |
+          npm install --no-save --package-lock=false jsdom@26
+          node --experimental-strip-types --test scripts/check-customer-agent.mjs
+          node --experimental-strip-types scripts/check-customer-conversation.mjs
+          npm --prefix icetak-admin ci --include=dev
+          npm --prefix icetak-admin run build
+
       - name: Check stock gateway authorization and retries
         run: npm run check:stock-admin
 

@@ -1,0 +1,20 @@
+.ca .ca-conversation{display:flex;flex-direction:column;gap:10px}
+.ca .ca-conversation h3{margin:0}
+.ca .ca-conversation .ca-row label{flex:1;min-width:160px}
+.ca .ca-chatlog{height:390px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:14px;background:#f5f7fa;border:1px solid #e0e5eb;border-radius:12px;overscroll-behavior:contain}
+.ca .ca-bubble{max-width:85%;padding:12px 14px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;flex:none}
+.ca .ca-bubble small{display:block;margin-bottom:5px;font-size:11px;white-space:normal}
+.ca .ca-bubble-customer{align-self:flex-end;background:#d9f0eb;color:#123b36}
+.ca .ca-bubble-assistant{align-self:flex-start;background:white;border:1px solid #dde3e8}
+.ca .ca-bubble-staff{align-self:flex-start;background:#edf0fd;border:1px solid #ccd2ef}
+.ca .ca-bubble-notice{align-self:stretch;max-width:100%;background:#fff6df;border:1px solid #eadbb4;font-size:13px}
+.ca .ca-bubble details{margin-top:8px;white-space:normal;font-size:11px}
+.ca .ca-bubble details p{margin:5px 0}
+.ca .ca-staff-suggestion{border-top:1px solid #eadbb4;margin-top:9px;padding-top:9px}
+.ca .ca-chat-empty{margin:auto;color:#687481}
+.ca .ca-chat-handoff{color:#745615}
+.ca .ca-conversation form{display:flex;flex-direction:column;gap:10px}
+.ca .ca-examples{font-size:12px}
+@media(max-width:600px){.ca .ca-chatlog{height:360px;padding:9px}.ca .ca-bubble{max-width:94%}}
+
+.ca .ca-conversation textarea{width:100%;font-weight:400}

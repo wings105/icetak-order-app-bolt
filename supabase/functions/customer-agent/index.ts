@@ -1,5 +1,5 @@
 import { whatsappRules } from './dialogue.ts';
-import { canTeach, previewCorrection, publishedPath, revision, simulate } from './simulator.ts';
+import { canTeach, previewCorrection, publishedPath, revision, simulate, simulateConversation, validConversation } from './simulator.ts';
 import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
 import { identity } from '../admin-ai-dashboard/analysis.ts';
 import { decide, history, manualBuyer, instructions, products, rules, staff, type Data, type Kind } from './policy.ts';
@@ -101,6 +101,23 @@ async function plan(b:Data,token:string) {
  return output({ok:true,result:{...result,engine,policy:revision}});
 }
 
+async function conversationTest(payload:Data) {
+ if(!validConversation(payload))return output({ok:false,error:'Semak saluran dan mesej ujian. Had 20 mesej, 800 aksara setiap mesej.'},400);
+ const articles=await db(publishedPath);
+ try{
+   const session=await simulateConversation(payload,articles,{
+     link:(k:Kind,m:boolean)=>productLink(k,m,'188218638'),
+     price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
+       p_kind:k,p_size:size,p_style:style,p_process:'Pre-order',p_review:'No Review'}))
+   });
+   return output({ok:true,session});
+ }catch(e){
+   if(['INVALID_CONVERSATION','CONVERSATION_COMPLETE','STAFF_REPLY_NOT_EXPECTED'].includes((e as Error).message))
+     return output({ok:false,error:'Sesi ujian berubah. Mulakan conversation baharu atau semak balasan staf.'},400);
+   throw e;
+ }
+}
+
 Deno.serve(async req=>{
  if(req.method==='OPTIONS')return output({ok:true});
  if(req.method!=='POST')return output({ok:false},405);
@@ -113,7 +130,10 @@ Deno.serve(async req=>{
    if(!token)throw Error('NO_BRIDGE');
    if(internal){
      if(token!==internal)return output({ok:false},401);
-     const body=await req.json();
+     const raw=await req.text();
+     if(raw.length>18000)return output({ok:false},413);
+     const body=JSON.parse(raw);
+     if(body.action==='conversation')return await conversationTest(body.payload);
      if(body.action==='health'){
        const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
        const data=await request(inbox,{'x-admin-window-token':token},{action:'snapshot',payload:{state:'health'}});
@@ -133,8 +153,9 @@ Deno.serve(async req=>{
    const raw=await req.text();
    if(raw.length>18000)return output({ok:false},413);
    const {action,payload={}}=JSON.parse(raw);
-   if(!['snapshot','save','pause','test','preview'].includes(action))return output({ok:false},400);
+   if(!['snapshot','save','pause','test','preview','conversation'].includes(action))return output({ok:false},400);
    if((['save','preview'].includes(action)&&!manage)||(action==='pause'&&!takeover))return output({ok:false},403);
+   if(action==='conversation')return await conversationTest(payload);
    if(action==='test'||action==='preview'){
      const message=String(payload.message||'').trim();
      const channel=payload.channel;

@@ -1,6 +1,6 @@
 # Admin Pelanggan iCetak · Panduan AI dan staf
 
-Versi operasi 2026-12-13.3 • Disemak pada 13 Disember 2026 (MYT)
+Versi operasi 2026-12-13.4 • Disemak pada 13 Disember 2026 (MYT)
 
 [Admin Pelanggan](https://shop.decocake.my/?admin=v2&view=automation&automation_tab=customer) · [FAQ dalam AI Dashboard](https://shop.decocake.my/?admin=v2&view=ai-dashboard&ai_tab=knowledge) · [Draf order](https://shop.decocake.my/?admin=v2&view=draft-orders) · [OpenAI Control](https://shop.decocake.my/?admin=v2&view=openai)
 
@@ -45,6 +45,18 @@ Panduan [dialogue.ts](../supabase/functions/customer-agent/dialogue.ts) digunaka
 5. Semasa membalas, guna FAQ yang diterbitkan untuk saluran itu, katalog aktif dan rekod backend yang tepat. Harga standard direct menggunakan Quick Order bagi variasi yang jelas. Harga muktamad, penghantaran dan promo ikut checkout. Harga Shopee ikut listing kedai yang sepadan. Jangan gunakan harga direct untuk tawaran Shopee.
 
 Panduan ini menterjemahkan SOP kepada tindakan agent. Runtime membaca peraturan dalam [policy.ts](../supabase/functions/customer-agent/policy.ts) bersama FAQ dan data kedai. Ia tidak memuat turun Google Docs setiap kali pelanggan chat. Selepas SOP berubah, semak beza, kemas kini FAQ atau kod polisi, ubah versi, uji kedua-dua channel dan semak semula dalam Draft. Penerbitan FAQ tidak memberi kebenaran baharu untuk perubahan bayaran, order atau pengeluaran.
+
+## Uji conversation penuh
+
+Di Automation → Admin Pelanggan, buka **Uji conversation penuh**. Pilih WhatsApp atau Shopee dan taip sebagai customer. Sambung mesej seperti dalam chat sebenar. Setiap ujian membaca SOP, FAQ yang diterbitkan dan katalog semasa. Jawapan dijana semula menggunakan konteks sesi itu.
+
+Cuba “nak order edible”, kemudian saiz, bentuk, gambar yang diperlukan, jumlah, tarikh guna dan pickup atau pos. Gunakan teks rekaan seperti “gambar dah ready” untuk menguji aliran detail. Simulator belum menyemak fail gambar atau audio. Buka **Sumber jawapan** pada setiap balasan untuk melihat polisi atau versi FAQ.
+
+Jika kes memerlukan staf, panel menandakan **Status simulasi** dan menunjukkan cadangan untuk staf. Pilih **Balasan staf** untuk memasukkan respons manual dan sambung ujian. Mesej customer seterusnya menunggu staf jika tiada balasan manual. Ini membantu menguji pengambilalihan tanpa menyamar sebagai balasan automatik.
+
+Selepas ringkasan dan CONFIRM yang layak, panel menunjukkan simulasi draf prepaid atau pickup tunai dan menamatkan sesi. Ia tidak mencipta order, menghantar mesej, mengubah ClickUp atau menggunakan GPT. Status order sebenar dan bukti pembayaran tidak dibaca dalam simulator. Akses masih memerlukan akaun staf dengan kebenaran CRM.
+
+Sesi kekal dalam halaman sepanjang ujian. **Conversation baharu** dan pertukaran saluran meminta persetujuan untuk mengosongkan sesi. Keluar atau muat semula halaman juga mengosongkannya. Had satu sesi ialah 20 mesej customer atau staf, 800 aksara setiap mesej. Jangan masukkan data pelanggan sebenar. Untuk membetulkan FAQ, gunakan **Uji mesej** dan **Betulkan jawapan** yang sedia ada.
 
 ## Betulkan jawapan di Admin Pelanggan
 

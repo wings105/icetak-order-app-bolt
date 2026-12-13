@@ -2,7 +2,7 @@ import { decide, identify, type Data, type Facts } from './policy.ts';
 import { asksShopee, exactArticles, usableAnswer } from './questions.ts';
 
 type ReadOnly = Pick<Facts,'price'|'link'>;
-export const revision='2026-12-13.3';
+export const revision='2026-12-13.4';
 export const articleFields='id,published,published_version';
 export const publishedPath='reply_knowledge?published=not.is.null&select='+articleFields+'&order=updated_at.desc,id&limit=200';
 
@@ -46,4 +46,48 @@ export async function canTeach(message:string,channel:string,articles:Data[],res
  const check=await previewCorrection({message,channel,id:result.faq?.id,draft},articles,{
    link:async()=>result.link||'',price:async()=>0});
  return check.ok;
+}
+
+export type ConversationInput = {role:'customer'|'staff';text:string};
+export function validConversation(payload:Data):payload is {channel:string;turns:ConversationInput[]} {
+ return !!payload&&['whatsapp','shopee'].includes(payload.channel)&&Array.isArray(payload.turns)&&
+   payload.turns.length>0&&payload.turns.length<=20&&payload.turns[0]?.role==='customer'&&
+   payload.turns.every((t:Data)=>t&&['customer','staff'].includes(t.role)&&typeof t.text==='string'&&t.text.trim().length>0&&t.text.length<=800);
+}
+// Replay customer inputs and explicit operator replies against today's policy and FAQ.
+// Computed replies never come from client history. No CRM, job, model or order writes.
+export async function simulateConversation(payload:{channel:string;turns:ConversationInput[]},articles:Data[],read:ReadOnly) {
+ if(!validConversation(payload))throw Error('INVALID_CONVERSATION');
+ const messages:Data[]=[],transcript:Data[]=[];
+ let waitingForStaff=false,complete=false;
+ for(const [index,turn] of payload.turns.entries()){
+   if(complete)throw Error('CONVERSATION_COMPLETE');
+   const text=turn.text.trim();
+   if(turn.role==='staff'){
+     if(!waitingForStaff)throw Error('STAFF_REPLY_NOT_EXPECTED');
+     messages.push({direction:'outbound',sender_type:'seller',message_type:'text',text_content:text});
+     transcript.push({role:'staff',text,index});
+     waitingForStaff=false;
+     continue;
+   }
+   messages.push({direction:'inbound',sender_type:'customer',message_type:'text',text_content:text});
+   transcript.push({role:'customer',text,index});
+   if(waitingForStaff){
+     transcript.push({role:'notice',text:'Menunggu balasan staf. Pilih Balasan staf untuk sambung.',index});
+     continue;
+   }
+   const result=await decide({conversation:{channel:payload.channel},messages,context:{},articles,activeReview:false,status:async()=>'',...read});
+   const answer={...result,engine:'SOP',policy:revision};
+   if(result.action==='reply'){
+     messages.push({direction:'outbound',sender_type:'system',message_type:'text',text_content:result.text});
+     transcript.push({role:'assistant',text:result.text,result:answer,index});
+   }else{
+     waitingForStaff=result.action==='staff';
+     complete=['prepaid','pickup'].includes(result.action);
+     const label=complete?(result.action==='pickup'?'Simulasi draf pickup tunai. Tiada order sebenar dibuat.':'Simulasi draf prepaid. Tiada order sebenar dibuat.'):
+       result.action==='ignore'?'Tiada balasan automatik untuk pengakuan ringkas.':result.reason;
+     transcript.push({role:'notice',text:label,result:answer,index});
+   }
+ }
+ return {transcript,waitingForStaff,complete,remaining:20-payload.turns.length,policy:revision,engine:'SOP'};
 }
