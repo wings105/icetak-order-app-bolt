@@ -21,10 +21,11 @@ Deno.serve(async req=>{
    const settings=Object.fromEntries(rows.map((r:Data)=>[r.setting_key,r.setting_value]));
    if(token!==settings.admin_window_bridge_token)return out({ok:false},401);
    const {action,payload={},actor}=await req.json();
-   const rpc=(op:string,data:Data)=>db(['read','save','receipt','accept'].includes(op)?'rpc/icetak_agent_buttons':'rpc/icetak_customer_agent',{p_action:op,p_data:data,p_actor:actor||'worker'});
+   const handoff=['hold','hold_done','pause','alerts','waiting','models','set_models'];
+   const rpc=(op:string,data:Data)=>db(handoff.includes(op)?'rpc/icetak_agent_handoff':['read','save','receipt','accept'].includes(op)?'rpc/icetak_agent_buttons':'rpc/icetak_customer_agent',{p_action:op,p_data:data,p_actor:actor||'worker'});
    const vision=(op:string,data:Data)=>db('rpc/icetak_agent_media',{p_action:op,p_data:data,p_actor:actor||'worker'});
    if(['snapshot','budget','lookup','begin','complete'].includes(action))return out({ok:true,data:await vision(action,payload)});
-   if(['pause','save','accept'].includes(action))return out({ok:true,data:await rpc(action,payload)});
+   if(['pause','save','accept','alerts','waiting','models','set_models'].includes(action))return out({ok:true,data:await rpc(action,payload)});
    if(action==='media'){
      const cfg=await vision('settings',{});
      if(!cfg?.vision_enabled||!cfg.enabled||!cfg.vision_limit||!cfg.daily_limit)return out({ok:true,data:{error:'DISABLED'}});

@@ -1,0 +1,8 @@
+.staff-queue{background:#fff6df;color:#67480c;border:1px solid #efd097;border-radius:10px;padding:7px 13px;font-size:13px;flex:none}
+.staff-queue .sq-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px}
+.staff-queue strong{margin-right:auto}
+.staff-queue button,.staff-queue a{color:#085f55;border-radius:7px;background:#fff;border:1px solid #c4d8d6;font:inherit;font-weight:600;padding:6px 11px;cursor:pointer;text-decoration:none}
+.staff-queue .sq-list{max-height:42vh;overflow:auto;overscroll-behavior:contain}
+.staff-queue article{margin:8px 0;padding:12px;border-radius:8px;background:#fff;color:#172f3e;overflow-wrap:anywhere}
+.staff-queue article p{margin:7px 0}
+.staff-queue small{display:block;color:#5b5960;font-size:12px;margin-bottom:9px}

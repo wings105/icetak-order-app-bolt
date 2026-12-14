@@ -4,11 +4,13 @@ import { whatsappRules } from './dialogue.ts';
 import { canTeach, previewCorrection, publishedPath, revision, simulate, simulateConversation, validConversation } from './simulator.ts';
 import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
 import { identity } from '../admin-ai-dashboard/analysis.ts';
-import { decide, history, manualBuyer, instructions, products, rules, staff, type Data, type Kind } from './policy.ts';
+import { decide, helpReply, history, manualBuyer, products, rules, staff, type Data, type Kind } from './policy.ts';
+import {classifyPrompt,contextForGPT,intents,needsHelp} from './help.ts';
 
 const base=Deno.env.get('SUPABASE_URL')!;
 const key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const model=Deno.env.get('ICETAK_CUSTOMER_MODEL')||'gpt-4.1-mini';
+const fallbackModel=Deno.env.get('ICETAK_CUSTOMER_MODEL')||'gpt-4.1-mini';
+const models=['gpt-4.1-mini','gpt-6-luna'];
 const aiKey=Deno.env.get('OPENAI_API_KEY');
 const inbox='https://uujcqcsfghqkukaydruc.supabase.co/functions/v1/customer-agent-inbox';
 const cors={'access-control-allow-origin':'*','access-control-allow-headers':'authorization,apikey,content-type,x-client-info','access-control-allow-methods':'POST,OPTIONS','cache-control':'no-store'};
@@ -24,12 +26,26 @@ async function request(url:string,headers:Record<string,string>,data?:Data) {
 }
 const db=(path:string,data?:Data)=>request(base+'/rest/v1/'+path,{apikey:key,authorization:'Bearer '+key},data);
 const qa='00000000-0000-4000-8000-000000000001';
+const selected=async(token:string)=>{
+ const {data}=await request(inbox,{'x-admin-window-token':token},{action:'models'});
+ if(!Number.isInteger(data?.version))throw Error('MODEL_CONFIG');
+ return {chat:data.chat||fallbackModel,vision:data.vision||fallbackModel,version:data.version};
+};
+async function modelAvailable(name:string){
+ if(!aiKey||!models.includes(name))return false;
+ try{return (await request('https://api.openai.com/v1/models/'+name,{authorization:'Bearer '+aiKey})).id===name;}
+ catch{return false;}
+}
 const mediaAPI=(token:string)=>({
- model,
+ model:fallbackModel,
  access:async()=>!!aiKey&&(await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'})).allowed===true,
  countPages:async(bytes:Uint8Array)=>(await import('./pdf.ts')).countPages(bytes),
  bridge:async(action:string,payload:Data)=>(await request(inbox,{'x-admin-window-token':token},{action,payload})).data,
- provider:(body:Data)=>request('https://api.openai.com/v1/responses',{authorization:'Bearer '+aiKey},body)
+ provider:async(body:Data)=>{
+   const {vision}=await selected(token);
+   return request('https://api.openai.com/v1/responses',{authorization:'Bearer '+aiKey},{
+     ...body,model:vision,...(vision==='gpt-6-luna'?{reasoning:{effort:'none'}}:{})});
+ }
 });
 async function uploadTest(payload:Data,token:string,tester:string){
  if(payload?.confirm_cost!==true||typeof payload?.caption!=='string'||payload.caption.length>800||
@@ -52,13 +68,17 @@ async function boundedBody(req:Request,limit:number){
    raw+=decoder.decode(value,{stream:true});
  }
 }
-async function infer(messages:Data[],whatsapp:boolean){
- const transcript=messages.filter(m=>m.direction==='inbound').slice(-5).map(m=>
-   String(m.text_content||'').replace(/(?:alamat|address|e-?mail|no tel|phone|nama penuh|akaun)\s*[:=-]?.*/gi,'[…]').replace(/\+?\d(?:[\s-]?\d){6,}/g,'[…]').replace(/https?:\/\/\S+|\S+@\S+|\d{7,}/gi,'[…]').slice(0,280));
+async function infer(transcript:Data[],model:string){
  const data=await request('https://api.openai.com/v1/chat/completions',{authorization:'Bearer '+aiKey},{
-    model,store:false,max_completion_tokens:220,response_format:{type:'json_object'},
-    messages:[{role:'system',content:instructions(whatsapp)},{role:'user',content:JSON.stringify(transcript)}]});
- return JSON.parse(data.choices[0].message.content);
+    model,store:false,max_completion_tokens:100,...(model==='gpt-6-luna'?{reasoning_effort:'none'}:{}),
+    response_format:{type:'json_schema',json_schema:{name:'shop_intent',strict:true,schema:{
+      type:'object',additionalProperties:false,properties:{intent:{type:'string',enum:intents},language:{type:'string',enum:['ms','en']}},required:['intent','language']}}},
+    messages:[{role:'system',content:classifyPrompt},{role:'user',content:JSON.stringify(transcript)}]});
+ const choice=data.choices?.[0];
+ if(choice?.finish_reason!=='stop'||choice?.message?.refusal)throw Error('NO_HINT');
+ const h=JSON.parse(choice.message.content);
+ if(!intents.includes(h?.intent)||!['ms','en'].includes(h.language))throw Error('INVALID_HINT');
+ return {intent:h.intent,language:h.language};
 }
 async function productLink(k:Kind,marketplace:boolean,shop:string){
  const product=products[k];
@@ -128,14 +148,16 @@ async function plan(b:Data,token:string) {
      p_kind:k,p_process:'Pre-order',p_size:size,p_style:style,p_review:'No Review'}))};
  let result=await decide(facts);
  let engine=visual?'Vision + SOP':'SOP';
- if(!files.length&&result.reason==='Semak soalan pelanggan'&&aiKey&&b.job?.id&&b.job?.lease){
+ if(!files.length&&needsHelp(facts,result)&&aiKey&&b.job?.id&&b.job?.lease){
    try {
      const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
-     if(access.allowed){
+     const transcript=contextForGPT(messages);
+     if(access.allowed&&transcript.at(-1)?.role==='customer'){
+       const {chat}=await selected(token);
        const budget=await request(inbox,{'x-admin-window-token':token},{action:'budget',payload:b.job});
        if(budget.data?.allowed){
-         const recommendation=await infer(messages,c.channel==='whatsapp');
-         result=await decide({...facts,recommendation});
+         const recommendation=await infer(transcript,chat);
+         result=await helpReply(facts,result,recommendation);
          engine='GPT + SOP';
        }
      }
@@ -220,7 +242,9 @@ Deno.serve(async req=>{
      if(body.action==='health'){
        const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
        const data=await request(inbox,{'x-admin-window-token':token},{action:'snapshot',payload:{state:'health'}});
-       return output({ok:true,gpt_configured:!!aiKey&&access.allowed===true,model,order_options:data.data?.settings?.order_options,vision_enabled:data.data?.settings?.vision_enabled,enabled:data.data?.settings?.enabled,channels:[data.data?.settings?.shopee,data.data?.settings?.whatsapp]});
+       const settings=data.data?.settings;
+       const available=body.verify_models&&access.allowed?await Promise.all(models.map(async m=>[m,await modelAvailable(m)])):undefined;
+       return output({ok:true,gpt_configured:!!aiKey&&access.allowed===true,model:settings.chat_model||fallbackModel,visionModel:settings.vision_model||fallbackModel,available,order_options:settings.order_options,vision_enabled:settings.vision_enabled,enabled:settings.enabled,channels:[settings.shopee,settings.whatsapp]});
      }
      return await plan(body,token);
    }
@@ -243,6 +267,21 @@ Deno.serve(async req=>{
      return await conversationTest(payload.session,token,user.id,{actor:admin.username,edit:payload.edit});
    }
    if(raw.length>24000)return output({ok:false},413);
+   if(action==='models'||action==='set_models'){
+     if(!manage)return output({ok:false},403);
+     if(action==='set_models'){
+       const picks=[...new Set<string>([payload.chat,payload.vision])];
+       if(!Number.isInteger(payload.version)||picks.some(m=>!models.includes(m))||
+          !(await Promise.all(picks.map(modelAvailable))).every(Boolean))return output({ok:false,error:'Akses model belum dapat disahkan. Tetapan asal dikekalkan.'});
+       const saved=await request(inbox,{'x-admin-window-token':token},{action,payload,actor:admin.username});
+       if(saved.data?.error)return output({ok:false,error:'Tetapan berubah. Muat semula dahulu.'});
+     }
+     return output({ok:true,data:await selected(token),models});
+   }
+   if(action==='alerts'||action==='waiting'){
+     const data=await request(inbox,{'x-admin-window-token':token},{action,payload:{offset:payload.offset},actor:admin.username});
+     return output({...data,takeover});
+   }
    if(action==='profile'&&uuid.test(payload.id))return output({ok:true,manage,profile:await db('rpc/icetak_agent_history',{p_master:payload.id})});
    if(action==='candidates'&&manage)return output({ok:true,rows:await db('rpc/icetak_agent_candidates',{})});
    if(action==='preferences'&&manage){
@@ -280,6 +319,7 @@ Deno.serve(async req=>{
    }
    const result=await request(inbox,{'x-admin-window-token':token},{action,payload,actor:admin.username});
    const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'}).catch(()=>({allowed:false}));
-   return output({...result,manage,takeover,ai:!!aiKey&&access.allowed,model,rules:[...rules,...whatsappRules],products});
+   return output({...result,manage,takeover,ai:!!aiKey&&access.allowed,model:result.data?.settings?.chat_model||fallbackModel,
+      visionModel:result.data?.settings?.vision_model||fallbackModel,rules:[...rules,...whatsappRules],products});
  }catch{return output({ok:false,error:'Semakan gagal. Muat semula tetapan.'},503);}
 });

@@ -1,17 +1,19 @@
+import {needsHelp} from './help.ts';
 import {renderReply} from './wording.ts';
 import {summary} from './media.ts';
 import { decide, identify, type Data, type Facts } from './policy.ts';
 import { asksShopee, exactArticles, usableAnswer } from './questions.ts';
 
 type ReadOnly = Pick<Facts,'price'|'link'|'quote'>&{words?:Data[]};
-export const revision='2026-12-14.5';
+export const revision='2026-12-14.6';
 export const articleFields='id,published,published_version';
 export const publishedPath='reply_knowledge?published=not.is.null&select='+articleFields+'&order=updated_at.desc,id&limit=200';
 
 export async function simulate(message:string,channel:string,articles:Data[],read:ReadOnly) {
- const result=await decide({conversation:{channel},messages:[{direction:'inbound',sender_type:'customer',
-   message_type:'text',text_content:message}],context:{},articles,activeReview:false,status:async()=>'',...read});
- return {...renderReply(result,channel,read.words||[],articles),kind:result.kind||identify(message),engine:'SOP',policy:revision};
+ const facts={conversation:{channel},messages:[{direction:'inbound',sender_type:'customer',
+   message_type:'text',text_content:message}],context:{},articles,activeReview:false,status:async()=>'',...read};
+ const result=await decide(facts);
+ return {mayUseGPT:needsHelp(facts,result),...renderReply(result,channel,read.words||[],articles),kind:result.kind||identify(message),engine:'SOP',policy:revision};
 }
 
 // Simulate a proposed snapshot in memory. Never save, send, plan a live job, or call GPT.
@@ -67,7 +69,7 @@ export async function simulateConversation(payload:{channel:string;scenario?:str
  const variant={k:'edible',size:'6 inch',style:'Round / Bulat',n90:4,n180:6};
  const profile={id:'simulation',revision:1,preferred:'learn',policy:scenario==='regular'?'normal':scenario,candidate:scenario==='trusted',
    counts:{pickups:4,total90:4,last_pickup:true},variants:[variant],last:[variant]};
- let waitingForStaff=false,complete=false;
+ let waitingForStaff=false,complete=false,acknowledged=false;
  for(const [index,turn] of payload.turns.entries()){
    if(complete)throw Error('CONVERSATION_COMPLETE');
    const text=turn.text.trim();
@@ -89,8 +91,9 @@ export async function simulateConversation(payload:{channel:string;scenario?:str
    }
    const orderFlow=scenario?{profile,options:{intake:true,history:true,buttons:true,autoCash:true,autoPay:true,cashLimit:100},
      choice:turn.choice,offered:prior?.buttons,cart:prior?.cart}:undefined;
-   const result=await decide({orderFlow,conversation:{channel:payload.channel},messages,context:{},articles,activeReview:false,status:async()=>'',...read});
-   const answer={...renderReply(result,payload.channel,read.words||[],articles),engine:vision?'Vision + SOP':'SOP',policy:revision};
+   const facts={orderFlow,conversation:{channel:payload.channel},messages,context:{},articles,activeReview:false,status:async()=>'',...read};
+   const result=await decide(facts);
+   const answer={mayUseGPT:!messages.some(m=>m.vision)&&needsHelp(facts,result),...renderReply(result,payload.channel,read.words||[],articles),engine:vision?'Vision + SOP':'SOP',policy:revision};
    if(result.action==='checkout'){
      complete=true;
      const path=prior?.cart?.delivery!=='pickup'?'Prepaid · link checkout, tunggu bayaran':profile.candidate&&prior?.quote?.total<=100?'Cash Counter · order dan giliran task, bayar semasa pickup':'Draf pickup · tunggu semakan staf';
@@ -104,6 +107,10 @@ export async function simulateConversation(payload:{channel:string;scenario?:str
    }else{
      waitingForStaff=result.action==='staff';
      complete=['prepaid','pickup'].includes(result.action);
+     if(waitingForStaff&&answer.ack){
+       if(acknowledged)delete answer.ack;
+       acknowledged=true;
+     }
      const label=complete?(result.action==='pickup'?'Simulasi draf pickup tunai. Tiada order sebenar dibuat.':'Simulasi draf prepaid. Tiada order sebenar dibuat.'):
        result.action==='ignore'?'Tiada balasan automatik untuk pengakuan ringkas.':result.reason;
      transcript.push({role:'notice',text:label,result:answer,index});

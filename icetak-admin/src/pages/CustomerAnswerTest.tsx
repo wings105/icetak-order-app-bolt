@@ -5,7 +5,7 @@ import {knowledgeApi} from '../lib/knowledgeApi';
 type Draft={title:string;answer:string;category:string;product_scope:string;keywords:string;aliases:string;
   channels:string[];source:string;review_note:string};
 type Article={id:string;version:number;draft:Draft;published?:Draft;published_version?:number};
-type Result={text:string;action:string;reason:string;source:string;kind?:string;link?:string;policy:string;
+type Result={mayUseGPT?:boolean;ack?:string;text:string;action:string;reason:string;source:string;kind?:string;link?:string;policy:string;
   faq?:{id:string;title:string;version:number;reference:string;match:string}};
 type Test={result:Result;article?:Article;editable?:boolean};
 const knowledge='/?admin=v2&view=ai-dashboard&ai_tab=knowledge';
@@ -121,6 +121,8 @@ export default function CustomerAnswerTest({manage}:{manage:boolean}){
      {manage&&editable&&<button onClick={startEdit} disabled={busy}>Betulkan jawapan</button>}
    </div>}
    {result&&<><div className="ca-reply" role="status">{result.text||result.reason}<small>{result.source}</small></div>
+     {result.mayUseGPT&&<p>Dalam Auto, GPT boleh bantu faham soalan ini jika akses dan kuota tersedia. Ujian teks ini guna SOP sahaja.</p>}
+     {result.ack&&<div className="ca-ack"><small>Jika masih perlu staf dan Auto dibenarkan · sekali sahaja</small>{result.ack}</div>}
      <details><summary>Lihat sumber jawapan</summary>
       {result.faq?<><b>{result.faq.title} · v{result.faq.version}</b><p>{result.faq.reference}</p>
        <small>{result.faq.match==='exact'?'Padanan tajuk atau soalan alternatif':'Padanan kata kunci'}</small></>

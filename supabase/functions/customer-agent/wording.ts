@@ -2,7 +2,7 @@
 // price and destination to use. Customer turns and model output are never keys.
 import type {Answer,Data} from './policy.ts';
 import {asksShopee,usableAnswer} from './questions.ts';
-import {materialPrompt,topperType,topperEnglish} from './topper.ts';
+import {namePrompt,materialPrompt,topperType,topperEnglish} from './topper.ts';
 import {isGalleryReply,sampleLinks,sampleText} from './samples.ts';
 
 export type Wording={kind:'prompt'|'faq';original:string;answer:string;version:number;channels:string[];id?:string;sampleLinks?:string[]};
@@ -12,6 +12,7 @@ export const wordingPath=(channel:string)=>'rpc/icetak_agent_wording?p_channel='
 
 function standard(r:Answer){
  if(r.link||r.text.length>600||!r.text||!usableAnswer(r.text,false))return false;
+ if(namePrompt(r.text)&&r.source==='Panduan kedai')return true;
  if(r.cart)return r.source==='Semakan order'&&cartQuestions.includes(r.reason)&&!r.cart.suggested;
  return promptSources.includes(r.source)||r.text===topperType||r.text===topperEnglish||/^Panduan (?:Edible|Acrylic|Mirror Gold Artpaper|Wafer|Cake Topper|Burn Away)/.test(r.source);
 }
@@ -31,7 +32,7 @@ export function validateWording(target:Wording,text:string){
    return 'Kekalkan saluran asal FAQ. Untuk ubah destinasi checkout, semak Knowledge.';
  if(/mirror\s*gold/i.test(text.replace(/\b(?:acrylic|akrilik)\s+mirror\s*gold\b|\bmirror\s*gold\s+(?:art\s*paper|acrylic|akrilik)\b/gi,'')))
    return 'Nyatakan Acrylic Mirror Gold atau Mirror Gold Artpaper supaya material jelas.';
- if((target.original===topperType||target.original===topperEnglish||materialPrompt(target.original))&&
+ if((namePrompt(target.original)||target.original===topperType||target.original===topperEnglish||materialPrompt(target.original))&&
     (!/\b(?:acrylic|akrilik)\b/i.test(text)||!/mirror\s*gold\s+art\s*paper/i.test(text)))
    return 'Kekalkan pilihan acrylic dan Mirror Gold Artpaper dalam soalan ini.';
  return '';

@@ -1,3 +1,7 @@
+# 2026-12-14 — Staff handoff and personalisation in Admin Pelanggan
+
+- [VERIFIED] Customers asking to customise a name now get material choices and channel-specific examples. Unclear questions can use a bounded intent classifier before review. Eligible Auto cases get a single holding message and a paused chat. Admin V2 shows the staff queue, receipts and resume action. Chat and Vision model controls are separate. Controlled checks covered both channels, replay protection, budget refusal and rendered controls. Signed-in staff and live delivery checks remain pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-14 — Acrylic design examples during order intake
 
 - [VERIFIED] Fixed the repeated size question when a customer asks for examples. WhatsApp has a separate editable reply for the official gallery and cake mockup. The previous editor blocked both links. Checked the rendered editor, order continuity, isolated database save and Shopee routing with synthetic conversations. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

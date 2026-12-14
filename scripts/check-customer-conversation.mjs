@@ -64,12 +64,12 @@ const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
 const {pathToFileURL}=await import('node:url');
 const path='.conversation-ui-qa.mjs';
 try{
- await build({entryPoints:['icetak-admin/src/pages/CustomerConversationTest.tsx'],bundle:true,platform:'node',format:'esm',jsx:'automatic',
+ await build({stdin:{contents:"export {default} from './icetak-admin/src/pages/CustomerConversationTest.tsx'; export {default as StaffQueue} from './icetak-admin/src/components/StaffQueue.tsx'; export {default as CustomerModels} from './icetak-admin/src/pages/CustomerModels.tsx';",resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'esm',jsx:'automatic',
    outfile:path,external:['react','react/jsx-runtime','react-dom'],loader:{'.css':'empty'},
    plugins:[{name:'fixture',setup(b){b.onResolve({filter:/\/lib\/supabase$/},()=>({path:'fixture',namespace:'fixture'}));
      b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const supabase={functions:{invoke:async(name,opts)=>globalThis.__SIM_TEST__(opts)}};',loader:'js'}));}}]});
  const React=await import('react'),{act}=React,{createRoot}=await import('react-dom/client');
- const Component=(await import(pathToFileURL(process.cwd()+'/'+path))).default;
+ const bundle=await import(pathToFileURL(process.cwd()+'/'+path)),Component=bundle.default;
  const root=createRoot(document.getElementById('root'));
  await act(async()=>root.render(React.createElement(Component)));
  const find=text=>[...document.querySelectorAll('button')].find(x=>x.textContent===text);
@@ -143,6 +143,7 @@ try{
  assert.match(document.querySelector('[role=log]').textContent,/A6 standard/);
  await act(async()=>find('Conversation baharu').click());
  await enter('boleh pos hari ni?');assert.match(document.body.textContent,/Cadangan untuk staf/);
+ assert.match(document.querySelector('.ca-ack').textContent,/minta admin semak/);
  assert.ok(document.querySelector('option[value=staff]'));
  await act(async()=>{const role=[...document.querySelectorAll('select')].at(-1);role.value='staff';role.dispatchEvent(new window.Event('change',{bubbles:true}));});
  await enter('Kita semak slot dulu ya.');assert.ok(document.querySelector('.ca-bubble-staff'));
@@ -176,6 +177,59 @@ try{
  console.log('PASS repeat profile, simulated free image, correction and trusted pickup button.');
  await act(async()=>{const channel=document.querySelector('select');channel.value='shopee';channel.dispatchEvent(new window.Event('change',{bubbles:true}));});
  assert.equal(document.querySelector('select').value,'shopee');assert.equal(document.querySelectorAll('.ca-bubble').length,0);
+ const {StaffQueue,CustomerModels}=bundle;
+ Object.defineProperty(document,'hidden',{value:false,configurable:true});
+ globalThis.Event=window.Event;
+ let pending=true,canAct=false,inFlight=true;
+ const handoff={job_id:'job',conversation_id:'thread',ack_status:'accepted',paused:true,
+    opened_at:new Date().toISOString(),channel:'whatsapp',reason:'Semak slot',question:'Boleh pos hari ni?',display_name:'QA'};
+ let config={chat:'gpt-4.1-mini',vision:'gpt-4.1-mini',version:0};
+ const changes=[];
+ globalThis.__SIM_TEST__=async({body:{action,payload}})=>{
+   if(action==='pause'){
+     changes.push(payload);
+     if(inFlight)return {data:{ok:true,data:{error:'IN_FLIGHT'}}};
+     pending=false;return {data:{ok:true,data:{}}};
+   }
+   if(action==='alerts'||action==='waiting')return {data:{ok:true,takeover:canAct,
+     data:{total:pending?1:0,rows:action==='waiting'&&pending?[handoff]:[]}}};
+   if(action==='models'||action==='set_models'){
+     if(action==='set_models')config={...payload,version:config.version+1};
+     return {data:{ok:true,models:['gpt-4.1-mini','gpt-6-luna'],data:{...config}}};
+   }
+   throw Error('unexpected request');
+ };
+ await act(async()=>root.render(React.createElement(StaffQueue)));
+ assert.match(document.body.textContent,/1 chat perlu staf/);
+ await click('Semak chat');
+ assert.match(document.querySelector('a').href,/inbox\/\?conversation=thread/);
+ assert.match(document.body.textContent,/diterima penyedia/);
+ const resume='Selesai & sambung agent';
+ assert.equal(find(resume),undefined);
+ canAct=true;
+ await act(async()=>{window.dispatchEvent(new Event('agent-queue'));});
+ confirm=false;await click(resume);assert.equal(changes.length,0);
+ confirm=true;await click(resume);
+ assert.match(document.querySelector('[role=alert]').textContent,/diproses/);
+ inFlight=false;await click(resume);
+ assert.equal(changes.length,2);assert.deepEqual(changes[1],{conversation_id:'thread',job_id:'job',paused:false});
+ assert.equal(document.querySelector('.staff-queue'),null);
+ console.log('PASS staff banner, view permission, deep link, cancellation, in-flight protection and explicit resume.');
+ await act(async()=>root.render(React.createElement(CustomerModels,{rates:[{model:'gpt-6-luna',input_per_million:0.1,output_per_million:0.5}]})));
+ const fields=document.querySelectorAll('select');
+ assert.equal(fields.length,2);
+ const choose=async(field,value)=>act(async()=>{field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));});
+ assert.ok(find('Simpan model').disabled);
+ await choose(fields[0],'gpt-6-luna');assert.match(document.body.textContent,/USD 0.1/);
+ await click('Simpan model');
+ assert.deepEqual(config,{chat:'gpt-6-luna',vision:'gpt-4.1-mini',version:1});
+ assert.match(document.querySelector('[role=status]').textContent,/dibaca semula/);
+ await choose(fields[1],'gpt-6-luna');await click('Simpan model');
+ assert.equal(config.vision,'gpt-6-luna');
+ await choose(fields[0],'gpt-4.1-mini');await click('Simpan model');
+ assert.deepEqual(config,{chat:'gpt-4.1-mini',vision:'gpt-6-luna',version:3});
+ assert.equal(paid,1);
+ console.log('PASS independent chat and Vision settings, save, cost display and return to earlier selection.');
  await act(async()=>root.unmount());
  console.log('PASS actual React component rendered and exercised: ongoing context, recap/confirmation, draft simulation, reset/cancel, failure/retry, staff reply and channel reset.');
 }finally{await rm(path,{force:true});dom.window.close();}

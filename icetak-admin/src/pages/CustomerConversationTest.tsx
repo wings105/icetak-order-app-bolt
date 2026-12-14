@@ -5,7 +5,7 @@ import './CustomerConversationTest.css';
 type Input={role:'customer'|'staff';text:string;ref?:string;choice?:string;sample?:boolean};
 type Wording={kind:'prompt'|'faq';original:string;answer:string;version:number;channels:string[];id?:string;sampleLinks?:string[]};
 type Edit={index:number;target:Wording;value:string};
-type Result={wording?:Wording;buttons?:boolean;action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
+type Result={mayUseGPT?:boolean;ack?:string;wording?:Wording;buttons?:boolean;action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
 type Entry={role:'customer'|'staff'|'assistant'|'notice';text:string;index:number;result?:Result};
 type Session={transcript:Entry[];waitingForStaff:boolean;complete:boolean;remaining:number;policy:string};
 function encode(file:File){
@@ -105,6 +105,8 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
      {!session&&<p className="ca-chat-empty">Taip mesej pertama sebagai customer.</p>}
      {session?.transcript.map((entry,i)=><div key={i} className={'ca-bubble ca-bubble-'+entry.role}>
        <small>{entry.role==='customer'?'Customer':entry.role==='staff'?'Staf · balasan manual dalam simulasi':entry.role==='assistant'?'Admin Pelanggan':'Status simulasi'}</small>
+       {entry.role==='notice'&&entry.result?.mayUseGPT&&<p>Dalam Auto, GPT boleh bantu faham soalan ini jika akses dan kuota tersedia. Ujian teks ini guna SOP sahaja.</p>}
+       {entry.role==='notice'&&entry.result?.ack&&<div className="ca-ack"><small>Jika masih perlu staf dan Auto dibenarkan · sekali sahaja</small>{entry.result.ack}</div>}
        <div>{entry.text}</div>
        {manage&&entry.role==='assistant'&&entry.result?.wording&&<>
          <div className="ca-word-row" data-saved={savedAt===entry.index?'yes':undefined}>
@@ -148,7 +150,7 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
      </div>)}
      {busy&&!edit&&<p role="status">Admin sedang menyemak…</p>}
    </div>
-   {session?.waitingForStaff&&<p className="ca-chat-handoff">Kes ini perlu staf. Pilih Balasan staf untuk menyambung sebagai staf. Teks ini hanya digunakan dalam sesi ujian.</p>}
+   {session?.waitingForStaff&&<p className="ca-chat-handoff">Kes ini perlu staf. Dalam Auto, semak notifikasi di bahagian atas admin. Pilih Balasan staf untuk sambung ujian. Tiada mesej sebenar dihantar.</p>}
    {!edit&&scenario&&!session?.waitingForStaff&&!session?.complete&&session?.remaining!==0&&<div className="ca-row">
      {session?.transcript.slice(-1)[0]?.result?.buttons&&[['ok','Betul'],['edit','Ubah'],['staff','Tanya admin']].map(([cmd,label])=>
        <button key={cmd} disabled={busy||!!file||!!text} onClick={()=>void send(false,cmd,label)}>{label}</button>)}
