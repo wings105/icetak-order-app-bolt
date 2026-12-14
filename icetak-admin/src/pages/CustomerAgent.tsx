@@ -5,11 +5,11 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {supabase} from '../lib/supabase';
 import './CustomerAgent.css';
 
-type Settings={enabled:boolean;revision:number;shopee:string;whatsapp:string;daily_limit:number};
-type Result={text?:string;reason?:string;source?:string;action?:string;engine?:string;policy?:string};
+type Settings={enabled:boolean;revision:number;shopee:string;whatsapp:string;daily_limit:number;vision_limit:number;vision_enabled:boolean};
+type Result={text?:string;reason?:string;source?:string;action?:string;engine?:string;policy?:string;visual?:string};
 type Job={id:string;conversation_id:string;display_name:string;channel:string;question:string;result:Result;paused:boolean;
  state:string;reason?:string;created_at:string;receipt?:string;draft_id?:string};
-type ResponseData={data:{settings:Settings;jobs:Job[];counts:Record<string,number>;used:number;paused:{conversation_id:string;actor:string}[]};
+type ResponseData={data:{settings:Settings;jobs:Job[];counts:Record<string,number>;used:number;vision_used:number;test_used:number;paused:{conversation_id:string;actor:string}[]};
  manage:boolean;takeover:boolean;ai:boolean;model:string;rules:string[];products:Record<string,{detail:string;how:string;slug:string}>;result:Result};
 const states:Record<string,string>={queued:'Menunggu',working:'Memproses',draft:'Draf',staff:'Perlu staf',skipped:'Dilangkau',
  sending:'Menghantar',sent:'Diterima penyedia',creating:'Menyediakan order',created:'Draf order dibuat',failed:'Gagal',uncertain:'Semak resit'};
@@ -46,6 +46,7 @@ export default function CustomerAgent(){
  const {settings,jobs,counts,paused,used}=info.data;
  const stale=settings.revision!==form.revision;
  const save=(v:Settings)=>{
+   if(v.vision_enabled&&!settings.vision_enabled&&!window.confirm('Fail yang layak dalam Draft atau Auto akan dihantar ke OpenAI dan boleh dikenakan caj. Aktifkan Vision untuk chat pelanggan?'))return;
    if(v.enabled&&[v.shopee,v.whatsapp].includes('auto')&&!window.confirm('Auto akan membalas pelanggan sebenar dan boleh mencipta draf order untuk semakan. Teruskan?'))return;
    void act('save',v);
  };
@@ -65,12 +66,18 @@ export default function CustomerAgent(){
     <p>Draft simpan cadangan untuk staf. Auto hantar jawapan yang lulus semakan. Tukar tetapan membatalkan kerja yang belum dihantar. Permintaan yang sudah dihantar ke penyedia masih boleh selesai.</p>
     <label>Had panggilan GPT sehari (MYT)<input type="number" min={0} max={5000} value={form.daily_limit} onChange={e=>setForm({...form,daily_limit:Number(e.target.value)})}/></label>
     <p>{info.ai?info.model+' tersedia':'GPT tidak tersedia'} · {used} digunakan hari ini · <a href="/?admin=v2&view=openai">OpenAI Control</a></p>
-    <button className="ca-main" disabled={form.daily_limit<0||form.daily_limit>5000||!Number.isInteger(form.daily_limit)} onClick={()=>save(form)}>Simpan tetapan</button>
+    <div className="ca-vision">
+      <label className="ca-check"><input type="checkbox" checked={!!form.vision_enabled} onChange={e=>setForm({...form,vision_enabled:e.target.checked})}/> Baca gambar & PDF pelanggan dengan OpenAI Vision</label>
+      <label>Had Vision untuk chat sehari (MYT)<input type="number" min={0} max={100} value={form.vision_limit??10} onChange={e=>setForm({...form,vision_limit:Number(e.target.value)})}/></label>
+      <p>Chat {info.data.vision_used??0}/{settings.vision_limit??10} · Ujian {info.data.test_used??0}/5 hari ini. Kedua-duanya dikira dalam had GPT. Tetapkan 0 untuk hentikan semua bacaan fail.</p>
+      <p>Draft dan Auto boleh dicaj. Maksimum 3 bacaan setiap chat sehari. Fail tak jelas atau melebihi had masuk Perlu staf.</p>
+    </div>
+    <button className="ca-main" disabled={form.vision_limit<0||form.vision_limit>100||!Number.isInteger(form.vision_limit)||form.daily_limit<0||form.daily_limit>5000||!Number.isInteger(form.daily_limit)} onClick={()=>save(form)}>Simpan tetapan</button>
     </fieldset>{!info.manage&&<p>Hanya pengurus boleh ubah tetapan.</p>}
    </section>
    <CustomerAnswerTest manage={info.manage}/>
   </div>
-  <CustomerConversationTest/>
+  <CustomerConversationTest canUpload={info.takeover} available={info.ai&&settings.daily_limit>0&&settings.vision_limit>0} onRead={()=>void load()}/>
   <section><CustomerConcept/></section>
   <section><div className="ca-row"><h3>Aktiviti hari ini</h3><small>MYT · kemas kini setiap 30 saat</small></div>
    <div className="ca-row">{['draft','staff','created','sent','failed','uncertain'].map(s=><button key={s} aria-pressed={state===s} onClick={()=>{setState(state===s?'':s);setOffset(0);}}>{states[s]} <b>{counts[s]||0}</b></button>)}</div>
@@ -79,6 +86,7 @@ export default function CustomerAgent(){
    {jobs.slice(0,30).map(j=><article key={j.id}>
     <div className="ca-row"><strong>{j.display_name}</strong><span className="ca-pill">{states[j.state]}</span><small>{j.channel} · {new Date(j.created_at).toLocaleString('ms-MY',{timeZone:'Asia/Kuala_Lumpur'})}</small></div>
     <p>{j.question}</p>
+    {j.result.visual&&<p className="ca-visual">Vision · {j.result.visual} · Semak fail asal sebelum cetak</p>}
     {['staff','draft','created'].includes(j.state)&&/wording|nama|design|topper|acrylic|akrilik|draft/i.test(j.question)&&<CustomerConcept question={j.question}/>}
     {describe(j.result)&&<div className="ca-reply">{describe(j.result)}<small>{[j.result.source,j.result.engine,j.result.policy].filter(Boolean).join(' · ')}</small></div>}
     {j.reason&&j.reason!==describe(j.result)&&<p>{j.reason}</p>}{j.receipt&&<small>Resit {j.receipt}</small>}

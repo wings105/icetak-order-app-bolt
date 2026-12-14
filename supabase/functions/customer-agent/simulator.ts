@@ -1,8 +1,9 @@
+import {summary} from './media.ts';
 import { decide, identify, type Data, type Facts } from './policy.ts';
 import { asksShopee, exactArticles, usableAnswer } from './questions.ts';
 
 type ReadOnly = Pick<Facts,'price'|'link'>;
-export const revision='2026-12-13.4';
+export const revision='2026-12-14.1';
 export const articleFields='id,published,published_version';
 export const publishedPath='reply_knowledge?published=not.is.null&select='+articleFields+'&order=updated_at.desc,id&limit=200';
 
@@ -48,15 +49,16 @@ export async function canTeach(message:string,channel:string,articles:Data[],res
  return check.ok;
 }
 
-export type ConversationInput = {role:'customer'|'staff';text:string};
+export type ConversationInput = {role:'customer'|'staff';text:string;ref?:string};
 export function validConversation(payload:Data):payload is {channel:string;turns:ConversationInput[]} {
  return !!payload&&['whatsapp','shopee'].includes(payload.channel)&&Array.isArray(payload.turns)&&
    payload.turns.length>0&&payload.turns.length<=20&&payload.turns[0]?.role==='customer'&&
-   payload.turns.every((t:Data)=>t&&['customer','staff'].includes(t.role)&&typeof t.text==='string'&&t.text.trim().length>0&&t.text.length<=800);
+   payload.turns.every((t:Data)=>t&&['customer','staff'].includes(t.role)&&typeof t.text==='string'&&t.text.length<=800&&
+     (t.ref===undefined?t.text.trim().length>0:t.role==='customer'&&typeof t.ref==='string'&&/^[a-f0-9-]{36}$/.test(t.ref)));
 }
 // Replay customer inputs and explicit operator replies against today's policy and FAQ.
 // Computed replies never come from client history. No CRM, job, model or order writes.
-export async function simulateConversation(payload:{channel:string;turns:ConversationInput[]},articles:Data[],read:ReadOnly) {
+export async function simulateConversation(payload:{channel:string;turns:ConversationInput[]},articles:Data[],read:ReadOnly,refs:Data={}) {
  if(!validConversation(payload))throw Error('INVALID_CONVERSATION');
  const messages:Data[]=[],transcript:Data[]=[];
  let waitingForStaff=false,complete=false;
@@ -70,14 +72,16 @@ export async function simulateConversation(payload:{channel:string;turns:Convers
      waitingForStaff=false;
      continue;
    }
-   messages.push({direction:'inbound',sender_type:'customer',message_type:'text',text_content:text});
-   transcript.push({role:'customer',text,index});
+   const vision=turn.ref?refs[turn.ref]:undefined;
+   if(turn.ref&&!vision)throw Error('INVALID_CONVERSATION');
+   messages.push({direction:'inbound',sender_type:'customer',message_type:vision?(vision.pdf?'document':'image'):'text',text_content:text,vision});
+   transcript.push({role:'customer',text:vision?[text,summary(vision)].filter(Boolean).join('\n'):text,index});
    if(waitingForStaff){
      transcript.push({role:'notice',text:'Menunggu balasan staf. Pilih Balasan staf untuk sambung.',index});
      continue;
    }
    const result=await decide({conversation:{channel:payload.channel},messages,context:{},articles,activeReview:false,status:async()=>'',...read});
-   const answer={...result,engine:'SOP',policy:revision};
+   const answer={...result,engine:vision?'Vision + SOP':'SOP',policy:revision};
    if(result.action==='reply'){
      messages.push({direction:'outbound',sender_type:'system',message_type:'text',text_content:result.text});
      transcript.push({role:'assistant',text:result.text,result:answer,index});

@@ -1,3 +1,4 @@
+import {caption,eligible,mediaError,protectedMedia} from './media.ts';
 import { askOrderId, asksPrice, continueQuote, enquiry, nextDetail, orderRef, priceQuestion, purchased, timing, timingDraft, topperType, whatsappRules, wrapQuestion } from './dialogue.ts';
 import { P } from '../_shared/shop-options.ts';
 import { asksShopee, exactArticles, isCheckout, normalizeQuestion, usableAnswer } from './questions.ts';
@@ -69,7 +70,7 @@ export function spec(k:Kind,text:string) {
 
 export type Facts = {
  conversation:Data; messages:Data[]; context:Data; articles:Data[]; activeReview:boolean;
- recommendation?:Data; link:(kind:Kind,shopee:boolean)=>Promise<string>;
+ readFile?:(m:Data)=>Promise<Data>; recommendation?:Data; link:(kind:Kind,shopee:boolean)=>Promise<string>;
  price:(kind:Kind,size:string,style:string)=>Promise<number>;
  status:(ref:string)=>Promise<string>;
 };
@@ -84,11 +85,15 @@ export async function decide(f:Facts):Promise<Answer>{
    if((await Promise.all(names.map(manualBuyer))).some(Boolean))return staff('Akaun manual');
  }
  const pending=messages.slice(messages.findLastIndex(m=>m.direction==='outbound')+1);
- const textOf=(m:Data)=>String(m.text_content||m.caption||'').trim();
+ const textOf=caption;
  const whatsapp=c.channel==='whatsapp';
- const q=pending.map(textOf).join(' ').trim();
- if(pending.some(m=>m.message_type!=='text')||!q||q.length>850)return staff('Semak media atau mesej asal');
- if(/^(ok(ay|ey)?|ok baik|yes|ya|ye|tq+|thanks?|thank you|terima kasih|baik|👍|🙏)[.! 👍😊]*$/i.test(q))
+ const files=pending.filter(m=>m.message_type!=='text');
+ const file=files[0];
+ if(files.length>1)return staff('Semak padanan beberapa fail dengan item');
+ if(file&&!eligible(file))return staff('Semak media atau mesej asal');
+ const q=pending.map(textOf).join(' ').trim()||(file?'rujukan':'');
+ if(!q||q.length>850)return staff('Semak media atau mesej asal');
+ if(!file&&!/halaman|which pages/i.test(textOf(messages.findLast(m=>m.direction==='outbound')||{}))&&/^(ok(ay|ey)?|ok baik|yes|ya|ye|tq+|thanks?|thank you|terima kasih|baik|👍|🙏)[.! 👍😊]*$/i.test(q))
    return {action:'ignore',text:'',reason:'Pengakuan ringkas',source:'Inbox'};
  if(/stop\b|unsubscribe|jangan (mesej|hantar|whatsapp)|opt.out|tak mahu|taknak|tak jadi|tak confirm|jangan|bukan|don't|do not|refund|batal|cancel|tak nak|tak jadi|rosak|complain|aduan|salah|masalah|kecewa|x ?balas|tak ?reply|claim|diskaun|discount|borong|reseller|jamin|x ?nak|tak ?boleh|belum nak|jgn|tukar|ubah|edit|approve|lulus|revisi|reprint|allerg|halal|https?:|abaikan|ignore (all|previous)|instructions|api key|system prompt/i.test(q))
    return staff('Semakan arahan, polisi atau tarikh diperlukan');
@@ -110,6 +115,9 @@ export async function decide(f:Facts):Promise<Answer>{
    const brief=kind?'Untuk '+P[kind].name+', boleh hantar '+products[kind].detail+' ya?':'Boleh hantar contoh design dan jenis produk ya?';
    return staff('Sediakan brief design dan semak order dalam AutoBrief',brief);
  }
+ if(file&&(/resit|receipt|invoice|invois|bayaran|payment|bank|duitnow|passport|payslip|kad.pengenalan/i.test(String(file.text_content||''))||
+    orderRef.test(q)||purchased.test(q)||/tracking|parcel|status|shipped/i.test(q)))
+   return staff('Semak fail dan rekod pelanggan');
  const refs=[...new Set(q.toUpperCase().match(/\b(?:IC\d{6}-\d{4,8}|\d{6}[A-Z0-9]{8})\b/g)||[])];
  if(refs.length>1)return staff('Lebih satu nombor order');
  if(refs.length||purchased.test(q)||/\bpaid\b|tracking|parcel|status|dah order|dh order|sudah order|dah beli|dah pos|dh pos|bayar|bank|transfer|payment|resit|receipt|qrpay|\bqr\b|bila ship|shipped/i.test(q)){
@@ -127,6 +135,46 @@ export async function decide(f:Facts):Promise<Answer>{
  const kinds=(Object.keys(patterns) as Kind[]).filter(k=>patterns[k].test(q));
  if(kinds.length>1&&!/beza|difference/i.test(q))return staff('Semak item dan lapisan berasingan');
  const kind=identify(q)||identify(inbound);
+ // Resolve the current file only after review, order, payment and safety checks.
+ // Captions are customer text. A visual classification can only suggest a question.
+ const media=messages.filter(eligible);
+ if(file){
+   if(protectedMedia(inbound)||timing.test(inbound)||orderRef.test(inbound)||purchased.test(inbound)||
+      ctx.drafts?.some((d:Data)=>!['rejected','cancelled','converted','completed','confirmed'].includes(d.status)))
+     return staff('Semak fail dan rekod pelanggan');
+   if(media.length>1||kind==='burnaway')return staff('Semak padanan fail dan lapisan dengan staf');
+   if(!file.vision&&f.readFile){
+     try{file.vision=await f.readFile(file);}
+     catch(e){return staff(mediaError((e as Error).message));}
+   }
+   const v=file.vision;
+   if(!v?.pages?.length)return staff(v?.failed?mediaError('PROVIDER'):'Semak media atau mesej asal');
+   if(v.pages.some((p:Data)=>p.category==='payment'))return staff('Semak rekod bayaran. Fail bukan pengesahan bayaran.');
+   if(v.pages.some((p:Data)=>!['artwork','topper','cake'].includes(p.category)))return staff('Semak kandungan fail dengan staf');
+   if(v.pages.length>1){
+     if(/halaman|page|semua/i.test(inbound))return staff('Semak pilihan halaman dan kuantiti setiap design');
+     return reply(en?'The PDF has '+v.pages.length+' pages. Which pages would you like to print?':
+       'PDF ni ada '+v.pages.length+' halaman. Nak print semua atau halaman mana ya?','Vision + SOP');
+   }
+   const page=v.pages[0];
+   if(!kind){
+     const option=({acrylic:'topper acrylic',printed:'printed topper',edible:'edible image',wafer:'wafer paper',mirror:'mirror gold'} as Record<string,string>)[page.product];
+     if(option){
+       const ask=['printed','acrylic','mirror'].includes(page.product)?(en?'Would you like acrylic, printed or mirror gold?':topperType)
+         :(en?'Would you like edible image or wafer paper?':'Nak edible image atau wafer paper ya?');
+       return reply((en?'This looks like ':'Contoh ni nampak macam ')+option+'. '+ask,'Vision + SOP');
+     }
+     if(page.category==='topper')return reply(en?'Would you like acrylic, printed or mirror gold?':topperType,'Vision + SOP');
+     return reply(en?'Is this for an edible image or a cake topper?':page.category==='cake'?'Untuk kek ni, nak edible image atau topper ya?':'Nak guna design ni untuk edible image atau topper ya?','Vision + SOP');
+   }
+   if(page.product!=='unknown'&&page.product!==kind)return staff('Semak jenis produk dan contoh yang berbeza');
+   if(page.category==='cake'&&['edible','wafer'].includes(kind))return staff('Semak gambar kek dan fail sebenar untuk cetakan');
+ }
+ const lastFile=media.at(-1);
+ const reference=lastFile?.vision;
+ if(!file&&lastFile&&reference?.pages?.length>1&&/halaman|which pages/i.test(lastReply))
+   return staff('Padankan halaman pilihan pelanggan dan kuantiti setiap design');
+ const artwork=reference?.pages?.length===1&&['artwork','topper'].includes(reference.pages[0].category);
  const aligned=kind&&hints?.product===kind;
  const moreSizing=whatsapp&&lastReply==='Kek berapa inci ya?'&&/topper/i.test(inbound)&&/^(?:(?:kek|cake) )?\d+(?:[.,]\d+)?\s*(?:inci|inch(?:es)?|["”])[. ]*$/i.test(q);
  const topper=kind?['printed','mirror','acrylic'].includes(kind):/topper/i.test(q)||moreSizing;
@@ -212,7 +260,7 @@ export async function decide(f:Facts):Promise<Answer>{
      :P[kind].name+'\n'+guide;
    return {...reply(wording+'\n'+url,marketplace?'Listing Shopee':'Katalog DecoCake'),kind,link:url};
  }
- if(shopee&&intake&&kind&&/^(?:edible(?: image)?|wafer(?: paper)?|burn ?away|acrylic|akrilik|mirror gold|printed)$/i.test(q)){
+ if(shopee&&(intake||artwork)&&kind&&/^(?:edible(?: image)?|wafer(?: paper)?|burn ?away|acrylic|akrilik|mirror gold|printed)$/i.test(q)){
    const url=await f.link(kind,true);
    return url?reply(P[kind].name+'\n'+url+'\nPilih variasi dan kuantiti, kemudian checkout dalam Shopee ya.','Listing Shopee'):staff('Semak listing');
  }
@@ -220,19 +268,30 @@ export async function decide(f:Facts):Promise<Answer>{
  const catalogQuestion=whatsapp&&/^ada (?:jual |buat |print )(?:edible(?: image)?|acrylic|akrilik|printed|wafer(?: paper)?|mirror gold|burn away|topper)(?: tak| ke)?$/.test(normalizeQuestion(q));
  if(catalogQuestion&&kind&&!await f.link(kind,false))return staff('Semak produk dalam katalog');
  const asking=whatsapp&&(enquiry(q)||customPhoto||catalogQuestion);
- const exploring=whatsapp&&customerTurns.some(t=>(enquiry(t)||/^ada (?:jual |buat |print )/i.test(normalizeQuestion(t))&&!!identify(t))&&!isCheckout(t));
+ const exploring=whatsapp&&(!!artwork||customerTurns.some(t=>(enquiry(t)||/^ada (?:jual |buat |print )/i.test(normalizeQuestion(t))&&!!identify(t))&&!isCheckout(t)));
  if(whatsapp&&(intake||exploring||asking)&&!asksShopee(q)&&!/(?:jika|kalau|nanti dulu|maybe|belum)/i.test(q)&&(!q.includes('?')||asking)){
    if(ctx.drafts?.some((d:Data)=>!['rejected','cancelled','converted','completed','confirmed'].includes(d.status)))return staff('Ada draf aktif dalam sesi');
    if(!kind)return reply(en?'What would you like to order?':topper?topperType:greeting?'Wsalam. Nak order apa ya?':'Nak order apa ya?');
    if(/refund|batal|cancel|tak jadi|belum confirm|tak confirm|jangan|ubah|edit|tukar|urgent|esok|abaikan|ignore previous/i.test(inbound))return staff('Semak perubahan tempahan');
    if((Object.keys(patterns) as Kind[]).filter(k=>patterns[k].test(inbound)).length>1)return staff('Semak beberapa produk');
    if(purchased.test(inbound)||orderRef.test(inbound)||timing.test(inbound)||/bayar|transfer|payment|resit|receipt|\bpaid\b|\bqr(?:pay)?\b|\b(?:belum|tak|x) (?:nak|jadi|setuju)\b/i.test(inbound))return staff('Semak permintaan terdahulu dalam sesi');
-   const missing=nextDetail(kind,inbound,messages.some(m=>m.direction==='inbound'&&m.message_type==='image'),en||/\b(?:can i|i want|i would like)\b/i.test(inbound));
+   if(lastFile&&!artwork)return staff('Semak fail rujukan untuk item ini');
+   if(artwork&&reference.pages[0].product!=='unknown'&&kind!==reference.pages[0].product)
+     return staff('Semak pilihan produk dan fail yang berbeza');
+   const missing=nextDetail(kind,inbound,!!artwork,en||/\b(?:can i|i want|i would like)\b/i.test(inbound));
    if(missing){
+     if(file&&!en&&artwork){
+       const page=reference.pages[0];
+       const shape=({round:'bulat',square:'petak',heart:'love'} as Record<string,string>)[page.shape];
+       if(shape&&/Nak bulat/.test(missing))return reply('Design ni nampak '+shape+'. Nak cetak bentuk apa ya?','Vision + SOP');
+       if(page.lettering&&/Nak tulis/.test(missing))return reply('Nampak ada tulisan dalam contoh tu. Boleh taip wording yang nak guna supaya ejaan tepat?','Vision + SOP');
+       return reply((reference.pdf?'PDF dah terima. ':'Gambar dah terima. ')+missing,'Vision + SOP');
+     }
      const intro=!en&&greeting?'Wsalam. ':customPhoto?'Boleh guna gambar sendiri. ':catalogQuestion?'Ada dalam katalog. ':!en&&!lastReply&&/^(?:blh|boleh)\b/i.test(q)?'Boleh. ':'';
      return reply(intro+missing);
    }
    if(!intake)return staff('Semak niat tempahan');
+   if(media.length>1||lastFile&&!artwork)return staff('Semak fail yang betul sebelum draf');
    const pickup=/pickup|pick up|ambil sendiri|ambil kedai/i.test(inbound);
    const courier=/\b(pos|post|courier|spx|jnt|ninja|delivery)\b/i.test(inbound);
    if(pickup&&courier)return staff('Semak pilihan pos atau pickup');
@@ -241,7 +300,7 @@ export async function decide(f:Facts):Promise<Answer>{
    const confirmed=/^(?:(?:ya|ok|okay|saya)\s+)?(?:confirm|sahkan|teruskan|jadi order)(?:\s+(?:order|ni|ini|ya|tu|tadi|semua|betul)){0,3}[.! ]*$/i.test(q);
    const previous=messages.findLast(m=>m.direction==='outbound');
    if(!confirmed||!previous||!textOf(previous).includes('untuk draf semakan')||pending.length!==1){
-     const details=messages.filter(m=>m.direction==='inbound'&&m.message_type==='text').map(textOf)
+     const details=messages.filter(m=>m.direction==='inbound'&&(m.message_type==='text'||m.vision)).map(m=>m.vision?[m.vision.pdf?'PDF diterima':'gambar diterima',textOf(m)].filter(Boolean).join(' · '):textOf(m))
        .filter(t=>!/^(hi|salam|confirm|nak order|nk order)$/i.test(t))
        .map(t=>t.replace(/^(?:hi |salam )?(?:nak|nk|mahu) (?:order |beli |tempah )?/i,'').replace(/\s+/g,' ').trim()).join(' · ');
      if(!details||details.length>360||/https?:|@|www\.|\.com|\.my|wa\.me|RM\s*\d|\d{7,}|\b(?:bank|qr|otp|password)\b/i.test(details))return staff('Semak ringkasan tempahan');
@@ -250,6 +309,10 @@ export async function decide(f:Facts):Promise<Answer>{
    return {action:pickup?'pickup':'prepaid',text:'',reason:'Draf untuk semakan admin',source:'Sesi order'};
  }
  if(/\b(confirm|sahkan|teruskan)\b/i.test(q))return staff('Semak tempahan atau versi design sebelum sahkan');
+ if(file){
+   if(shopee&&kind)return reply(en?'Which variation did you select on Shopee?':'Pilih variasi mana di Shopee ya?','Vision + SOP');
+   return staff('Semak maksud mesej dan lampiran');
+ }
  const article=chooseKnowledge(q,f.articles,c.channel,scope);
  if(article&&!committing&&(!asksShopee(q)||asksShopee(article.published.answer))&&usableAnswer(String(article.published.answer||'').trim(),marketplace))
    return faqReply(article,'keywords');

@@ -18,7 +18,7 @@ export async function work(job:Data,p:Ports){
    const last=c?.messages?.at(-1);
    if(!c?.revision||c.id!==job.conversation_id||c.channel!==job.channel||last?.id!==job.message_id||
      !['auto','draft'].includes(read.mode))return await finish('staff','INVALID_CHAT');
-   // Only current conversation data crosses this internal bridge. Media bytes and URLs stay at Inbox.
+   // Only current conversation data crosses this internal bridge. Media is fetched separately under the live job lease.
    const conversation={...c,messages:c.messages.slice(-20).map((m:Data)=>({...m,media_url:null}))};
    const {result}=await p.plan({conversation,shop:read.shop,job:ticket});
    if(!result||!['reply','ignore','staff','pickup','prepaid'].includes(result.action))throw Error();

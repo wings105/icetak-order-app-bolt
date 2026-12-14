@@ -2,40 +2,62 @@ import {useEffect,useRef,useState} from 'react';
 import {supabase} from '../lib/supabase';
 import './CustomerConversationTest.css';
 
-type Input={role:'customer'|'staff';text:string};
+type Input={role:'customer'|'staff';text:string;ref?:string};
 type Result={action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
 type Entry={role:'customer'|'staff'|'assistant'|'notice';text:string;index:number;result?:Result};
 type Session={transcript:Entry[];waitingForStaff:boolean;complete:boolean;remaining:number;policy:string};
-export default function CustomerConversationTest(){
+function encode(file:File){
+ return new Promise<string>((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onerror=()=>reject(Error('Fail tak dapat dibuka.'));
+   reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+   reader.readAsDataURL(file);
+ });
+}
+type Props={canUpload?:boolean;available?:boolean;onRead?:()=>void};
+export default function CustomerConversationTest({canUpload,available,onRead}:Props){
+ const [file,setFile]=useState<File>(),[notice,setNotice]=useState('');
+ const picker=useRef<HTMLInputElement>(null);
+ const remove=()=>{if(picker.current)picker.current.value='';setFile(undefined);};
  const [channel,setChannel]=useState('whatsapp'),[turns,setTurns]=useState<Input[]>([]);
  const [session,setSession]=useState<Session>(),[text,setText]=useState(''),[role,setRole]=useState<Input['role']>('customer');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const lock=useRef(false),log=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null);
  useEffect(()=>{log.current?.scrollTo({top:log.current.scrollHeight});},[session]);
  const reset=(next=channel)=>{
-   if(turns.length&&!window.confirm('Mulakan conversation baharu? Perbualan ujian ini akan dikosongkan.'))return;
-   setChannel(next);setTurns([]);setSession(undefined);setText('');setRole('customer');setError('');
+   if((file||turns.length)&&!window.confirm('Mulakan conversation baharu? Perbualan ujian ini akan dikosongkan.'))return;
+   remove();setNotice('');setChannel(next);setTurns([]);setSession(undefined);setText('');setRole('customer');setError('');
  };
- const send=async()=>{
-   if(lock.current||!text.trim()||session?.complete||session?.remaining===0)return;
+ const send=async(paid=false)=>{
+   if(lock.current||(!text.trim()&&!file)||(file&&(!paid||!canUpload||!available||role!=='customer'||session?.waitingForStaff))||session?.complete||session?.remaining===0)return;
    lock.current=true;setBusy(true);setError('');
-   const next=[...turns,{role,text:text.trim()}];
+   const turn:Input={role,text:text.trim()};
+   setNotice('');
    try{
+     if(file){
+       const result=await supabase.functions.invoke('customer-agent',{body:{action:'analyse_media',payload:{
+         confirm_cost:true,caption:turn.text,data:await encode(file),mime:file.type}}});
+       if(result.error||!result.data?.ok||!result.data.ref)throw Error(result.data?.error||'Bacaan gagal. Semak had dan akses OpenAI.');
+       turn.ref=result.data.ref;
+       setNotice(result.data.cached?'Bacaan terdahulu digunakan. Tiada panggilan baharu.':'Bacaan Vision direkod. Semak fail asal untuk ejaan dan ukuran.');
+       onRead?.();
+     }
+     const next=[...turns,turn];
      const {data,error:problem}=await supabase.functions.invoke('customer-agent',{body:{action:'conversation',payload:{channel,turns:next}}});
      if(problem||!data?.ok)throw Error(data?.error||'Ujian gagal. Mesej belum dimasukkan. Cuba lagi.');
-     setSession(data.session);setTurns(next);setText('');setRole('customer');
+     remove();setSession(data.session);setTurns(next);setText('');setRole('customer');
    }catch(e){setError((e as Error).message);}
    finally{lock.current=false;setBusy(false);window.setTimeout(()=>input.current?.focus(),0);}
  };
  const done=session?.complete||session?.remaining===0;
  return <section className="ca-conversation">
    <div className="ca-row"><h3>Uji conversation penuh</h3><span className="ca-pill">Simulasi</span></div>
-   <p>Jadi customer dan sambung chat sampai confirmation. Guna SOP, FAQ dan katalog semasa. Tiada panggilan GPT, mesej dihantar, bayaran atau order sebenar.</p>
+   <p>Jadi customer dan sambung chat sampai confirmation. Guna SOP, FAQ dan katalog semasa. Teks tanpa GPT. Tiada mesej kepada pelanggan atau order sebenar.</p>
    <div className="ca-row">
      <label>Saluran ujian<select value={channel} disabled={busy} onChange={e=>reset(e.target.value)}>
        <option value="whatsapp">WhatsApp</option><option value="shopee">Shopee</option>
      </select></label>
-     <button disabled={busy||!turns.length} onClick={()=>reset()}>Conversation baharu</button>
+     <button disabled={busy||(!turns.length&&!file)} onClick={()=>reset()}>Conversation baharu</button>
    </div>
    {!turns.length&&<div className="ca-row ca-examples"><span>Cuba mula dengan</span>
      {['Nak order edible','Nak order acrylic','Nak order printed topper'].map(q=><button key={q} disabled={busy} onClick={()=>{setText(q);input.current?.focus();}}>{q}</button>)}
@@ -63,11 +85,28 @@ export default function CustomerConversationTest(){
      </select></label>
      <label>Mesej ujian<textarea ref={input} rows={3} maxLength={800} disabled={busy} value={text}
        placeholder="Contoh — nak edible 5 inci bulat"
-       onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send();}}}/></label>
-     <div className="ca-row"><button className="ca-main" disabled={busy||!text.trim()} type="submit">{busy?'Menyemak…':'Hantar mesej ujian'}</button>
-       <small>{session?session.remaining:20} mesej berbaki · Enter untuk hantar, Shift+Enter untuk baris baharu</small></div>
+       onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(!file&&e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send();}}}/></label>
+     {canUpload&&role==='customer'&&!session?.waitingForStaff&&<div className="ca-vision">
+       <label>Fail ujian · JPG, PNG atau PDF sehingga 3 halaman · 2 MB
+         <input type="file" ref={picker} accept="image/jpeg,image/png,application/pdf" disabled={busy||!available}
+           onChange={e=>{
+             const f=e.target.files?.[0];setNotice('');setError('');
+             if(f&&(f.size>2*1024*1024||!f.size||!['image/jpeg','image/png','application/pdf'].includes(f.type))){
+               remove();setError('Pilih JPG, PNG atau PDF yang sah sehingga 2 MB.');return;
+             }
+             setFile(f);
+           }}/>
+       </label>
+       {!available?<p>Bacaan fail dimatikan. Semak had dan OpenAI Control.</p>:
+        <small>Guna fail contoh tanpa data peribadi. Hanya butang Vision menghantar fail kepada OpenAI, walaupun Auto OFF. Ujian boleh dicaj.</small>}
+       {file&&<button type="button" disabled={busy} onClick={remove}>Buang fail</button>}
+     </div>}
+     <div className="ca-row">{file?<button className="ca-main" disabled={busy||!available} type="button" onClick={()=>void send(true)}>{busy?'Menyemak…':'Hantar ujian & baca dengan Vision (bercaj)'}</button>:
+       <button className="ca-main" disabled={busy||!text.trim()} type="submit">{busy?'Menyemak…':'Hantar mesej ujian'}</button>}
+       <small>{session?session.remaining:20} mesej berbaki{!file&&' · Enter untuk hantar, Shift+Enter untuk baris baharu'}</small></div>
    </form>}
+   {notice&&<p role="status">{notice}</p>}
    {error&&<p role="alert">{error}</p>}
-   <small>Sesi ini disimpan dalam halaman ini sahaja. Muat semula atau keluar halaman akan mengosongkannya. Ujian teks sahaja, fail gambar dan audio belum disokong.</small>
+   <small>Muat semula untuk kosongkan chat ujian. Ringkasan fail boleh diguna semula oleh akaun sama selama 24 jam. Audio perlu staf.</small>
  </section>;
 }

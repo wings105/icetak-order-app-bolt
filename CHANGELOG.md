@@ -1,3 +1,7 @@
+# 2026-12-14 — Image and PDF support for Admin Pelanggan
+
+- [VERIFIED] Admin Pelanggan adds opt-in image and PDF classification with per-chat reuse, budget limits, staff handoff and a paid file action in the conversation simulator. Controlled React tests and production backend probes with synthetic artwork verified file analysis, duplicate reuse, PDF page selection, Shopee checkout and simulated WhatsApp intake. Signed-in staff acceptance and real customer delivery remain untested. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-13 — Full conversation testing in Admin Pelanggan
 
 - [VERIFIED] Admin Pelanggan adds a conversation simulator with customer and staff turns, channel reset, per-answer sources and a simulated order-draft endpoint. Current SOP, FAQ and catalogue drive the conversation. Rendered React interactions, protected staff handoff, retry/reset, completed intake and input bounds passed in CI. Production backend probes confirmed quote and intake context and no real order or send. Hosted signed-in staff acceptance remains untested. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

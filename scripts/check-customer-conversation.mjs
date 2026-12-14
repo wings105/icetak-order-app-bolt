@@ -33,12 +33,21 @@ globalThis.window=dom.window;globalThis.document=dom.window.document;
 Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});
 globalThis.HTMLElement=dom.window.HTMLElement;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 dom.window.HTMLElement.prototype.scrollTo=function(){};
-let confirm=true,fail=false,calls=0;
+let confirm=true,fail=false,calls=0,paid=0;
+globalThis.FileReader=dom.window.FileReader;
+const ref='11111111-1111-4111-8111-111111111111';
+const fixture={[ref]:{pages:[{category:'artwork',product:'unknown',lettering:false,shape:'round'}],pdf:false}};
 dom.window.confirm=()=>confirm;
 globalThis.__SIM_TEST__=async({body})=>{
+ if(body.action==='analyse_media'){
+   assert.equal(body.payload.confirm_cost,true);assert.equal(body.payload.mime,'image/png');
+   assert.equal(body.payload.data,btoa('fixture'));paid++;
+   return {data:{ok:true,ref,cached:false}};
+ }
+ assert.ok(!JSON.stringify(body).includes(btoa('fixture')));
  calls++;assert.equal(body.action,'conversation');assert.equal(body.payload.channel,'whatsapp');
  if(fail)return {data:null,error:new Error('network')};
- return {data:{ok:true,session:await simulateConversation(body.payload,[],read)}};
+ return {data:{ok:true,session:await simulateConversation(body.payload,[],read,fixture)}};
 };
 const {build}=await import('esbuild');
 const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
@@ -75,6 +84,22 @@ try{
  await act(async()=>{const role=[...document.querySelectorAll('select')].at(-1);role.value='staff';role.dispatchEvent(new window.Event('change',{bubbles:true}));});
  await enter('Kita semak slot dulu ya.');assert.ok(document.querySelector('.ca-bubble-staff'));
  await act(async()=>find('Conversation baharu').click());
+ assert.equal(document.querySelector('input[type=file]'),null);
+ await act(async()=>root.render(React.createElement(Component,{canUpload:true,available:true})));
+ const chooser=document.querySelector('input[type=file]');
+ const selectFile=async(type)=>act(async()=>{
+   Object.defineProperty(chooser,'files',{value:[new window.File(['fixture'],'test.png',{type})],configurable:true});
+   chooser.dispatchEvent(new window.Event('change',{bubbles:true}));
+ });
+ await selectFile('text/plain');assert.ok(document.querySelector('[role=alert]'));
+ await selectFile('image/png');await enter('nak order edible 5 inci bulat');
+ assert.equal(paid,0);
+ await act(async()=>{find('Hantar ujian & baca dengan Vision (bercaj)').click();await new Promise(r=>setTimeout(r,60));});
+ assert.equal(paid,1);assert.match(document.querySelector('[role=log]').textContent,/keping/);
+ await enter('1 pc');assert.equal(paid,1);assert.match(document.querySelector('[role=log]').textContent,/guna bila/);
+ await act(async()=>find('Conversation baharu').click());
+ assert.equal(document.querySelectorAll('.ca-bubble').length,0);
+ console.log('PASS permitted file picker, invalid type, explicit billing action, reference-only replay and follow-up.');
  await act(async()=>{const channel=document.querySelector('select');channel.value='shopee';channel.dispatchEvent(new window.Event('change',{bubbles:true}));});
  assert.equal(document.querySelector('select').value,'shopee');assert.equal(document.querySelectorAll('.ca-bubble').length,0);
  await act(async()=>root.unmount());

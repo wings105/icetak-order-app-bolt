@@ -18,3 +18,10 @@
 @media(max-width:600px){.ca .ca-chatlog{height:360px;padding:9px}.ca .ca-bubble{max-width:94%}}
 
 .ca .ca-conversation textarea{width:100%;font-weight:400}
+
+.ca .ca-vision,.ca .ca-visual{background:#f1f8f6;border:1px solid #cce5df;border-radius:10px;padding:12px;margin:6px 0;min-width:0;overflow-wrap:anywhere}
+.ca .ca-vision input[type=file]{display:block;max-width:100%;margin:6px 0}
+.ca .ca-vision small{display:block;line-height:1.5}
+.ca .ca-vision button{margin-top:8px}
+.ca .ca-vision .ca-check{display:flex;align-items:flex-start;gap:8px}
+.ca .ca-vision .ca-check input[type=checkbox]{width:auto;margin-top:2px}

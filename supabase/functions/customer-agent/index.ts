@@ -1,3 +1,4 @@
+import {analyse,eligible,maxRequest,mediaError,protectedMedia,summary} from './media.ts';
 import { whatsappRules } from './dialogue.ts';
 import { canTeach, previewCorrection, publishedPath, revision, simulate, simulateConversation, validConversation } from './simulator.ts';
 import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
@@ -21,6 +22,35 @@ async function request(url:string,headers:Record<string,string>,data?:Data) {
  return res.json();
 }
 const db=(path:string,data?:Data)=>request(base+'/rest/v1/'+path,{apikey:key,authorization:'Bearer '+key},data);
+const qa='00000000-0000-4000-8000-000000000001';
+const mediaAPI=(token:string)=>({
+ model,
+ access:async()=>!!aiKey&&(await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'})).allowed===true,
+ countPages:async(bytes:Uint8Array)=>(await import('./pdf.ts')).countPages(bytes),
+ bridge:async(action:string,payload:Data)=>(await request(inbox,{'x-admin-window-token':token},{action,payload})).data,
+ provider:(body:Data)=>request('https://api.openai.com/v1/responses',{authorization:'Bearer '+aiKey},body)
+});
+async function uploadTest(payload:Data,token:string,tester:string){
+ if(payload?.confirm_cost!==true||typeof payload?.caption!=='string'||payload.caption.length>800||
+   protectedMedia(payload.caption)||typeof payload?.data!=='string')
+   return output({ok:false,error:'Guna fail ujian tanpa data sensitif dan sahkan caj Vision.'});
+ try{
+   const read=await analyse(mediaAPI(token),{tester},{data:payload.data,mime:payload.mime});
+   return output({ok:true,ref:read.ref,summary:summary(read.result),cached:!!read.cached});
+ }catch(e){return output({ok:false,error:mediaError((e as Error).message)});}
+}
+async function boundedBody(req:Request,limit:number){
+ if(Number(req.headers.get('content-length'))>limit||!req.body)return null;
+ const reader=req.body.getReader(),decoder=new TextDecoder();
+ let len=0,raw='';
+ while(true){
+   const {done,value}=await reader.read();
+   if(done)return raw+decoder.decode();
+   len+=value.length;
+   if(len>limit){await reader.cancel();return null;}
+   raw+=decoder.decode(value,{stream:true});
+ }
+}
 async function infer(messages:Data[],whatsapp:boolean){
  const transcript=messages.filter(m=>m.direction==='inbound').slice(-5).map(m=>
    String(m.text_content||'').replace(/(?:alamat|address|e-?mail|no tel|phone|nama penuh|akaun)\s*[:=-]?.*/gi,'[…]').replace(/\+?\d(?:[\s-]?\d){6,}/g,'[…]').replace(/https?:\/\/\S+|\S+@\S+|\d{7,}/gi,'[…]').slice(0,280));
@@ -70,14 +100,29 @@ async function plan(b:Data,token:string) {
  const ctx=contexts[c.id];
  if(!ctx)throw Error('NO_CONTEXT');
  const messages=history(c,ctx);
- const facts={conversation:c,messages,context:ctx,articles,activeReview:reviews.length>0,
+ const api=mediaAPI(token);
+ const files:Data[]=messages.filter(eligible);
+ for(const file of files)delete file.vision;
+ const previous=files.filter(file=>messages.indexOf(file)<messages.findLastIndex((m:Data)=>m.direction==='outbound'));
+ if(previous.length&&b.job?.lease){
+   const cached=await api.bridge('lookup',{conversation_id:c.id,ids:previous.map(m=>m.id)}).catch(()=>({}));
+   for(const m of previous)m.vision=cached?.[m.id];
+ }
+ let visual='';
+ const readFile=async(m:Data)=>{
+   if(!b.job?.id||!b.job?.lease)throw Error('DISABLED');
+   const read=await analyse(api,{id:b.job.id,lease:b.job.lease,conversation_id:c.id,revision:c.revision,message_id:m.id});
+   visual=summary(read.result)+(read.cached?' · cache':'');
+   return read.result;
+ };
+ const facts={readFile,conversation:c,messages,context:ctx,articles,activeReview:reviews.length>0,
    status:(ref:string)=>orderStatus(ref,c,ctx,String(b.shop||'')),
    link:(k:Kind,marketplace:boolean)=>productLink(k,marketplace,c.channel==='shopee'?String(b.shop||''):'188218638'),
    price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
      p_kind:k,p_process:'Pre-order',p_size:size,p_style:style,p_review:'No Review'}))};
  let result=await decide(facts);
- let engine='SOP';
- if(result.reason==='Semak soalan pelanggan'&&aiKey&&b.job?.id&&b.job?.lease){
+ let engine=visual?'Vision + SOP':'SOP';
+ if(!files.length&&result.reason==='Semak soalan pelanggan'&&aiKey&&b.job?.id&&b.job?.lease){
    try {
      const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
      if(access.allowed){
@@ -98,18 +143,22 @@ async function plan(b:Data,token:string) {
  }
  if(result.action==='reply'&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
    conversation_id:c.id,inbound_revision:c.inbound_revision,text:result.text,article_id:result.faq?.id??null,article_version:result.faq?.version??null}});
- return output({ok:true,result:{...result,engine,policy:revision}});
+ return output({ok:true,result:{...result,visual,engine,policy:revision}});
 }
 
-async function conversationTest(payload:Data) {
+async function conversationTest(payload:Data,token:string,tester:string) {
  if(!validConversation(payload))return output({ok:false,error:'Semak saluran dan mesej ujian. Had 20 mesej, 800 aksara setiap mesej.'},400);
+ const ids=payload.turns.flatMap(t=>t.ref?[t.ref]:[]);
+ if(ids.length&&!tester)return output({ok:false},403);
+ const refs=ids.length?await mediaAPI(token).bridge('lookup',{tester,ids}):{};
+ if(ids.some(id=>!refs[id]))return output({ok:false,error:'Bacaan fail dah luput. Mulakan conversation baharu.'});
  const articles=await db(publishedPath);
  try{
    const session=await simulateConversation(payload,articles,{
      link:(k:Kind,m:boolean)=>productLink(k,m,'188218638'),
      price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
        p_kind:k,p_size:size,p_style:style,p_process:'Pre-order',p_review:'No Review'}))
-   });
+   },refs);
    return output({ok:true,session});
  }catch(e){
    if(['INVALID_CONVERSATION','CONVERSATION_COMPLETE','STAFF_REPLY_NOT_EXPECTED'].includes((e as Error).message))
@@ -130,16 +179,18 @@ Deno.serve(async req=>{
    if(!token)throw Error('NO_BRIDGE');
    if(internal){
      if(token!==internal)return output({ok:false},401);
-     const raw=await req.text();
+     const raw=await boundedBody(req,maxRequest);
+     if(!raw)return output({ok:false},413);
      const body=JSON.parse(raw);
+     if(body.action==='analyse_media')return await uploadTest(body.payload,token,qa);
      if(body.action==='conversation'){
-       if(raw.length>18000)return output({ok:false},413);
-       return await conversationTest(body.payload);
+       if(raw.length>24000)return output({ok:false},413);
+       return await conversationTest(body.payload,token,qa);
      }
      if(body.action==='health'){
        const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
        const data=await request(inbox,{'x-admin-window-token':token},{action:'snapshot',payload:{state:'health'}});
-       return output({ok:true,gpt_configured:!!aiKey&&access.allowed===true,model,enabled:data.data?.settings?.enabled,channels:[data.data?.settings?.shopee,data.data?.settings?.whatsapp]});
+       return output({ok:true,gpt_configured:!!aiKey&&access.allowed===true,model,vision_enabled:data.data?.settings?.vision_enabled,enabled:data.data?.settings?.enabled,channels:[data.data?.settings?.shopee,data.data?.settings?.whatsapp]});
      }
      return await plan(body,token);
    }
@@ -152,12 +203,14 @@ Deno.serve(async req=>{
    const manage=admin.role==='owner'||permissions.includes('manage_admins');
    const takeover=manage||permissions.includes('manage_customers');
    if(!takeover&&!permissions.includes('view_customers'))return output({ok:false},403);
-   const raw=await req.text();
-   if(raw.length>18000)return output({ok:false},413);
+   const raw=await boundedBody(req,takeover?maxRequest:72000);
+   if(!raw)return output({ok:false},413);
    const {action,payload={}}=JSON.parse(raw);
+   if(action==='analyse_media')return takeover?await uploadTest(payload,token,user.id):output({ok:false},403);
+   if(raw.length>24000)return output({ok:false},413);
    if(!['snapshot','save','pause','test','preview','conversation'].includes(action))return output({ok:false},400);
    if((['save','preview'].includes(action)&&!manage)||(action==='pause'&&!takeover))return output({ok:false},403);
-   if(action==='conversation')return await conversationTest(payload);
+   if(action==='conversation')return await conversationTest(payload,token,takeover?user.id:'');
    if(action==='test'||action==='preview'){
      const message=String(payload.message||'').trim();
      const channel=payload.channel;

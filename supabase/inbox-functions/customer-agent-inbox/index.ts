@@ -1,3 +1,4 @@
+import {retrieve} from './media.ts';
 import {work} from './worker.ts';
 type Data=Record<string,any>;
 const base=Deno.env.get('SUPABASE_URL')!;
@@ -21,7 +22,20 @@ Deno.serve(async req=>{
    if(token!==settings.admin_window_bridge_token)return out({ok:false},401);
    const {action,payload={},actor}=await req.json();
    const rpc=(op:string,data:Data)=>db('rpc/icetak_customer_agent',{p_action:op,p_data:data,p_actor:actor||'worker'});
-   if(['snapshot','save','pause','budget'].includes(action))return out({ok:true,data:await rpc(action,payload)});
+   const vision=(op:string,data:Data)=>db('rpc/icetak_agent_media',{p_action:op,p_data:data,p_actor:actor||'worker'});
+   if(['snapshot','save','budget','lookup','begin','complete'].includes(action))return out({ok:true,data:await vision(action,payload)});
+   if(action==='pause')return out({ok:true,data:await rpc(action,payload)});
+   if(action==='media'){
+     const cfg=await vision('settings',{});
+     if(!cfg?.vision_enabled||!cfg.enabled||!cfg.vision_limit||!cfg.daily_limit)return out({ok:true,data:{error:'DISABLED'}});
+     const read=await rpc('read',payload);
+     if(read.error||read.conversation?.id!==payload.conversation_id)return out({ok:false},403);
+     if(read.conversation.channel==='whatsapp'){
+       const allow=await call(order+'automation-order-policy',{'x-automation-token':settings.qrpay_ai_worker_token},{conversation_id:read.conversation.id});
+       if(allow.ok!==true||allow.can_send!==true)return out({ok:true,data:{error:'POLICY'}});
+     }
+     return out({ok:true,data:await retrieve(payload,read,cfg,db,base,key)});
+   }
    if(action!=='process')return out({ok:false},400);
    const t=settings.qrpay_ai_worker_token;
    if(!t)throw Error('WORKER_UNAVAILABLE');
