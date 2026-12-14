@@ -1,6 +1,10 @@
 // Pure payload projection. Never mutate queue/component state here.
 export const RM_FIELD_ID = '913a7d6e-d1ef-406d-8f0a-bcdce055077e';
 export const JOB_FIELD_ID = '83c94d47-6886-4c89-a55f-301f958b9879';
+export const NOTICE_FIELD_ID = 'a8d00473-0010-4310-a0f0-aea2cf1a2f67';
+export const REVIEW_WA_OPTION_ID = 'cd6069a0-c698-4f3c-b441-9fe9a74bab27';
+export const REVIEW_REQUIRED_FIELD_ID = '1c84a9f1-64fd-4d6d-b2fb-b4677c151015';
+const URGENT_NOTICE_ID = '5dbdaf3f-c1f8-4ab2-b582-4f603ed00e98';
 
 const text = (value: unknown) => value == null ? '' : String(value).trim();
 const cents = (value: number) => Math.round((value + Number.EPSILON) * 100);
@@ -43,7 +47,7 @@ function jobFor(component: any, item: any) {
   return [];
 }
 
-export function taskFields(component: any, all: any[], manifest: any) {
+export function taskFields(component: any, all: any[], manifest: any, urgentNotice = false) {
   const item = component.order_items || {};
   const jobs = jobFor(component, item);
   const jobOptions = jobs.map(job => job.id);
@@ -84,7 +88,15 @@ export function taskFields(component: any, all: any[], manifest: any) {
   // first persisted component; the other task is included, never charged twice.
   const isPricePrimary = primary.id === component.id;
   const taskAmount = priceReady ? (isPricePrimary ? itemTotal : 0) : null;
-  const customFields: { id: string; value: number | string | string[] }[] = [];
+  // Review-WA selects the route; only an actual review status starts a send.
+  // Keep the checkbox independent and preserve the urgent label in the same field.
+  const customFields: { id: string; value: number | string | string[] | boolean }[] = [{
+    id: NOTICE_FIELD_ID,
+    value: urgentNotice ? [REVIEW_WA_OPTION_ID, URGENT_NOTICE_ID] : [REVIEW_WA_OPTION_ID],
+  }];
+  if ((component.review_required ?? item.review_required) === true) {
+    customFields.push({ id: REVIEW_REQUIRED_FIELD_ID, value: true });
+  }
   if (priceReady) customFields.push({ id: RM_FIELD_ID, value: taskAmount! });
   if (setRequired && setField && setOption) {
     customFields.push({ id: setField, value: [setOption] });
