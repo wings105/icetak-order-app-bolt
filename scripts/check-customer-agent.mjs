@@ -621,3 +621,75 @@ test('manager save replays the target, persists once and reads the saved revisio
    assert.ok(!JSON.stringify(writes[0]).includes(sampleTurn.text));
  }finally{globalThis.Deno=originalDeno;globalThis.fetch=originalFetch;}
 });
+
+import {gallery,mockup,acrylicSamples} from '../supabase/functions/customer-agent/samples.ts';
+const acrylicChat=[sampleTurn.text,'acrylic topper kak','ada contoh ke'];
+const ownerCopy='sini ada sample design acrylic\nshop.decocake.my/galeri-initial/\n\nanggaran sz topper pada kek blh cuba sini\nshop.decocake.my/mockup/';
+const canonicalCopy=ownerCopy.replaceAll('shop.decocake.my','https://shop.decocake.my');
+test('a request for examples interrupts size collection and preserves the next step and quote',async()=>{
+ for(const query of ['ada contoh ke','ada contoh tak?', 'blh tgk cth kak?', 'boleh tengok contoh design?', 'nak tengok design contoh','ada sample?', 'can I see examples?']){
+   const turns=await conversation(...acrylicChat.slice(0,2),query,'A6');
+   assert.match(turns[1].text,/saiz mana/);
+   assert.ok(turns[2].text.includes(gallery)&&turns[2].text.includes(mockup),query);
+   assert.doesNotMatch(turns[2].text,/A7/);
+   assert.match(turns[3].text,/tulis/);
+ }
+ assert.equal((await conversation('acrylic topper kak','ada contoh ke'))[1].text,acrylicSamples);
+ assert.equal((await conversation('ada contoh ke','acrylic'))[1].text,acrylicSamples);
+ assert.equal((await sim('ada contoh acrylic tak?')).text,acrylicSamples);
+ assert.equal((await conversation(...acrylicChat,'ada contoh lain?'))[3].source,'Panduan galeri');
+ assert.equal((await conversation('nak order acrylic','saya kurang pasti'))[1].action,'staff');
+ assert.match((await conversation('harga acrylic','ada contoh ke','A6'))[2].text,/A6 Standard.*RM20/);
+ const summary=(await conversation(...acrylicChat,'A6','nama Ali','1 pc','20/12','pos')).at(-1);
+ assert.match(summary.text,/CONFIRM/);assert.doesNotMatch(summary.text,/ada contoh|galeri|mockup/);
+});
+test('example requests retain verified cart only and never authorise an order, override staff or redirect Shopee',async()=>{
+ for(const profile of ['trusted','regular','prepaid']){
+   const replay=await scenarioRun([...acrylicChat.slice(0,2),'ada contoh ke?','A6'],profile);
+   const a=replay.transcript.filter(t=>t.role==='assistant').map(t=>t.result);
+   assert.equal(a[2].text,acrylicSamples);assert.deepEqual(a[2].cart,a[1].cart);
+   assert.equal(a[2].buttons,undefined);assert.equal(a[2].quote,undefined);
+   assert.equal(a[2].wording.kind,'prompt');assert.equal(a[3].cart.items[0].size,'A6 Standard');assert.match(a[3].text,/warna/);
+ }
+ assert.ok((await scenarioRun(['ada contoh acrylic ke'],'manual')).waitingForStaff);
+ const selected=await scenarioRun(['nak order topper','ada contoh?','acrylic','A6']);
+ assert.deepEqual(selected.transcript.at(-1).result.cart.items,[{k:'acrylic',size:'A6 Standard'}]);
+ assert.match(selected.transcript.at(-1).text,/warna/);
+ assert.ok((await scenarioRun([mockAcrylic,'ada contoh ke'])).waitingForStaff);
+ for(const question of ['ada contoh acrylic ke','ada contoh acrylic di shopee']){
+   const answer=await sim(question,[],'shopee');
+   assert.match(answer.text,/shopee\.com\.my\/product/);assert.doesNotMatch(answer.text,/decocake/);assert.equal(answer.wording,undefined);
+ }
+ assert.match((await sim('ada contoh acrylic di shopee')).text,/shopee\.com/);
+ for(const q of ['nak order edible','nak order printed','nak order mirror gold artpaper']){
+   assert.doesNotMatch((await conversation(q,'ada contoh ke'))[1].text,/galeri-initial|mockup/);
+ }
+ for(const q of ['saya ada contoh acrylic','nak hantar contoh acrylic','ada contoh acrylic dah bayar','nak contoh acrylic hari ni','cancel contoh acrylic','contoh acrylic nak staff','nak tengok design saya','harga acrylic A6']){
+   assert.doesNotMatch((await sim(q)).text,/galeri-initial|mockup/,q);
+ }
+ assert.equal((await ask('ada contoh acrylic?',{activeReview:true})).action,'staff');
+});
+test('owner can paste both exact store links into the WhatsApp sample reply without changing the shared size question',async()=>{
+ const input={channel:'whatsapp',turns:acrylicChat.map(text=>({role:'customer',text}))};
+ const session=await simulateConversation(input,[],links);
+ const size=session.transcript[3],example=session.transcript[5];
+ const edit=makeInput(example,ownerCopy);
+ const change=correction(session,edit,'whatsapp');
+ assert.equal(change.data.answer,canonicalCopy);
+ assert.ok(correction(session,makeInput(size,ownerCopy),'whatsapp').error);
+ assert.ok(correction(session,edit,'shopee').error);
+ for(const bad of [gallery+'?x=1',gallery+'../checkout',gallery+'#hash','http://shop.decocake.my/mockup/','shop.decocake.my/account/',
+   'evil.shop.decocake.my/mockup/','shop.decocake.my.evil.com/mockup/','http://bad.example','hack.xyz','//bad.example/',
+   'https://shop.decocake.my@bad.example/mockup/',mockup+'extra',mockup,'RM 15','bayar dulu','OTp','0123456789']){
+   assert.ok(correction(session,{...edit,answer:ownerCopy+'\n'+bad},'whatsapp').error,bad);
+ }
+ const words=[{...change.data,version:1,current:true}];
+ const after=await simulateConversation(input,[],{...links,words});
+ assert.equal(after.transcript[3].text,size.text);assert.equal(after.transcript[5].text,canonicalCopy);
+ assert.equal(after.transcript[5].result.wording.version,1);
+ assert.equal((await simulateAnswer('ada contoh acrylic?', 'whatsapp',[],{...links,words})).text,canonicalCopy);
+ const system={...sent(canonicalCopy),source:'external_webhook:icetak-automation'};
+ assert.equal(restorePrompts([system],words)[0].text_content,acrylicSamples);
+ assert.equal(correction(after,makeInput(after.transcript[5],acrylicSamples),'whatsapp').data.answer,acrylicSamples);
+ assert.equal(renderReply(example.result,'whatsapp',[{...words[0],answer:gallery+'?bad'}],[]).text,acrylicSamples);
+});

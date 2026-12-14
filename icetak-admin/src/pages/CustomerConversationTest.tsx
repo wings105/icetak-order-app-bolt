@@ -3,7 +3,7 @@ import {supabase} from '../lib/supabase';
 import './CustomerConversationTest.css';
 
 type Input={role:'customer'|'staff';text:string;ref?:string;choice?:string;sample?:boolean};
-type Wording={kind:'prompt'|'faq';original:string;answer:string;version:number;channels:string[];id?:string};
+type Wording={kind:'prompt'|'faq';original:string;answer:string;version:number;channels:string[];id?:string;sampleLinks?:string[]};
 type Edit={index:number;target:Wording;value:string};
 type Result={wording?:Wording;buttons?:boolean;action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
 type Entry={role:'customer'|'staff'|'assistant'|'notice';text:string;index:number;result?:Result};
@@ -92,7 +92,7 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
      {manage&&turns.length>0&&!edit&&<button type="button" disabled={busy} onClick={()=>void apply(true)}>Muat semula sesi</button>}
      <button disabled={busy||!!edit||(!turns.length&&!file)} onClick={()=>reset()}>Conversation baharu</button>
    </div>
-   {manage&&<small>Betulkan ayat pada balasan admin. Harga, pautan dan pengesahan order dikawal sistem.</small>}
+   {manage&&<small>Betulkan ayat pada balasan admin. Untuk contoh acrylic di WhatsApp, boleh masukkan pautan Galeri dan Mockup. Harga dan pengesahan order dikawal sistem.</small>}
    {channel==='whatsapp'&&<label>Profil ujian WhatsApp<select value={scenario} disabled={busy||!!turns.length} onChange={e=>setScenario(e.target.value)}>
     <option value="">SOP biasa</option><option value="trusted">Pickup dipercayai</option><option value="regular">Pelanggan biasa</option>
     <option value="prepaid">Prepaid sahaja</option><option value="manual">Staf sahaja</option>
@@ -118,7 +118,17 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
          {edit?.index===entry.index&&<div className="ca-word-editor">
            <label>Ayat balasan<textarea ref={editor} rows={3} maxLength={600} value={edit.value} disabled={busy}
              onChange={e=>{setEditError('');setEdit({...edit,value:e.target.value});}}/></label>
-           <small>{edit.target.kind==='faq'?'Kemas kini FAQ dan semua soalan sepadannya':'Guna untuk semua soalan dengan ayat panduan yang sama'} di {edit.target.channels.map(c=>c==='whatsapp'?'WhatsApp':'Shopee').join(' dan ')}. Berkuat kuasa bila disimpan. Tiada mesej dihantar.</small>
+           <small>{edit.target.sampleLinks?'Guna untuk permintaan contoh design acrylic sahaja':edit.target.kind==='faq'?'Kemas kini FAQ dan semua soalan sepadannya':'Guna untuk semua soalan dengan ayat panduan yang sama'} di {edit.target.channels.map(c=>c==='whatsapp'?'WhatsApp':'Shopee').join(' dan ')}. Berkuat kuasa bila disimpan. Tiada mesej dihantar.</small>
+           {edit.target.sampleLinks&&<>
+             <small>Boleh tampal link kedai dengan atau tanpa https:// atau tambah di bawah.</small>
+             <div className="ca-row">{edit.target.sampleLinks.map(url=>{
+               const value=[edit.value.trimEnd(),url].filter(Boolean).join('\n');
+               const present=edit.value.includes(url.replace(/^https:\/\//,'').replace(/\/$/,''));
+               return <button key={url} type="button" disabled={busy||present||value.length>600} onClick={()=>{
+                 setEditError('');setEdit({...edit,value});editor.current?.focus();
+               }}>{url.endsWith('/mockup/')?'Mockup kek':'Galeri acrylic'}{present?' ✓':' +'}</button>;
+             })}</div>
+           </>}
            {edit.target.kind==='faq'&&entry.text.trim()!==edit.target.answer.trim()&&<small>Pautan katalog kekal automatik.</small>}
            {editError&&<p role="alert">{editError}</p>}
            <div className="ca-row">

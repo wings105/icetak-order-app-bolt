@@ -91,8 +91,9 @@ try{
  const field=document.querySelector('.ca-word-editor textarea');
  assert.match(field.value,/Mirror Gold Artpaper/);
  const setReply=value=>act(async()=>{
-   Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(field,value);
-   field.dispatchEvent(new window.Event('input',{bubbles:true}));
+   const area=document.querySelector('.ca-word-editor textarea');
+   Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(area,value);
+   area.dispatchEvent(new window.Event('input',{bubbles:true}));
  });
  await setReply('Harga RM30');
  await click('Simpan & guna');
@@ -111,6 +112,25 @@ try{
  await click('Conversation baharu');
  console.log('PASS manager inline save, protected input, cancellation, new session and restore.');
  console.log('PASS rendered full material names and mirror gold clarification.');
+ await enter('Saya nak order cake topper personalized');await enter('acrylic topper kak');await enter('ada contoh ke');
+ const replies=()=>[...document.querySelectorAll('.ca-bubble-assistant')];
+ assert.equal(replies().filter(b=>b.textContent.includes('A7 mini')).length,1);
+ assert.match(replies()[2].textContent,/galeri-initial/);
+ await act(async()=>replies()[2].querySelector('button').click());
+ assert.match(document.querySelector('.ca-word-editor').textContent,/contoh design acrylic sahaja di WhatsApp/);
+ await setReply('Boleh tengok sini');
+ await click('Galeri acrylic +');await click('Mockup kek +');
+ assert.match(document.querySelector('.ca-word-editor textarea').value,/galeri-initial\/\nhttps:\/\/shop\.decocake\.my\/mockup\//);
+ await setReply('Link shop.decocake.my/mockup/?foo');await click('Simpan & guna');
+ assert.equal(writes,2);assert.match(document.querySelector('[role=alert]').textContent,/Galeri atau Mockup/);
+ await setReply('sini ada sample design acrylic\nshop.decocake.my/galeri-initial/\n\nanggaran sz topper pada kek blh cuba sini\nshop.decocake.my/mockup/');
+ await click('Simpan & guna');assert.equal(writes,3);assert.equal(paid,0);
+ assert.match(replies()[1].textContent,/A7 mini/);assert.doesNotMatch(replies()[1].textContent,/galeri/);
+ assert.match(replies()[2].textContent,/sini ada sample design acrylic\nhttps:\/\/shop.decocake.my\/galeri-initial\//);
+ assert.match(replies()[2].textContent,/https:\/\/shop.decocake.my\/mockup\//);
+ await enter('A6');assert.match(replies()[3].textContent,/tulis/);
+ await click('Conversation baharu');
+ console.log('PASS gallery request, official link buttons, blocked redirect, pasted bare links, scoped save and size continuation.');
  await enter('nk order edible');assert.match(document.querySelector('[role=log]').textContent,/Nak saiz berapa/);
  await enter('6 inci');assert.match(document.querySelector('[role=log]').textContent,/Nak bulat/);
  for(const text of sequence.slice(2))await enter(text);

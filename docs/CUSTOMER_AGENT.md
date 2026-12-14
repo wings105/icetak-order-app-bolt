@@ -1,6 +1,6 @@
 # Admin Pelanggan iCetak · Panduan AI dan staf
 
-Versi operasi 2026-12-14.1 • Disemak pada 14 Disember 2026 (MYT)
+Versi operasi 2026-12-14.5 • Disemak pada 14 Disember 2026 (MYT)
 
 [Admin Pelanggan](https://shop.decocake.my/?admin=v2&view=automation&automation_tab=customer) · [FAQ dalam AI Dashboard](https://shop.decocake.my/?admin=v2&view=ai-dashboard&ai_tab=knowledge) · [Draf order](https://shop.decocake.my/?admin=v2&view=draft-orders) · [OpenAI Control](https://shop.decocake.my/?admin=v2&view=openai)
 
@@ -22,6 +22,7 @@ Mulakan dengan soalan pelanggan. Kalau dia terus bagi produk dan ukuran, sambung
 | Ambil tempahan selepas cukup gambar dan ukuran | Tanya jumlah, kemudian tarikh guna dan pilihan pickup atau pos jika belum diberi. |
 | mirror gold | Nak Acrylic Mirror Gold atau Mirror Gold Artpaper ya? |
 | nk order topper | Nak topper acrylic, printed atau Mirror Gold Artpaper? |
+| ada contoh ke (selepas pilih acrylic di WhatsApp) | Beri [contoh design acrylic](https://shop.decocake.my/galeri-initial/) dan [anggaran saiz atas kek](https://shop.decocake.my/mockup/). Tunggu pilihan pelanggan. |
 | kek 6 inci, topper saiz apa sesuai? | Topper 5–5.5 inci biasanya ngam. Nak tulis apa ya? |
 | edible keliling kek 6 inci | Tinggi bahagian yang nak balut tu berapa inci ya? |
 | dh order shopee | Boleh copy Order ID sini? Kita check dulu ya. |
@@ -58,6 +59,12 @@ Jika kes memerlukan staf, panel menandakan **Status simulasi** dan menunjukkan c
 Selepas ringkasan dan CONFIRM yang layak, panel menunjukkan simulasi draf prepaid atau pickup tunai dan menamatkan sesi. Ia tidak mencipta order, menghantar mesej atau mengubah ClickUp. Ujian teks berjalan tanpa GPT. Status order sebenar dan bukti pembayaran tidak dibaca dalam simulator. Akses masih memerlukan akaun staf dengan kebenaran CRM.
 
 Sesi kekal dalam halaman sepanjang ujian. **Conversation baharu** dan pertukaran saluran meminta persetujuan untuk mengosongkan sesi. Keluar atau muat semula halaman juga mengosongkannya. Had satu sesi ialah 20 mesej customer atau staf, 800 aksara setiap mesej. Jangan masukkan data pelanggan sebenar.
+
+### Bila pelanggan minta contoh
+
+Cuba “nak order topper” → “acrylic topper kak” → “ada contoh ke” → “A6”. Selepas soalan saiz, balasan contoh WhatsApp memaparkan galeri dan mockup. Bila pelanggan pilih A6, sambung dengan butiran yang masih kurang. Jika pelanggan asalnya bertanya harga, semak harga A6. Permintaan contoh tidak dimasukkan ke dalam ringkasan order. Di Shopee, gunakan listing Shopee yang disahkan sahaja. Jika produk belum diketahui, tanya produk dahulu.
+
+Untuk menukar teks ini, tekan **Betulkan ayat** di bawah balasan **Contoh design acrylic**. Pilih **Galeri acrylic** atau **Mockup kek** untuk masukkan pautan yang belum ada. Boleh juga tampal kedua-dua alamat rasmi di atas tanpa `https://` pada baris berasingan. Sistem melengkapkan alamat sebelum menyimpan. Hanya pautan tersebut diterima di sini, setiap satu sekali. Soalan saiz kekal berasingan. Jika sesi lama masih memaparkan soalan berulang, batalkan suntingan dan tekan **Muat semula sesi**.
 
 ### Betulkan ayat terus dalam chat ujian
 

@@ -1,3 +1,7 @@
+# 2026-12-14 — Acrylic design examples during order intake
+
+- [VERIFIED] Fixed the repeated size question when a customer asks for examples. WhatsApp has a separate editable reply for the official gallery and cake mockup. The previous editor blocked both links. Checked the rendered editor, order continuity, isolated database save and Shopee routing with synthetic conversations. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-14 — Edit replies in conversation tests
 
 - [VERIFIED] Owners and authorized managers can edit eligible channel guidance and publish existing FAQ wording inside the conversation test. Controlled checks covered saving, restoring the original guidance, stale versions and unpublished drafts. Live staff acceptance remains pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

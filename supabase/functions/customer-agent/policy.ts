@@ -5,6 +5,7 @@ import { askOrderId, asksPrice, continueQuote, enquiry, nextDetail, orderRef, pr
 import { P } from '../_shared/shop-options.ts';
 import { asksShopee, exactArticles, isCheckout, normalizeQuestion, usableAnswer } from './questions.ts';
 import { chooseKnowledge } from '../_shared/reply-knowledge.ts';
+import {acrylicSamples,asksForSamples,englishSamples,isGalleryReply,sampleProduct} from './samples.ts';
 
 export type Data = Record<string,any>;
 export type Kind = keyof typeof P;
@@ -80,6 +81,17 @@ export type Facts = {
  status:(ref:string)=>Promise<string>;
 };
 export async function decide(f:Facts):Promise<Answer>{
+ const result=await decideTurn(f);
+ // Do not keep asking for the same missing field when the latest reply
+ // needs interpretation. Keep confirmation, pricing and manual replies intact.
+ if(result.action==='reply'&&(result.source==='Panduan kedai'||result.reason==='Lengkapkan order')){
+   const prev=f.messages.findLast(m=>m.direction==='outbound');
+   if(prev?.sender_type==='system'&&caption(prev)===result.text&&result.text.endsWith('?'))
+     return staff('Pelanggan belum jawab soalan yang sama. Semak mesej terakhir.');
+ }
+ return result;
+}
+async function decideTurn(f:Facts):Promise<Answer>{
  const {conversation:c,context:ctx,messages}=f;
  const latest=messages.at(-1);
  if(!latest||latest.direction!=='inbound'||latest.sender_type!=='customer'||latest.is_history)return staff('Semak sesi');
@@ -92,7 +104,12 @@ export async function decide(f:Facts):Promise<Answer>{
  const pending=messages.slice(messages.findLastIndex(m=>m.direction==='outbound')+1);
  const textOf=caption;
  const whatsapp=c.channel==='whatsapp';
- if(whatsapp&&f.orderFlow){
+ const lastReply=textOf(messages.findLast(m=>m.direction==='outbound')||{});
+ const input=pending.map(textOf).join(' ').trim();
+ const sample=pending.every(m=>m.message_type==='text')&&
+   (asksForSamples(input)||lastReply===sampleProduct&&/^(?:(?:cake )?topper )?(?:acrylic|akrilik|acrilic|edible|printed|wafer)(?: topper)?(?: kak)?$/i.test(normalizeQuestion(input)));
+ const flow=f.orderFlow;
+ if(whatsapp&&flow&&(!sample||flow.choice||flow.profile?.blocked||flow.profile?.policy==='manual')){
    const step=await collectOrder(f,pending.map(m=>({...m,inputText:caption(m)})));
    if(step)return step as Answer;
  }
@@ -100,7 +117,7 @@ export async function decide(f:Facts):Promise<Answer>{
  const file=files[0];
  if(files.length>1)return staff('Semak padanan beberapa fail dengan item');
  if(file&&!eligible(file))return staff('Semak media atau mesej asal');
- const q=pending.map(textOf).join(' ').trim()||(file?'rujukan':'');
+ const q=input||(file?'rujukan':'');
  if(!q||q.length>850)return staff('Semak media atau mesej asal');
  if(!file&&!/halaman|which pages/i.test(textOf(messages.findLast(m=>m.direction==='outbound')||{}))&&/^(ok(ay|ey)?|ok baik|yes|ya|ye|tq+|thanks?|thank you|terima kasih|baik|👍|🙏)[.! 👍😊]*$/i.test(q))
    return {action:'ignore',text:'',reason:'Pengakuan ringkas',source:'Inbox'};
@@ -112,7 +129,6 @@ export async function decide(f:Facts):Promise<Answer>{
    const value=textOf(m),prior=messages[i-1];
    return [prior?.direction==='outbound'&&selectedPaper(textOf(prior),value)?'Mirror Gold '+value:value];
  }).join('\n');
- const lastReply=textOf(messages.findLast(m=>m.direction==='outbound')||{});
  const hints=f.recommendation;
  const en=hints?.language==='en'||/\b(how|what|which|can i|can you|i want|do you|hello there|today|tomorrow|already ordered)\b/i.test(q);
  if(hints?.intent==='staff')return staff('Semak permintaan pelanggan');
@@ -123,7 +139,7 @@ export async function decide(f:Facts):Promise<Answer>{
      return staff('Semak arahan dan rekod order sebelum sahkan tarikh');
    return staff('Semak slot, order dan hari operasi sebelum sahkan tarikh',timingDraft(q,inbound,identify(q)||identify(inbound),en));
  }
- if(/buatkan (?:design|draft)|tolong design|minta (?:draft|preview)|nak (?:tengok|lihat) (?:design|preview|draft)|mockup|lakaran/i.test(q)){
+ if(!sample&&/buatkan (?:design|draft)|tolong design|minta (?:draft|preview)|nak (?:tengok|lihat) (?:design|preview|draft)|mockup|lakaran/i.test(q)){
    const kind=identify(q)||identify(inbound);
    const brief=kind?'Untuk '+P[kind].name+', boleh hantar '+products[kind].detail+' ya?':'Boleh hantar contoh design dan jenis produk ya?';
    return staff('Sediakan brief design dan semak order dalam AutoBrief',brief);
@@ -153,6 +169,32 @@ export async function decide(f:Facts):Promise<Answer>{
  if(!file&&mirrorFinish.test(q)&&kind!=='acrylic'&&kind!=='mirror'){
    if(kinds.length)return staff('Semak produk dan material topper');
    return reply(materialQuestion(en),'Pilihan material topper');
+ }
+ if(sample){
+   let cart=whatsapp?flow?.cart:undefined;
+   if(cart&&(!flow?.profile||cart.master!==flow.profile.id||cart.profileRevision!==flow.profile.revision||
+      flow.offered||cart.pendingMirror||cart.suggested||cart.suggestPickup||cart.editing))
+     return staff('Semak contoh dan pilihan order semasa');
+   const selected:Kind|undefined=cart?.items?.at(-1)?.k;
+   if(selected&&kinds.length&&selected!==kinds[0])return staff('Semak produk untuk contoh yang diminta');
+   const product=selected||kind;
+   if(!product)return {...reply(sampleProduct),cart};
+   // If intake was already waiting for a topper type, keep the customer's
+   // explicit selection so that "A6" cannot revive an unrelated repeat item.
+   if(cart?.askedTopper&&!selected&&product==='acrylic'&&kinds[0]==='acrylic'){
+     cart=structuredClone(cart);
+     cart.items.at(-1).k='acrylic';
+     delete cart.askedTopper;
+   }
+   if(whatsapp&&!asksShopee(q)&&product==='acrylic'){
+     if(isGalleryReply(lastReply))return {...reply('Dalam galeri tu boleh cari ikut tema atau kod design. Nak tema macam mana ya?','Panduan galeri'),cart};
+     return {...reply(en||/\b(?:any|examples?)\b/i.test(q)?englishSamples:acrylicSamples,'Contoh design acrylic'),kind:product,cart};
+   }
+   const market=shopee||asksShopee(q);
+   const url=await f.link(product,market);
+   if(!url)return staff('Semak contoh produk dalam katalog');
+   return {...reply((en?'You can view the product photos here':'Boleh tengok gambar produk kat sini ya')+'\n'+url,
+     market?'Listing Shopee':'Katalog DecoCake'),kind:product,link:url,cart};
  }
  // Resolve the current file only after review, order, payment and safety checks.
  // Captions are customer text. A visual classification can only suggest a question.
@@ -203,7 +245,10 @@ export async function decide(f:Facts):Promise<Answer>{
  const customerTurns=messages.filter(m=>m.direction==='inbound').map(textOf);
  const previous=customerTurns.slice(0,-pending.length).at(-1)||'';
  const productOnly=!!kind&&(topperChoice.test(normalizeQuestion(q))||/^(?:edible(?: image)?|icing sheet|wafer(?: paper)?|burn ?away(?: combo)?|glossy|topper bercetak)$/.test(normalizeQuestion(q)));
- const quote=whatsapp&&kind?continueQuote(messages.slice(0,-pending.length),q,productOnly):'';
+ const past=messages.slice(0,-pending.length);
+ // A gallery request between a price question and "A6" is not an order.
+ if(isGalleryReply(lastReply)&&past.at(-1)?.sender_type==='system'&&past.at(-2)?.direction==='inbound'&&asksForSamples(textOf(past.at(-2)!)))past.splice(-2);
+ const quote=whatsapp&&kind?continueQuote(past,q,productOnly):'';
  const pricing=!!quote||asksPrice(q);
  const continuation=productOnly&&isCheckout(previous);
  const asksDestination=asksShopee(q)&&!!kind&&/^(?:di )?shopee(?: (?:ada|boleh))?$/.test(normalizeQuestion(q));
@@ -287,7 +332,7 @@ export async function decide(f:Facts):Promise<Answer>{
  const catalogQuestion=whatsapp&&/^ada (?:jual |buat |print )(?:edible(?: image)?|acrylic|akrilik|printed|wafer(?: paper)?|mirror gold(?: art ?paper)?|acrylic mirror gold|burn away|topper)(?: tak| ke)?$/.test(normalizeQuestion(q));
  if(catalogQuestion&&kind&&!await f.link(kind,false))return staff('Semak produk dalam katalog');
  const asking=whatsapp&&((productOnly&&materialPrompt(lastReply))||enquiry(q)||customPhoto||catalogQuestion);
- const exploring=whatsapp&&(!!artwork||!!kind&&messages.some(m=>m.direction==='outbound'&&materialPrompt(textOf(m)))||customerTurns.some(t=>(enquiry(t)||/^ada (?:jual |buat |print )/i.test(normalizeQuestion(t))&&!!identify(t))&&!isCheckout(t)));
+ const exploring=whatsapp&&(!!artwork||!!kind&&messages.some(m=>m.direction==='outbound'&&(materialPrompt(textOf(m))||isGalleryReply(textOf(m))))||customerTurns.some(t=>(enquiry(t)||/^ada (?:jual |buat |print )/i.test(normalizeQuestion(t))&&!!identify(t))&&!isCheckout(t)));
  if(whatsapp&&(intake||exploring||asking)&&!asksShopee(q)&&!/(?:jika|kalau|nanti dulu|maybe|belum)/i.test(q)&&(!q.includes('?')||asking)){
    if(ctx.drafts?.some((d:Data)=>!['rejected','cancelled','converted','completed','confirmed'].includes(d.status)))return staff('Ada draf aktif dalam sesi');
    if(!kind)return reply(topper?(en?topperEnglish:topperType):en?'What would you like to order?':greeting?'Wsalam. Nak order apa ya?':'Nak order apa ya?');
@@ -297,7 +342,8 @@ export async function decide(f:Facts):Promise<Answer>{
    if(lastFile&&!artwork)return staff('Semak fail rujukan untuk item ini');
    if(artwork&&reference.pages[0].product!=='unknown'&&kind!==reference.pages[0].product)
      return staff('Semak pilihan produk dan fail yang berbeza');
-   const missing=nextDetail(kind,inbound,!!artwork,en||/\b(?:can i|i want|i would like)\b/i.test(inbound));
+   const orderInput=customerTurns.filter(t=>!asksForSamples(t)).join('\n');
+   const missing=nextDetail(kind,orderInput,!!artwork,en||/\b(?:can i|i want|i would like)\b/i.test(orderInput));
    if(missing){
      if(file&&!en&&artwork){
        const page=reference.pages[0];
@@ -321,7 +367,7 @@ export async function decide(f:Facts):Promise<Answer>{
    const previous=messages.findLast(m=>m.direction==='outbound');
    if(!confirmed||!previous||!textOf(previous).includes('untuk draf semakan')||pending.length!==1){
      const details=messages.filter(m=>m.direction==='inbound'&&(m.message_type==='text'||m.vision)).map(m=>m.vision?[m.vision.pdf?'PDF diterima':'gambar diterima',textOf(m)].filter(Boolean).join(' · '):textOf(m))
-       .filter(t=>!/^(hi|salam|confirm|nak order|nk order)$/i.test(t))
+       .filter(t=>!asksForSamples(t)&&!/^(hi|salam|confirm|nak order|nk order)$/i.test(t))
        .map(t=>t.replace(/^(?:hi |salam )?(?:nak|nk|mahu) (?:order |beli |tempah )?/i,'').replace(/\s+/g,' ').trim()).join(' · ');
      if(!details||details.length>360||/https?:|@|www\.|\.com|\.my|wa\.me|RM\s*\d|\d{7,}|\b(?:bank|qr|otp|password)\b/i.test(details))return staff('Semak ringkasan tempahan');
      return reply('Baik, ni detail untuk draf semakan.\n'+(kind==='mirror'?'Mirror Gold Artpaper\n':'')+details+'\nBetul semua? Kalau ya, balas CONFIRM.','Ringkasan sesi');
