@@ -1,3 +1,7 @@
+# 2026-12-14 — Edit replies in conversation tests
+
+- [VERIFIED] Owners and authorized managers can edit eligible channel guidance and publish existing FAQ wording inside the conversation test. Controlled checks covered saving, restoring the original guidance, stale versions and unpublished drafts. Live staff acceptance remains pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-14 — Topper materials in Admin Pelanggan
 
 - [VERIFIED] Admin Pelanggan uses the full Mirror Gold Artpaper name and asks which material the customer wants when only the mirror gold finish is specified. Controlled conversations confirmed separate Acrylic Mirror Gold and Mirror Gold Artpaper quotes, catalog links and order summaries. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

@@ -1,16 +1,17 @@
+import {renderReply} from './wording.ts';
 import {summary} from './media.ts';
 import { decide, identify, type Data, type Facts } from './policy.ts';
 import { asksShopee, exactArticles, usableAnswer } from './questions.ts';
 
-type ReadOnly = Pick<Facts,'price'|'link'|'quote'>;
-export const revision='2026-12-14.3';
+type ReadOnly = Pick<Facts,'price'|'link'|'quote'>&{words?:Data[]};
+export const revision='2026-12-14.4';
 export const articleFields='id,published,published_version';
 export const publishedPath='reply_knowledge?published=not.is.null&select='+articleFields+'&order=updated_at.desc,id&limit=200';
 
 export async function simulate(message:string,channel:string,articles:Data[],read:ReadOnly) {
  const result=await decide({conversation:{channel},messages:[{direction:'inbound',sender_type:'customer',
    message_type:'text',text_content:message}],context:{},articles,activeReview:false,status:async()=>'',...read});
- return {...result,kind:result.kind||identify(message),engine:'SOP',policy:revision};
+ return {...renderReply(result,channel,read.words||[],articles),kind:result.kind||identify(message),engine:'SOP',policy:revision};
 }
 
 // Simulate a proposed snapshot in memory. Never save, send, plan a live job, or call GPT.
@@ -89,7 +90,7 @@ export async function simulateConversation(payload:{channel:string;scenario?:str
    const orderFlow=scenario?{profile,options:{intake:true,history:true,buttons:true,autoCash:true,autoPay:true,cashLimit:100},
      choice:turn.choice,offered:prior?.buttons,cart:prior?.cart}:undefined;
    const result=await decide({orderFlow,conversation:{channel:payload.channel},messages,context:{},articles,activeReview:false,status:async()=>'',...read});
-   const answer={...result,engine:vision?'Vision + SOP':'SOP',policy:revision};
+   const answer={...renderReply(result,payload.channel,read.words||[],articles),engine:vision?'Vision + SOP':'SOP',policy:revision};
    if(result.action==='checkout'){
      complete=true;
      const path=prior?.cart?.delivery!=='pickup'?'Prepaid · link checkout, tunggu bayaran':profile.candidate&&prior?.quote?.total<=100?'Cash Counter · order dan giliran task, bayar semasa pickup':'Draf pickup · tunggu semakan staf';
@@ -99,7 +100,7 @@ export async function simulateConversation(payload:{channel:string;scenario?:str
    prior=result;
    if(result.action==='reply'){
      messages.push({direction:'outbound',sender_type:'system',message_type:'text',text_content:result.text});
-     transcript.push({role:'assistant',text:result.text,result:answer,index});
+     transcript.push({role:'assistant',text:answer.text,result:answer,index});
    }else{
      waitingForStaff=result.action==='staff';
      complete=['prepaid','pickup'].includes(result.action);

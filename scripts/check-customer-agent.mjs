@@ -190,6 +190,7 @@ test('authenticated simulator and owner preview never send, write Knowledge or c
      if(p.pathname.includes('admin_users'))return Response.json([{username:'qa',role:owner?'owner':'staff'}]);
      if(p.pathname.includes('admin_permissions'))return Response.json([{permissions:['view_customers']}]);
      if(p.pathname.includes('products'))return Response.json([{shopee_url:'https://shopee.com.my/product/188218638/6503348978'}]);
+     if(p.pathname.endsWith('/icetak_agent_wording'))return Response.json([]);
      if(p.pathname.includes('reply_knowledge')){
        if(p.searchParams.get('published')==='is.null')return Response.json([]);
        return Response.json(row?[row]:[]);
@@ -212,6 +213,7 @@ test('authenticated simulator and owner preview never send, write Knowledge or c
    owner=false;
    assert.equal((await send('analyse_media')).status,403);
    assert.equal((await send('preview')).status,403);
+   assert.equal((await send('save_wording')).status,403);
    const staff=await (await send('test')).json();assert.equal(staff.editable,false);assert.equal(staff.article,null);
    assert.deepEqual(unexpected,[]);
  }finally{globalThis.fetch=originalFetch;globalThis.Deno=savedDeno;}
@@ -544,4 +546,78 @@ test('the confirmation cart preserves material and Gold pricing after clarificat
      if(turns.length>1)assert.equal(r.transcript.at(-3).result.buttons,undefined);
    }
  }
+});
+
+import {renderReply,validateWording,restorePrompts,correction} from '../supabase/functions/customer-agent/wording.ts';
+import {topperType} from '../supabase/functions/customer-agent/topper.ts';
+const corrected='Nak pilih acrylic, printed atau Mirror Gold Artpaper ya?';
+const sampleTurn={role:'customer',text:'Saya nak order cake topper personalized'};
+const makeInput=(message,answer)=>({index:message.index,kind:message.result.wording.kind,id:message.result.wording.id,
+ original:message.result.wording.original,before:message.result.wording.answer,version:message.result.wording.version,answer});
+test('wording is display-only across replay, live context and the one-message tester',async()=>{
+ const words=[{current:true,original:topperType,answer:corrected,version:2}];
+ const session=await simulateConversation({channel:'whatsapp',turns:['harga topper','acrylic','A6'].map(text=>({role:'customer',text}))},[],{...links,words});
+ assert.equal(session.transcript[1].text,corrected);
+ assert.match(session.transcript.at(-1).text,/A6 Standard.*RM20/);
+ assert.equal(session.transcript.at(-1).result.wording,undefined);
+ const [system,customer,seller]=restorePrompts([{...sent(corrected),source:'external_webhook:icetak-automation'},incoming(corrected),{...sent(corrected),sender_type:'seller'}],words);
+ assert.equal(system.text_content,topperType);assert.equal(customer.text_content,corrected);assert.equal(seller.text_content,corrected);
+ assert.equal((await simulateAnswer(sampleTurn.text,'whatsapp',[],{...links,words})).text,corrected);
+ const edited=await simulateConversation({channel:'whatsapp',scenario:'trusted',turns:[sampleTurn]},[],{...links,words});
+ assert.equal(edited.transcript.at(-1).text,corrected);
+ assert.ok(edited.transcript.at(-1).result.cart.askedTopper);
+ const target=makeInput(session.transcript[1],topperType);
+ assert.ok(correction(session,target,'whatsapp').data);
+ for(const patch of [{version:1},{index:2},{kind:'faq'},{original:'forged'},{before:'forged'},{answer:'Bayar RM20 ya'},{answer:'Nak topper acrylic atau mirror gold?'}]){
+   assert.ok(correction(session,{...target,...patch},'whatsapp').error);
+ }
+ assert.ok(correction(session,target,'shopee').error);
+});
+test('inline wording excludes status, payment, verification, order summaries and generated details',async()=>{
+ for(const r of [{action:'staff'},{action:'checkout'},{source:'Quick Order'},{source:'Rekod order'},{source:'Ringkasan sesi'},
+   {buttons:true},{quote:{}},{source:'Semakan order',cart:{suggested:{k:'edible'}},reason:'Cadangan dari order siap'}]){
+   assert.equal(renderReply({action:'reply',source:'Panduan kedai',text:'Disekat',...r},'whatsapp',[],[]).wording,undefined);
+ }
+ const data=renderReply({action:'reply',text:'Baca panduan\nhttps://shop.decocake.my/',faq:{id:'one',version:1}},'whatsapp',[],[
+   {id:'one',published_version:1,published:{answer:'Baca panduan',channels:['whatsapp','shopee']}}]);
+ assert.equal(data.wording.answer,'Baca panduan');assert.equal(data.wording.channels.length,2);
+ for(const unsafe of ['whatsapp kami','bayar je','https://example.com','RM 10','OTP','jamin sampai','0123456789','Order disahkan','Checkout di Shopee']){
+   assert.ok(validateWording(data.wording,unsafe),unsafe);
+ }
+});
+test('manager save replays the target, persists once and reads the saved revision without calling a provider',async()=>{
+ const originalDeno=globalThis.Deno,originalFetch=globalThis.fetch;
+ let handler;const words=[],writes=[];
+ try{
+   globalThis.Deno={env:{get:k=>k==='SUPABASE_URL'?'https://fixture.invalid':'synthetic'},serve:fn=>handler=fn};
+   globalThis.fetch=async(url,init)=>{
+     const u=new URL(url);
+     if(u.host!=='fixture.invalid')throw Error('external call');
+     if(u.pathname.includes('private_runtime_settings'))return Response.json([{setting_value:'test'}]);
+     if(u.pathname.includes('/auth/'))return Response.json({id:'user'});
+     if(u.pathname.includes('admin_users'))return Response.json([{username:'manager',role:'owner'}]);
+     if(u.pathname.includes('admin_permissions')||u.pathname.includes('reply_knowledge'))return Response.json([]);
+     if(u.pathname.endsWith('/icetak_agent_wording'))return Response.json(words.filter(r=>r.channel===u.searchParams.get('p_channel')));
+     if(u.pathname.endsWith('/icetak_agent_wording_save')){
+       const saved=JSON.parse(init.body);writes.push(saved);
+       words.push({...saved.p_data,version:1,current:true});
+       return Response.json({version:1});
+     }
+     throw Error(u.pathname);
+   };
+   await import('../supabase/functions/customer-agent/index.ts?wording');
+   const send=async(action,payload)=>(await handler(new Request('https://fixture.invalid/',{method:'POST',headers:{authorization:'Bearer test'},body:JSON.stringify({action,payload})}))).json();
+   const session={channel:'whatsapp',turns:[sampleTurn,{role:'customer',text:'acrylic'}]};
+   const run=await send('conversation',session);
+   const edit=makeInput(run.session.transcript[1],corrected);
+   assert.equal((await send('save_wording',{session,edit:{...edit,answer:'RM99'}})).ok,false);
+   assert.equal(writes.length,0);
+   const saved=await send('save_wording',{session,edit,actor:'forged'});
+   assert.ok(saved.verified);assert.equal(saved.session.transcript[1].text,corrected);
+   assert.equal(saved.session.transcript.length,4);
+   assert.equal((await send('save_wording',{session,edit})).ok,false);
+   assert.equal((await send('conversation',{...session,channel:'shopee',turns:[sampleTurn]})).session.transcript[1].text,topperType);
+   assert.equal(writes.length,1);assert.equal(writes[0].p_actor,'manager');
+   assert.ok(!JSON.stringify(writes[0]).includes(sampleTurn.text));
+ }finally{globalThis.Deno=originalDeno;globalThis.fetch=originalFetch;}
 });

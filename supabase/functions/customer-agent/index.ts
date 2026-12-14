@@ -1,3 +1,4 @@
+import {correction,renderReply,restorePrompts,wordingPath} from './wording.ts';
 import {analyse,eligible,maxRequest,mediaError,protectedMedia,summary} from './media.ts';
 import { whatsappRules } from './dialogue.ts';
 import { canTeach, previewCorrection, publishedPath, revision, simulate, simulateConversation, validConversation } from './simulator.ts';
@@ -92,14 +93,14 @@ async function plan(b:Data,token:string) {
  const c=b.conversation;
  if(!c||!uuid.test(c.id)||!['whatsapp','shopee'].includes(c.channel)||!Array.isArray(c.messages)||c.messages.length>100)
    return output({ok:false},400);
- const [contexts,reviews,articles]=await Promise.all([
+ const [contexts,reviews,articles,words]=await Promise.all([
    db('rpc/icetak_ai_dashboard_context',{p_identities:[identity(c)]}),
    db('customer_design_review_jobs?conversation_id=eq.'+c.id+'&state=in.(queued,dispatching,delivery,waiting,attention)&resolved_at=is.null&select=id&limit=1'),
-   db(publishedPath)
+   db(publishedPath),db(wordingPath(c.channel))
  ]);
  const ctx=contexts[c.id];
  if(!ctx)throw Error('NO_CONTEXT');
- const messages=history(c,ctx);
+ const messages=restorePrompts(history(c,ctx),words);
  const api=mediaAPI(token);
  const files:Data[]=messages.filter(eligible);
  for(const file of files)delete file.vision;
@@ -140,6 +141,8 @@ async function plan(b:Data,token:string) {
      }
    }catch{engine='Fallback staf';}
  }
+ const display=renderReply(result,c.channel,words,articles);
+ result={...result,text:display.text};
  if(result.action==='reply'&&c.channel==='shopee'&&/whatsapp|wasap|decocake\.my|wa\.me|https?:\/\/(?!shopee\.com\.my\/product\/)/i.test(result.text))
    result=staff('Semak saluran');
  if(result.cart||['prepaid','pickup','checkout'].includes(result.action)){
@@ -148,24 +151,38 @@ async function plan(b:Data,token:string) {
  }
  if(result.action==='reply'&&!result.cart&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
    conversation_id:c.id,inbound_revision:c.inbound_revision,text:result.text,article_id:result.faq?.id??null,article_version:result.faq?.version??null}});
- return output({ok:true,result:{...result,visual,engine,policy:revision}});
+ return output({ok:true,result:{...result,visual,engine,policy:revision,wordingVersion:display.wording?.version}});
 }
 
-async function conversationTest(payload:Data,token:string,tester:string) {
+async function conversationTest(payload:Data,token:string,tester:string,save?:{actor:string;edit:Data}) {
  if(!validConversation(payload))return output({ok:false,error:'Semak saluran dan mesej ujian. Had 20 mesej, 800 aksara setiap mesej.'},400);
  const ids=payload.turns.flatMap(t=>t.ref?[t.ref]:[]);
  if(ids.length&&!tester)return output({ok:false},403);
  const refs=ids.length?await mediaAPI(token).bridge('lookup',{tester,ids}):{};
  if(ids.some(id=>!refs[id]))return output({ok:false,error:'Bacaan fail dah luput. Mulakan conversation baharu.'});
- const articles=await db(publishedPath);
- try{
-   const session=await simulateConversation(payload,articles,{
-     quote:(cart:Data)=>db('rpc/icetak_agent_quote',{p_cart:cart}),
+ const replay=async()=>{
+   const [articles,words]=await Promise.all([db(publishedPath),db(wordingPath(payload.channel))]);
+   return simulateConversation(payload,articles,{
+     words,quote:(cart:Data)=>db('rpc/icetak_agent_quote',{p_cart:cart}),
      link:(k:Kind,m:boolean)=>productLink(k,m,'188218638'),
      price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
        p_kind:k,p_size:size,p_style:style,p_process:'Pre-order',p_review:'No Review'}))
    },refs);
-   return output({ok:true,session});
+ };
+ try{
+   const session=await replay();
+   if(!save)return output({ok:true,session});
+   const change=correction(session,save.edit,payload.channel);
+   if(!change.data)return output({ok:false,error:change.error});
+   const result=await db('rpc/icetak_agent_wording_save',{p_actor:save.actor,p_data:change.data});
+   if(!result?.version)return output({ok:false,error:result?.error==='DRAFT'
+     ?'FAQ ada draf belum diterbitkan. Semak Knowledge supaya draf tak ditimpa.'
+     :result?.error==='DUPLICATE'?'Ayat ini sudah digunakan untuk langkah lain. Pilih ayat berbeza.'
+     :'Versi dah berubah. Muat semula sesi sebelum simpan.'});
+   const updated=await replay().catch(()=>null);
+   const current=updated?.transcript.find((t:Data)=>t.role==='assistant'&&t.index===save.edit.index)?.result?.wording;
+   const verified=current?.version===result.version&&current?.answer===change.data.answer;
+   return output({ok:true,saved:result.version,verified,session:updated});
  }catch(e){
    if(['INVALID_CONVERSATION','CONVERSATION_COMPLETE','STAFF_REPLY_NOT_EXPECTED'].includes((e as Error).message))
      return output({ok:false,error:'Sesi ujian berubah. Mulakan conversation baharu atau semak balasan staf.'},400);
@@ -188,6 +205,7 @@ Deno.serve(async req=>{
      const raw=await boundedBody(req,maxRequest);
      if(!raw)return output({ok:false},413);
      const body=JSON.parse(raw);
+     if(body.action==='save_wording')return output({ok:false},403);
      if(body.action==='analyse_media')return await uploadTest(body.payload,token,qa);
      if(body.action==='conversation'){
        if(raw.length>24000)return output({ok:false},413);
@@ -219,6 +237,11 @@ Deno.serve(async req=>{
    if(!raw)return output({ok:false},413);
    const {action,payload={}}=JSON.parse(raw);
    if(action==='analyse_media')return takeover?await uploadTest(payload,token,user.id):output({ok:false},403);
+   if(action==='save_wording'){
+     if(!manage)return output({ok:false},403);
+     if(raw.length>32000||!payload.edit||!payload.session)return output({ok:false,error:'Semak sesi dan ayat.'},400);
+     return await conversationTest(payload.session,token,user.id,{actor:admin.username,edit:payload.edit});
+   }
    if(raw.length>24000)return output({ok:false},413);
    if(action==='profile'&&uuid.test(payload.id))return output({ok:true,manage,profile:await db('rpc/icetak_agent_history',{p_master:payload.id})});
    if(action==='candidates'&&manage)return output({ok:true,rows:await db('rpc/icetak_agent_candidates',{})});
@@ -233,8 +256,8 @@ Deno.serve(async req=>{
      const message=String(payload.message||'').trim();
      const channel=payload.channel;
      if(!message||message.length>800||!['whatsapp','shopee'].includes(channel))return output({ok:false,error:'Semak mesej ujian.'},400);
-     const articles=await db(publishedPath);
-     const read={
+     const [articles,words]=await Promise.all([db(publishedPath),db(wordingPath(channel))]);
+     const read={words,
        link:(k:Kind,m:boolean)=>productLink(k,m,'188218638'),
        price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
          p_kind:k,p_size:size,p_style:style,p_process:'Pre-order',p_review:'No Review'}))};

@@ -95,7 +95,7 @@ export default function CustomerAgent(){
    <CustomerAnswerTest manage={info.manage}/>
   </div>
   {info.manage&&<CustomerHabits/>}
-  <CustomerConversationTest canUpload={info.takeover} available={info.ai&&settings.daily_limit>0&&settings.vision_limit>0} onRead={()=>void load()}/>
+  <CustomerConversationTest manage={info.manage} canUpload={info.takeover} available={info.ai&&settings.daily_limit>0&&settings.vision_limit>0} onRead={()=>void load()}/>
   <section><CustomerConcept/></section>
   <section><div className="ca-row"><h3>Aktiviti hari ini</h3><small>MYT · kemas kini setiap 30 saat</small></div>
    <div className="ca-row">{['draft','staff','created','sent','failed','uncertain'].map(s=><button key={s} aria-pressed={state===s} onClick={()=>{setState(state===s?'':s);setOffset(0);}}>{states[s]} <b>{counts[s]||0}</b></button>)}</div>

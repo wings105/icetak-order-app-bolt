@@ -57,7 +57,19 @@ Jika kes memerlukan staf, panel menandakan **Status simulasi** dan menunjukkan c
 
 Selepas ringkasan dan CONFIRM yang layak, panel menunjukkan simulasi draf prepaid atau pickup tunai dan menamatkan sesi. Ia tidak mencipta order, menghantar mesej atau mengubah ClickUp. Ujian teks berjalan tanpa GPT. Status order sebenar dan bukti pembayaran tidak dibaca dalam simulator. Akses masih memerlukan akaun staf dengan kebenaran CRM.
 
-Sesi kekal dalam halaman sepanjang ujian. **Conversation baharu** dan pertukaran saluran meminta persetujuan untuk mengosongkan sesi. Keluar atau muat semula halaman juga mengosongkannya. Had satu sesi ialah 20 mesej customer atau staf, 800 aksara setiap mesej. Jangan masukkan data pelanggan sebenar. Untuk membetulkan FAQ, gunakan **Uji mesej** dan **Betulkan jawapan** yang sedia ada.
+Sesi kekal dalam halaman sepanjang ujian. **Conversation baharu** dan pertukaran saluran meminta persetujuan untuk mengosongkan sesi. Keluar atau muat semula halaman juga mengosongkannya. Had satu sesi ialah 20 mesej customer atau staf, 800 aksara setiap mesej. Jangan masukkan data pelanggan sebenar.
+
+### Betulkan ayat terus dalam chat ujian
+
+Pemilik dan staf dengan kebenaran urus admin boleh menyunting balasan panduan dan FAQ yang layak.
+
+1. Tekan **Betulkan ayat** di bawah jawapan admin. Ubah teks dan semak saluran yang dipaparkan. Contohnya, “Nak topper jenis acrylic, printed atau Mirror Gold Artpaper ya?”
+2. Tekan **Simpan & guna** untuk terbitkan terus ke pangkalan data. **Batal** membuang suntingan. Sistem membaca semula versi yang disimpan dan memaparkan jawapan terkini dalam sesi yang sama. Sambung chat untuk uji langkah seterusnya.
+3. Untuk kembalikan panduan asal, pilih **Betulkan ayat** → **Isi ayat asal** → **Simpan & guna**. Untuk sejarah versi FAQ, buka **Knowledge**.
+
+Panduan berubah untuk semua soalan yang menggunakan ayat asal yang sama pada saluran ujian itu. FAQ berubah untuk semua soalan sepadan pada setiap saluran yang tertera. Jika orang lain dah mengubah jawapan, tekan **Muat semula sesi** untuk semak versi terkini. Jika FAQ ada draf yang belum diterbitkan, selesaikan draf dalam **Knowledge** dahulu.
+
+Suntingan berkuat kuasa untuk balasan seterusnya tanpa menghidupkan Auto atau menghantar mesej. Sistem menyimpan versi ayat, penyunting dan masa. Soalan ujian tidak disalin ke rekod ayat. Harga, pautan katalog, status, bayaran, butang dan pengesahan order kekal di bawah kawalan sistem. Untuk menambah FAQ bagi soalan baharu, gunakan **Uji mesej** → **Betulkan jawapan**.
 
 ## Gambar dan PDF dalam Admin Pelanggan
 

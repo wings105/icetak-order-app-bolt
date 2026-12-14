@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {correction} from '../supabase/functions/customer-agent/wording.ts';
 import {simulateConversation,validConversation} from '../supabase/functions/customer-agent/simulator.ts';
 const read={link:async()=> 'https://shop.decocake.my/#/product/edible-image',price:async()=>12};
 const customer=text=>({role:'customer',text});
@@ -33,7 +34,7 @@ globalThis.window=dom.window;globalThis.document=dom.window.document;
 Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});
 globalThis.HTMLElement=dom.window.HTMLElement;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 dom.window.HTMLElement.prototype.scrollTo=function(){};
-let confirm=true,fail=false,calls=0,paid=0;
+let confirm=true,fail=false,calls=0,paid=0,words=[],writes=0;
 globalThis.FileReader=dom.window.FileReader;
 const ref='11111111-1111-4111-8111-111111111111';
 const fixture={[ref]:{pages:[{category:'artwork',product:'unknown',lettering:false,shape:'round'}],pdf:false}};
@@ -45,9 +46,17 @@ globalThis.__SIM_TEST__=async({body})=>{
    return {data:{ok:true,ref,cached:false}};
  }
  assert.ok(!JSON.stringify(body).includes(btoa('fixture')));
+ if(body.action==='save_wording'){
+   const {session,edit}=body.payload;
+   const before=await simulateConversation(session,[],{...read,words},fixture);
+   const change=correction(before,edit,session.channel);
+   if(change.error)return {data:{ok:false,error:change.error}};
+   words=[{...change.data,version:++writes,current:true}];
+   return {data:{ok:true,saved:writes,verified:true,session:await simulateConversation(session,[],{...read,words},fixture)}};
+ }
  calls++;assert.equal(body.action,'conversation');assert.equal(body.payload.channel,'whatsapp');
  if(fail)return {data:null,error:new Error('network')};
- return {data:{ok:true,session:await simulateConversation(body.payload,[],{...read,
+ return {data:{ok:true,session:await simulateConversation(body.payload,[],{...read,words,
    quote:async cart=>({safe:true,items:cart.items.map(x=>({...x,price:10})),estimate:'2027-01-20',total:cart.items[0].qty*10})},fixture)}};
 };
 const {build}=await import('esbuild');
@@ -71,11 +80,36 @@ try{
  });await act(async()=>document.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})));};
  await enter('Saya nak order cake topper personalized');
  assert.match(document.querySelector('[role=log]').textContent,/Nak topper acrylic, printed atau Mirror Gold Artpaper\?/);
+ assert.equal(find('Betulkan ayat'),undefined);
  await enter('mirror gold');
  assert.match(document.querySelector('[role=log]').textContent,/Acrylic Mirror Gold atau Mirror Gold Artpaper/);
  await enter('acrylic');
  assert.match(document.querySelector('[role=log]').textContent,/A6 standard/);
- await act(async()=>find('Conversation baharu').click());
+ await act(async()=>root.render(React.createElement(Component,{manage:true})));
+ const click=label=>act(async()=>find(label).click());
+ await click('Betulkan ayat');
+ const field=document.querySelector('.ca-word-editor textarea');
+ assert.match(field.value,/Mirror Gold Artpaper/);
+ const setReply=value=>act(async()=>{
+   Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(field,value);
+   field.dispatchEvent(new window.Event('input',{bubbles:true}));
+ });
+ await setReply('Harga RM30');
+ await click('Simpan & guna');
+ assert.ok(document.querySelector('.ca-word-editor [role=alert]'));assert.equal(writes,0);
+ const fresh='Untuk topper, nak acrylic, printed atau Mirror Gold Artpaper ya?';
+ await setReply(fresh);await click('Simpan & guna');
+ assert.equal(writes,1);assert.ok(document.querySelector('.ca-bubble-assistant').textContent.includes(fresh));
+ assert.match(document.querySelector('[role=log]').textContent,/A6 standard/);
+ assert.equal(document.querySelectorAll('.ca-bubble').length,6);assert.equal(paid,0);
+ await click('Conversation baharu');
+ await enter('nk order topper');
+ assert.ok(document.querySelector('.ca-bubble-assistant').textContent.includes(fresh));
+ await click('Betulkan ayat');await click('Batal');assert.equal(writes,1);
+ await click('Betulkan ayat');await click('Isi ayat asal');await click('Simpan & guna');
+ assert.equal(writes,2);assert.match(document.querySelector('[role=log]').textContent,/Nak topper acrylic/);
+ await click('Conversation baharu');
+ console.log('PASS manager inline save, protected input, cancellation, new session and restore.');
  console.log('PASS rendered full material names and mirror gold clarification.');
  await enter('nk order edible');assert.match(document.querySelector('[role=log]').textContent,/Nak saiz berapa/);
  await enter('6 inci');assert.match(document.querySelector('[role=log]').textContent,/Nak bulat/);

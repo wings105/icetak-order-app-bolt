@@ -3,7 +3,9 @@ import {supabase} from '../lib/supabase';
 import './CustomerConversationTest.css';
 
 type Input={role:'customer'|'staff';text:string;ref?:string;choice?:string;sample?:boolean};
-type Result={buttons?:boolean;action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
+type Wording={kind:'prompt'|'faq';original:string;answer:string;version:number;channels:string[];id?:string};
+type Edit={index:number;target:Wording;value:string};
+type Result={wording?:Wording;buttons?:boolean;action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
 type Entry={role:'customer'|'staff'|'assistant'|'notice';text:string;index:number;result?:Result};
 type Session={transcript:Entry[];waitingForStaff:boolean;complete:boolean;remaining:number;policy:string};
 function encode(file:File){
@@ -14,8 +16,8 @@ function encode(file:File){
    reader.readAsDataURL(file);
  });
 }
-type Props={canUpload?:boolean;available?:boolean;onRead?:()=>void};
-export default function CustomerConversationTest({canUpload,available,onRead}:Props){
+type Props={manage?:boolean;canUpload?:boolean;available?:boolean;onRead?:()=>void};
+export default function CustomerConversationTest({manage,canUpload,available,onRead}:Props){
  const [file,setFile]=useState<File>(),[notice,setNotice]=useState('');
  const picker=useRef<HTMLInputElement>(null);
  const remove=()=>{if(picker.current)picker.current.value='';setFile(undefined);};
@@ -23,14 +25,43 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
  const [channel,setChannel]=useState('whatsapp'),[turns,setTurns]=useState<Input[]>([]);
  const [session,setSession]=useState<Session>(),[text,setText]=useState(''),[role,setRole]=useState<Input['role']>('customer');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [edit,setEdit]=useState<Edit>(),[editError,setEditError]=useState('');
+ const [savedAt,setSavedAt]=useState<number>();
+ const editor=useRef<HTMLTextAreaElement>(null);
  const lock=useRef(false),log=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null);
- useEffect(()=>{log.current?.scrollTo({top:log.current.scrollHeight});},[session]);
+ useEffect(()=>{
+   if(savedAt!==undefined)log.current?.querySelector('[data-saved]')?.scrollIntoView?.({block:'nearest'});
+   else log.current?.scrollTo({top:log.current.scrollHeight});
+ },[session,savedAt]);
+ useEffect(()=>{if(edit){editor.current?.focus();editor.current?.scrollIntoView?.({block:'nearest'});}},[edit?.index]);
+ const sessionInput=(items:Input[])=>({channel,turns:items,...(scenario?{scenario}:{})});
+ const apply=async(refresh=false)=>{
+   if(lock.current||!manage||(!refresh&&!edit))return;
+   lock.current=true;setBusy(true);setEditError('');setError('');setNotice('');
+   const current=sessionInput(turns);
+   try{
+     const body=refresh?{action:'conversation',payload:current}:{action:'save_wording',payload:{
+       session:current,edit:{index:edit!.index,kind:edit!.target.kind,id:edit!.target.id,version:edit!.target.version,
+         original:edit!.target.original,before:edit!.target.answer,answer:edit!.value.trim()}
+     }};
+     const {data,error:problem}=await supabase.functions.invoke('customer-agent',{body});
+     if(problem||!data?.ok)throw Error(data?.error||'Tak dapat sahkan perubahan. Muat semula sesi dan semak versi sebelum cuba lagi.');
+     if(!refresh&&(!data.verified||!data.session)){
+       setEditError('Versi '+data.saved+' disimpan tetapi paparan terkini belum disahkan. Muat semula sesi.');return;
+     }
+     setSession(data.session);setSavedAt(refresh?undefined:edit!.index);
+     setEdit(undefined);
+     setNotice(refresh?'Sesi dimuat semula dengan jawapan terkini.':'Ayat disimpan dan digunakan · v'+data.saved+'.');
+   }catch(e){
+     if(edit)setEditError((e as Error).message);else setError((e as Error).message);
+   }finally{lock.current=false;setBusy(false);}
+ };
  const reset=(next=channel)=>{
    if((file||turns.length)&&!window.confirm('Mulakan conversation baharu? Perbualan ujian ini akan dikosongkan.'))return;
-   remove();setNotice('');setChannel(next);if(next!=='whatsapp')setScenario('');setTurns([]);setSession(undefined);setText('');setRole('customer');setError('');
+   remove();setEdit(undefined);setSavedAt(undefined);setNotice('');setChannel(next);if(next!=='whatsapp')setScenario('');setTurns([]);setSession(undefined);setText('');setRole('customer');setError('');
  };
  const send=async(paid=false,choice='',label='')=>{
-   if(lock.current||(!text.trim()&&!file&&!label)||(file&&(!paid||!canUpload||!available||role!=='customer'||session?.waitingForStaff))||session?.complete||session?.remaining===0)return;
+   if(edit||lock.current||(!text.trim()&&!file&&!label)||(file&&(!paid||!canUpload||!available||role!=='customer'||session?.waitingForStaff))||session?.complete||session?.remaining===0)return;
    lock.current=true;setBusy(true);setError('');
    const turn:Input=label?{role:'customer',text:label,...(choice?{choice}:{sample:true})}:{role,text:text.trim()};
    setNotice('');
@@ -44,9 +75,9 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
        onRead?.();
      }
      const next=[...turns,turn];
-     const {data,error:problem}=await supabase.functions.invoke('customer-agent',{body:{action:'conversation',payload:{channel,turns:next,...(scenario?{scenario}:{})}}});
+     const {data,error:problem}=await supabase.functions.invoke('customer-agent',{body:{action:'conversation',payload:sessionInput(next)}});
      if(problem||!data?.ok)throw Error(data?.error||'Ujian gagal. Mesej belum dimasukkan. Cuba lagi.');
-     remove();setSession(data.session);setTurns(next);setText('');setRole('customer');
+     remove();setSavedAt(undefined);setSession(data.session);setTurns(next);setText('');setRole('customer');
    }catch(e){setError((e as Error).message);}
    finally{lock.current=false;setBusy(false);window.setTimeout(()=>input.current?.focus(),0);}
  };
@@ -55,11 +86,13 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
    <div className="ca-row"><h3>Uji conversation penuh</h3><span className="ca-pill">Simulasi</span></div>
    <p>Jadi customer dan sambung chat sampai confirmation. Guna SOP, FAQ dan katalog semasa. Teks tanpa GPT. Tiada mesej kepada pelanggan atau order sebenar.</p>
    <div className="ca-row">
-     <label>Saluran ujian<select value={channel} disabled={busy} onChange={e=>reset(e.target.value)}>
+     <label>Saluran ujian<select value={channel} disabled={busy||!!edit} onChange={e=>reset(e.target.value)}>
        <option value="whatsapp">WhatsApp</option><option value="shopee">Shopee</option>
      </select></label>
-     <button disabled={busy||(!turns.length&&!file)} onClick={()=>reset()}>Conversation baharu</button>
+     {manage&&turns.length>0&&!edit&&<button type="button" disabled={busy} onClick={()=>void apply(true)}>Muat semula sesi</button>}
+     <button disabled={busy||!!edit||(!turns.length&&!file)} onClick={()=>reset()}>Conversation baharu</button>
    </div>
+   {manage&&<small>Betulkan ayat pada balasan admin. Harga, pautan dan pengesahan order dikawal sistem.</small>}
    {channel==='whatsapp'&&<label>Profil ujian WhatsApp<select value={scenario} disabled={busy||!!turns.length} onChange={e=>setScenario(e.target.value)}>
     <option value="">SOP biasa</option><option value="trusted">Pickup dipercayai</option><option value="regular">Pelanggan biasa</option>
     <option value="prepaid">Prepaid sahaja</option><option value="manual">Staf sahaja</option>
@@ -73,6 +106,29 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
      {session?.transcript.map((entry,i)=><div key={i} className={'ca-bubble ca-bubble-'+entry.role}>
        <small>{entry.role==='customer'?'Customer':entry.role==='staff'?'Staf · balasan manual dalam simulasi':entry.role==='assistant'?'Admin Pelanggan':'Status simulasi'}</small>
        <div>{entry.text}</div>
+       {manage&&entry.role==='assistant'&&entry.result?.wording&&<>
+         <div className="ca-word-row" data-saved={savedAt===entry.index?'yes':undefined}>
+           {!edit&&<button type="button" disabled={busy} onClick={()=>{
+             const target=entry.result!.wording!;
+             setNotice('');setError('');setEditError('');setEdit({index:entry.index,target,value:target.answer});
+           }}>Betulkan ayat</button>}
+           {savedAt===entry.index&&<small role="status">Disimpan ✓</small>}
+           {entry.result.wording.kind==='prompt'&&entry.result.wording.version>0&&<small>Ayat tersimpan · v{entry.result.wording.version}</small>}
+         </div>
+         {edit?.index===entry.index&&<div className="ca-word-editor">
+           <label>Ayat balasan<textarea ref={editor} rows={3} maxLength={600} value={edit.value} disabled={busy}
+             onChange={e=>{setEditError('');setEdit({...edit,value:e.target.value});}}/></label>
+           <small>{edit.target.kind==='faq'?'Kemas kini FAQ dan semua soalan sepadannya':'Guna untuk semua soalan dengan ayat panduan yang sama'} di {edit.target.channels.map(c=>c==='whatsapp'?'WhatsApp':'Shopee').join(' dan ')}. Berkuat kuasa bila disimpan. Tiada mesej dihantar.</small>
+           {edit.target.kind==='faq'&&entry.text.trim()!==edit.target.answer.trim()&&<small>Pautan katalog kekal automatik.</small>}
+           {editError&&<p role="alert">{editError}</p>}
+           <div className="ca-row">
+             <button type="button" className="ca-main" disabled={busy||!edit.value.trim()||edit.value.trim()===edit.target.answer} onClick={()=>void apply()}>Simpan &amp; guna</button>
+             <button type="button" disabled={busy} onClick={()=>{setEdit(undefined);setEditError('');}}>Batal</button>
+             {edit.target.kind==='prompt'&&edit.target.answer!==edit.target.original&&<button type="button" disabled={busy} onClick={()=>{setEditError('');setEdit({...edit,value:edit.target.original});}}>Isi ayat asal</button>}
+           </div>
+           {editError&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Muat semula versi semasa dan buang suntingan ini?'))void apply(true);}}>Muat semula sesi</button>}
+         </div>}
+       </>}
        {entry.role==='notice'&&entry.result?.action==='staff'&&entry.result.text&&<div className="ca-staff-suggestion"><small>Cadangan untuk staf</small>{entry.result.text}</div>}
        {entry.result&&<details><summary>Sumber jawapan</summary>
          <p>{entry.result.source} · {entry.result.policy}</p>
@@ -80,16 +136,16 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
          {entry.result.faq&&<p>{entry.result.faq.title} · v{entry.result.faq.version}<br/>{entry.result.faq.reference}</p>}
        </details>}
      </div>)}
-     {busy&&<p role="status">Admin sedang menyemak…</p>}
+     {busy&&!edit&&<p role="status">Admin sedang menyemak…</p>}
    </div>
    {session?.waitingForStaff&&<p className="ca-chat-handoff">Kes ini perlu staf. Pilih Balasan staf untuk menyambung sebagai staf. Teks ini hanya digunakan dalam sesi ujian.</p>}
-   {scenario&&!session?.waitingForStaff&&!session?.complete&&session?.remaining!==0&&<div className="ca-row">
+   {!edit&&scenario&&!session?.waitingForStaff&&!session?.complete&&session?.remaining!==0&&<div className="ca-row">
      {session?.transcript.slice(-1)[0]?.result?.buttons&&[['ok','Betul'],['edit','Ubah'],['staff','Tanya admin']].map(([cmd,label])=>
        <button key={cmd} disabled={busy||!!file||!!text} onClick={()=>void send(false,cmd,label)}>{label}</button>)}
      <button disabled={busy||!!file||!!text} onClick={()=>void send(false,'','Gambar contoh')}>Gambar contoh (percuma)</button>
    </div>}
    {done?<p role="status">{session?.complete&&scenario?'Simulasi selesai. Tiada mesej, order atau bayaran sebenar.':session?.complete?'Simulasi sampai ke langkah draf order. Staf masih perlu semak sebelum order sebenar.':'Had 20 mesej dicapai. Mulakan conversation baharu untuk ujian seterusnya.'}</p>:
-   <form onSubmit={e=>{e.preventDefault();void send();}}>
+   <form hidden={!!edit} style={edit?{display:'none'}:undefined} onSubmit={e=>{e.preventDefault();void send();}}>
      <label>Hantar sebagai<select disabled={busy} value={role} onChange={e=>setRole(e.target.value as Input['role'])}>
        <option value="customer">Customer</option>
        {session?.waitingForStaff&&<option value="staff">Balasan staf</option>}
@@ -118,6 +174,6 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
    </form>}
    {notice&&<p role="status">{notice}</p>}
    {error&&<p role="alert">{error}</p>}
-   <small>Muat semula untuk kosongkan chat ujian. Ringkasan fail boleh diguna semula oleh akaun sama selama 24 jam. Audio perlu staf.</small>
+   <small>Pilih Conversation baharu untuk kosongkan chat ujian. Ringkasan fail boleh diguna semula oleh akaun sama selama 24 jam. Audio perlu staf.</small>
  </section>;
 }

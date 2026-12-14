@@ -25,3 +25,14 @@
 .ca .ca-vision button{margin-top:8px}
 .ca .ca-vision .ca-check{display:flex;align-items:flex-start;gap:8px}
 .ca .ca-vision .ca-check input[type=checkbox]{width:auto;margin-top:2px}
+
+.ca .ca-word-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px;white-space:normal}
+.ca .ca-word-row:empty{display:none}
+.ca .ca-word-row button{padding:4px 8px;color:#086b60;background:#f3faf8;border-color:#cce5df;font-size:12px}
+.ca .ca-word-row small{color:#086b60;margin:0}
+.ca .ca-word-editor{width:min(460px,100%);min-width:min(380px,100%);white-space:normal;margin-top:8px;padding-top:9px;border-top:1px solid #d2e2df}
+.ca .ca-bubble-assistant:has(.ca-word-editor){width:min(510px,94%);max-width:100%;box-sizing:border-box}
+.ca .ca-word-editor textarea{box-sizing:border-box;margin:5px 0;font-size:14px;resize:vertical}
+.ca .ca-word-editor small{line-height:1.45}
+.ca .ca-word-editor [role=alert]{margin:6px 0;color:#912e24}
+.ca .ca-word-editor .ca-row{gap:6px;flex-wrap:wrap;margin:8px 0}
