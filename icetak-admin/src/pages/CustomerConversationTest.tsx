@@ -83,12 +83,12 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
      {busy&&<p role="status">Admin sedang menyemak…</p>}
    </div>
    {session?.waitingForStaff&&<p className="ca-chat-handoff">Kes ini perlu staf. Pilih Balasan staf untuk menyambung sebagai staf. Teks ini hanya digunakan dalam sesi ujian.</p>}
-   {done?<p role="status">{session?.complete?'Simulasi sampai ke langkah draf order. Staf masih perlu semak sebelum order sebenar.':'Had 20 mesej dicapai. Mulakan conversation baharu untuk ujian seterusnya.'}</p>:
    {scenario&&!session?.waitingForStaff&&!session?.complete&&session?.remaining!==0&&<div className="ca-row">
      {session?.transcript.slice(-1)[0]?.result?.buttons&&[['ok','Betul'],['edit','Ubah'],['staff','Tanya admin']].map(([cmd,label])=>
        <button key={cmd} disabled={busy||!!file||!!text} onClick={()=>void send(false,cmd,label)}>{label}</button>)}
      <button disabled={busy||!!file||!!text} onClick={()=>void send(false,'','Gambar contoh')}>Gambar contoh (percuma)</button>
    </div>}
+   {done?<p role="status">{session?.complete&&scenario?'Simulasi selesai. Tiada mesej, order atau bayaran sebenar.':session?.complete?'Simulasi sampai ke langkah draf order. Staf masih perlu semak sebelum order sebenar.':'Had 20 mesej dicapai. Mulakan conversation baharu untuk ujian seterusnya.'}</p>:
    <form onSubmit={e=>{e.preventDefault();void send();}}>
      <label>Hantar sebagai<select disabled={busy} value={role} onChange={e=>setRole(e.target.value as Input['role'])}>
        <option value="customer">Customer</option>

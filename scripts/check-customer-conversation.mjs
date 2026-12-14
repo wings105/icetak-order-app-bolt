@@ -47,7 +47,8 @@ globalThis.__SIM_TEST__=async({body})=>{
  assert.ok(!JSON.stringify(body).includes(btoa('fixture')));
  calls++;assert.equal(body.action,'conversation');assert.equal(body.payload.channel,'whatsapp');
  if(fail)return {data:null,error:new Error('network')};
- return {data:{ok:true,session:await simulateConversation(body.payload,[],read,fixture)}};
+ return {data:{ok:true,session:await simulateConversation(body.payload,[],{...read,
+   quote:async cart=>({safe:true,items:cart.items.map(x=>({...x,price:10})),estimate:'2027-01-20',total:cart.items[0].qty*10})},fixture)}};
 };
 const {build}=await import('esbuild');
 const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
@@ -100,6 +101,17 @@ try{
  await act(async()=>find('Conversation baharu').click());
  assert.equal(document.querySelectorAll('.ca-bubble').length,0);
  console.log('PASS permitted file picker, invalid type, explicit billing action, reference-only replay and follow-up.');
+ await act(async()=>{const profile=document.querySelectorAll('select')[1];profile.value='trusted';profile.dispatchEvent(new window.Event('change',{bubbles:true}));});
+ await enter('nak repeat macam biasa');await enter('ya');await enter('1 pc');
+ await act(async()=>find('Gambar contoh (percuma)').click());
+ await enter('pickup 28/01/2027');
+ assert.ok(find('Betul')&&find('Tanya admin'));
+ await act(async()=>find('Ubah').click());
+ await enter('2 pcs');assert.match(document.querySelector('[role=log]').textContent,/× 2/);
+ await act(async()=>find('Betul').click());
+ assert.match(document.querySelector('[role=log]').textContent,/Cash Counter/);assert.equal(paid,1);
+ await act(async()=>find('Conversation baharu').click());
+ console.log('PASS repeat profile, simulated free image, correction and trusted pickup button.');
  await act(async()=>{const channel=document.querySelector('select');channel.value='shopee';channel.dispatchEvent(new window.Event('change',{bubbles:true}));});
  assert.equal(document.querySelector('select').value,'shopee');assert.equal(document.querySelectorAll('.ca-bubble').length,0);
  await act(async()=>root.unmount());
