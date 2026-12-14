@@ -29,7 +29,7 @@ function initialDraft(message:string,channel:string,test:Test):Draft{
  return draft;
 }
 function suggestions(question:string,res:Result){
- const names:Record<string,string>={edible:'edible',acrylic:'acrylic',burnaway:'burn away',printed:'printed topper',wafer:'wafer',mirror:'mirror gold'};
+ const names:Record<string,string>={edible:'edible',acrylic:'acrylic',burnaway:'burn away',printed:'printed topper',wafer:'wafer',mirror:'Mirror Gold Artpaper'};
  const product=names[res.kind||''];
  if(res.link&&product){
    const destination=res.link.startsWith('https://shopee.com.my/')?' di Shopee':' di website';

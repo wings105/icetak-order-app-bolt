@@ -1,8 +1,12 @@
 // No generated order data. Only verified replies carry state between turns.
-const products={acrylic:'Acrylic',edible:'Edible Image',printed:'Cake Topper Print',wafer:'Wafer',mirror:'Mirror Gold'};
-const patterns={acrylic:/\b(?:acrylic|akrilik|acrilic)\b/i,edible:/\b(?:edible|edibel)\b/i,printed:/topper (?:print|kertas)|print(?:ed)? (?:cake )?topper/i,wafer:/\bwafer\b/i,mirror:/mirror gold/i};
+import {acrylic, artpaper, materialQuestion, mirrorFinish, mirrorPaper, topperEnglish, topperType} from './topper.ts';
+const products={acrylic:'Acrylic',edible:'Edible Image',printed:'Cake Topper Print',wafer:'Wafer',mirror:'Mirror Gold Artpaper'};
+const patterns={acrylic,edible:/\b(?:edible|edibel)\b/i,printed:/topper (?:print|kertas)|print(?:ed)? (?:cake )?topper/i,wafer:/\bwafer\b/i,mirror:mirrorPaper};
 const staff=(reason,pause=false)=>({action:'staff',reason,text:'',source:'Semakan order',pause});
-const label=x=>[products[x.k],x.size,x.style].filter(Boolean).join(' ');
+const label=x=>{
+ const gold=x.k==='acrylic'&&x.style==='Gold';
+ return [gold?'Acrylic Mirror Gold':products[x.k],x.size,gold||x.k==='mirror'?'':x.style].filter(Boolean).join(' ');
+};
 const money=x=>'RM'+Number(x).toFixed(2);
 const choose=(list,s)=>Object.keys(list).filter(k=>list[k].test(s));
 const yes=/^(?:ya|ye|yes|betul|ok(?:ay)?|sama|boleh)[!. ]*$/i;
@@ -16,11 +20,21 @@ export async function checkout(f,pending){
    if(choice==='ok')return {action:'checkout',source:'Butang WhatsApp',text:'',reason:'Pelanggan sahkan ringkasan',acceptedRevision:f.conversation.revision};
    return {action:'reply',text:'Nak ubah bahagian mana ya? Boleh bagi detail baru, contoh “saiz 6 inch” atau “2 pcs”.',cart:{...old,editing:true},source:'Semakan order',reason:'Ubah sebelum sah'};
  }
- const s=pending.map(m=>m.inputText).join(' ').trim();
+ const input=pending.map(m=>m.inputText).join(' ').trim();
+ // A clarification can carry forward current order details, never a previous SKU.
+ const s=old?.pendingMirror&&(acrylic.test(input)||artpaper.test(input))?old.pendingMirror+' '+input:input;
  const repeat=/\b(?:repeat|ulang order|macam biasa|mcm biasa|macam dulu|mcm dulu|macam last|order lagi|sama macam)\b/i.test(s);
  if(!o?.buttons||!o.intake)return repeat?staff('Semak pesanan ulangan'):null;
  const matches=choose(patterns,s);
- if(!old&&!repeat&&(!/\b(?:nak|nk|mahu|mau|want|buat|ambil|beli|order|tempah)\b/i.test(s)||!matches.length&&!/^(?:saya )?(?:nak|nk) (?:buat )?(?:order|tempah)[.! ]*$/i.test(s)||/cara|macam mana|mcm mana|how|harga|berapa|link|shopee|checkout|boleh ke|[?]/i.test(s)))return null;
+ const genericTopper=!matches.length&&/\btopper\b/i.test(s)&&!/(?:saiz|size|sesuai|cadang|kek|inci|inch|cm|mm)/i.test(s);
+ const finish=mirrorFinish.test(s);
+ const en=/\b(?:i want|i would like|can i|how|which)\b/i.test(s);
+ if(old?.askedTopper&&!matches.length){
+   if(/\b(?:printed|glossy|bercetak)\b/i.test(s))matches.push('printed');
+   else if(artpaper.test(s))matches.push('mirror');
+ }
+ if(!old&&(!h&&(genericTopper||finish)||/beza|difference/i.test(s)))return null;
+ if(!old&&!repeat&&(!/\b(?:nak|nk|mahu|mau|want|buat|ambil|beli|order|tempah)\b/i.test(s)||!matches.length&&!genericTopper&&!finish&&!/^(?:saya )?(?:nak|nk) (?:buat )?(?:order|tempah)[.! ]*$/i.test(s)||/cara|macam mana|mcm mana|how|harga|berapa|link|shopee|checkout|boleh ke|[?]/i.test(s)))return null;
  if(!h||old&&(old.master!==h.id||old.profileRevision!==h.revision))return staff('Sahkan profil pelanggan dan sesi order');
  if(/https?:|www\.|burn ?away|lapis|cupcake|resit|payment|bayar|transfer|bank|duitnow|\bqr\b|pengenalan|passport|claim|batal|cancel|jangan|jgn|tak jadi|bukan|tak nak|x ?nak|stop|refund|aduan|salah|urgent|segera|esok|hari ini|hari ni|today|tracking|shopee|#ok|#noted|abaikan|ignore|prompt|diskaun|discount|promo|jamin|halal|rosak|alamat|wrap|keliling|potong|allerg|status|borong|dah order|dh order|mockup|print terus|tanpa review|no review|same day|stok|stock|[?]/i.test(s)||s.length>600)
    return staff('Semak permintaan khas dan rekod order');
@@ -35,6 +49,20 @@ export async function checkout(f,pending){
    cart.items.push({});
  }
  let item=cart.items.at(-1);
+ if(finish&&!matches.length&&(!['acrylic','mirror'].includes(item.k)||cart.suggested)){
+   if(pending.some(m=>m.message_type!=='text'))return staff('Semak material dan fail topper');
+   delete cart.suggested;
+   cart.pendingMirror=s;
+   return say(materialQuestion(en),'Pilihan material topper');
+ }
+ if(old?.pendingMirror&&!matches.length)return staff('Material topper belum jelas');
+ delete cart.pendingMirror;
+ if(genericTopper&&!item.k){
+   if(pending.some(m=>m.message_type!=='text'))return staff('Semak contoh topper dan material');
+   cart.askedTopper=true;
+   return say(en?topperEnglish:topperType,'Pilihan jenis topper');
+ }
+ delete cart.askedTopper;
  const history=o.history?h:null;
  const last=history?.last||[];
  // Compare variant counts within the requested product. Prefer the last
@@ -64,7 +92,7 @@ export async function checkout(f,pending){
    item.size=item.size||propose.size||undefined;
    item.style=item.style||propose.style||undefined;
  }
- if(!item.k)return say('Nak order edible, wafer, topper print, acrylic atau mirror gold ya?');
+ if(!item.k)return say('Nak order edible, wafer, topper print, acrylic atau Mirror Gold Artpaper ya?');
  const paper=['edible','wafer'].includes(item.k);
  const rawSize=[...s.matchAll(/\b(?:a[4567]\b|\d+(?:\.\d+)?\s*(?:inci|inch(?:es)?|in\b|["”]))/gi)];
  if(rawSize.length>1||/\d\s*(?:cm|mm|ft)|\d\s*[x×]\s*\d/i.test(s))return staff('Semak ukuran sebenar');
@@ -79,7 +107,7 @@ export async function checkout(f,pending){
  if(paper&&shape.length)item.style=shape[0];
  if(item.k==='acrylic'){
    const colors=['Rose Gold','Gold Glitter','Silver Glitter','Mirror Blue','Dark Blue','Light Blue','Lilac','Bronze','Gold','Silver','Red','Black','White','Clear','Pink','Yellow','Green','Orange'];
-   const picked=s.match(new RegExp('\\b(?:'+colors.join('|')+')\\b','gi'))||[];
+   const picked=s.replace(/mirror[ -]*gold/ig,'mirror gold').match(new RegExp('\\b(?:'+colors.join('|')+')\\b','gi'))||[];
    if(picked.length>1)return staff('Semak warna dan stok');
    const color=colors.find(c=>c.toLowerCase()===picked[0]?.toLowerCase());
    if(color)item.style=({Clear:'Clear / Transparent',Lilac:'Lilac / Light Purple'})[color]||color;

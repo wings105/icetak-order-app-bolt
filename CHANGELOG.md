@@ -1,3 +1,7 @@
+# 2026-12-14 — Topper materials in Admin Pelanggan
+
+- [VERIFIED] Admin Pelanggan uses the full Mirror Gold Artpaper name and asks which material the customer wants when only the mirror gold finish is specified. Controlled conversations confirmed separate Acrylic Mirror Gold and Mirror Gold Artpaper quotes, catalog links and order summaries. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-14 — Repeat orders in Admin Pelanggan
 
 - [PRODUCTION] WhatsApp order collection adds optional repeat suggestions from settled orders, CRM controls, itemized quotes, approval buttons and a conversation simulator. Pickup and prepaid use separate approval paths. Controlled tests use synthetic inputs. Live provider delivery, payment and ClickUp acceptance remain pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

@@ -69,6 +69,14 @@ try{
    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(field,text);
    field.dispatchEvent(new window.Event('input',{bubbles:true}));
  });await act(async()=>document.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})));};
+ await enter('Saya nak order cake topper personalized');
+ assert.match(document.querySelector('[role=log]').textContent,/Nak topper acrylic, printed atau Mirror Gold Artpaper\?/);
+ await enter('mirror gold');
+ assert.match(document.querySelector('[role=log]').textContent,/Acrylic Mirror Gold atau Mirror Gold Artpaper/);
+ await enter('acrylic');
+ assert.match(document.querySelector('[role=log]').textContent,/A6 standard/);
+ await act(async()=>find('Conversation baharu').click());
+ console.log('PASS rendered full material names and mirror gold clarification.');
  await enter('nk order edible');assert.match(document.querySelector('[role=log]').textContent,/Nak saiz berapa/);
  await enter('6 inci');assert.match(document.querySelector('[role=log]').textContent,/Nak bulat/);
  for(const text of sequence.slice(2))await enter(text);

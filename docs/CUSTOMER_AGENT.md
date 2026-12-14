@@ -20,7 +20,8 @@ Mulakan dengan soalan pelanggan. Kalau dia terus bagi produk dan ukuran, sambung
 | 6 inci | Nak bulat, petak atau bentuk love? |
 | bulat | Boleh hantar gambar yang nak print? |
 | Ambil tempahan selepas cukup gambar dan ukuran | Tanya jumlah, kemudian tarikh guna dan pilihan pickup atau pos jika belum diberi. |
-| nk order topper | Nak topper acrylic, printed atau mirror gold? |
+| mirror gold | Nak Acrylic Mirror Gold atau Mirror Gold Artpaper ya? |
+| nk order topper | Nak topper acrylic, printed atau Mirror Gold Artpaper? |
 | kek 6 inci, topper saiz apa sesuai? | Topper 5–5.5 inci biasanya ngam. Nak tulis apa ya? |
 | edible keliling kek 6 inci | Tinggi bahagian yang nak balut tu berapa inci ya? |
 | dh order shopee | Boleh copy Order ID sini? Kita check dulu ya. |
@@ -100,7 +101,7 @@ Padanan tajuk dan soalan alternatif yang diterbitkan boleh menetapkan ayat jawap
 | Burn Away Combo | Gambar atas dan bawah, ukuran setiap lapisan | Wafer di atas, edible di bawah. Labelkan dua fail. Asingkan jika ukuran berbeza. |
 | Printed / Glossy Topper | Tema, gambar, ejaan nama, umur, bilangan dan ruang atas kek | Semak template dan item. Ingatkan pelanggan keluarkan hiasan sebelum potong kek. |
 | Acrylic Cake Topper | Wording, warna, saiz kertas, lebar sebenar dan kedudukan | Semak kesesuaian lettering dan stick di Workspace Acrylic. Jangan janjikan saiz khas tanpa semakan. |
-| Mirror Gold Artpaper | Wording, saiz dan bilangan | Terangkan bahan kertas mirror gold. Elak kelembapan. |
+| Mirror Gold Artpaper | Wording, saiz dan bilangan | Gunakan nama penuh Mirror Gold Artpaper. Untuk Acrylic Mirror Gold, pilih acrylic warna Gold. Jika material tak jelas, tanya dahulu sebelum beri harga, pautan atau ringkasan. Elak kelembapan. |
 
 Cadangan awal untuk topper atas kek dalam inci
 

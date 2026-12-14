@@ -5,7 +5,8 @@ type Item={k:string;size?:string;style?:string;n90:number;n180:number};
 type Profile={id:string;name?:string;suffix?:string;candidate:boolean;blocked:boolean;revision:number;policy:string;preferred:string;
  counts:{total90:number;total180:number;pickups:number;pickups180:number;unsettled:boolean};
  products:Item[];variants:Item[];last:Item[]};
-const label=(x:Item)=>[x.k,x.size,x.style].filter(Boolean).join(' ');
+const product=(k:string)=>k==='mirror'?'Mirror Gold Artpaper':k;
+const label=(x:Item)=>[product(x.k),x.size,x.k==='mirror'?'':x.style].filter(Boolean).join(' ');
 const eligible=(p:Profile)=>p.candidate&&!p.blocked;
 async function call(action:string,payload:object){
  const {data,error}=await supabase.functions.invoke('customer-agent',{body:{action,payload}});
@@ -38,7 +39,7 @@ export default function CustomerHabits({masterId}:{masterId?:string}){
      {!masterId&&<label className="ca-check"><input type="checkbox" disabled={busy||!eligible(p)||p.policy!=='normal'} checked={selected.includes(p.id)}
        onChange={e=>select(e.target.checked?[...selected,p.id]:selected.filter(id=>id!==p.id))}/>{p.name} · …{p.suffix}</label>}
      <p>Order {p.counts.total90} / {p.counts.total180} · Pickup {p.counts.pickups} / {p.counts.pickups180} · {p.blocked?'Profil disekat':p.counts.unsettled?'Ada tunggakan pickup':eligible(p)?'Layak dipertimbangkan':'Belum layak'}</p>
-     <p>Produk {p.products.map(x=>x.k+' '+x.n90+'/'+x.n180).join(', ')||'—'}</p>
+     <p>Produk {p.products.map(x=>product(x.k)+' '+x.n90+'/'+x.n180).join(', ')||'—'}</p>
      <p>Kerap dipesan · {p.variants.map(x=>label(x)+' ('+x.n90+'/'+x.n180+')').join(', ')||'—'}</p>
      <p>Terakhir · {p.last.map(label).join(', ')||'—'}</p>
      <fieldset disabled={!manage||busy}>

@@ -152,7 +152,7 @@ function loading(title: string) {
   root.innerHTML = shell(title, '<main class="catalog-route-main"><div class="catalog-loading"><i></i><b>Sedang cari produk…</b></div></main>');
   bindShell();
 }
-const CATEGORY_LABELS: Record<string,string> = {printed:'Cake Topper Glossy',edible:'Edible Image',acrylic:'Acrylic',mirror:'Mirror Gold',wafer:'Wafer Paper',burnaway:'Burn Away'};
+const CATEGORY_LABELS: Record<string,string> = {printed:'Cake Topper Glossy',edible:'Edible Image',acrylic:'Acrylic',mirror:'Mirror Gold Artpaper',wafer:'Wafer Paper',burnaway:'Burn Away'};
 function priceLabel(product:CatalogProduct){
   if(product.priceMin==null)return 'Lihat pilihan';
   const format=(n:number)=>`RM${Number(n).toFixed(Number.isInteger(Number(n))?0:2)}`;

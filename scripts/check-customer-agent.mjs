@@ -12,7 +12,7 @@ const ask=(q,opts={})=>decide({conversation:{channel:'whatsapp'},messages:[incom
  status:async()=>'',price:async()=>20,...opts});
 test('shop and channel routing',async()=>{
  for(const kind of Object.keys(products)){
-  const q='link '+kind;
+  const q='link '+(kind==='mirror'?'Mirror Gold Artpaper':kind);
   assert.match((await ask(q)).text,/shop\.decocake\.my/);
   const r=await ask(q,{conversation:{channel:'shopee'}});
   assert.match(r.text,/shopee\.com\.my/);assert.doesNotMatch(r.text,/decocake\.my/);
@@ -260,12 +260,12 @@ test('enquiries stay separate from direct purchase and from price questions',asy
  assert.match((await conversation('can i order edible?','5 inch'))[1].text,/Round/);
  assert.match((await conversation('boleh order?','edible'))[1].text,/saiz/);
  const topper=await conversation('nk order topper','acrylic','A6','Happy Birthday Mira');
- assert.match(topper[0].text,/acrylic, printed atau mirror/);
+ assert.equal(topper[0].text,'Nak topper acrylic, printed atau Mirror Gold Artpaper?');
  assert.match(topper[1].text,/A6/);
  assert.match(topper[2].text,/tulis/);
  assert.match(topper[3].text,/keping/);
  assert.match((await sim('nk order printed')).text,/tema/);
- assert.match((await sim('nk order mirror gold A6')).text,/tulis/);
+ assert.match((await sim('nk order mirror gold artpaper A6')).text,/tulis/);
 });
 test('variant-only replies resolve the immediately preceding direct price request',async()=>{
  const price=await conversation('harga edible','4 inci','petak');
@@ -501,5 +501,47 @@ test('WhatsApp worker sends bound IDs and checks receipt permission again after 
    assert.equal(accepts,Number(['pickup','prepaid','staff','uncertain','blocked'].includes(path)));
    if(path==='offer')assert.deepEqual(last.interactive.action.buttons.map(b=>b.reply.id),['ico:job:ok','ico:job:edit','ico:job:staff']);
    if(path==='prepaid')assert.match(last.message,/order-review\.html\?token=mock-token/);
+ }
+});
+
+test('Mirror Gold Artpaper and Acrylic Mirror Gold use distinct product links and explicit material prompts',async()=>{
+ const question='Nak Acrylic Mirror Gold atau Mirror Gold Artpaper ya?';
+ for(const channel of ['whatsapp','shopee']){
+   assert.equal((await sim('Saya nak order cake topper personalized',[],channel)).text,'Nak topper acrylic, printed atau Mirror Gold Artpaper?');
+   for(const q of ['mirror gold','nk order mirror gold A6','link mirror gold','harga mirror gold A6']){
+     const r=await sim(q,[],channel);
+     assert.equal(r.text,question);assert.equal(r.kind,undefined);assert.equal(r.link,undefined);
+   }
+ }
+ for(const q of ['acrylic mirror gold','mirror gold acrylic','akrilik mirror gold']){
+   const r=await sim('link '+q);
+   assert.equal(r.kind,'acrylic');assert.match(r.link,/acrylic-cake-topper/);
+ }
+ for(const q of ['mirror gold artpaper','art paper mirror gold','mirror artpaper']){
+   const r=await sim('link '+q);
+   assert.equal(r.kind,'mirror');assert.match(r.link,/mirror-gold-artpaper/);
+   assert.match(r.text,/Mirror Gold Artpaper/);
+ }
+ assert.equal((await sim('nak order acrylic dan mirror gold artpaper')).action,'staff');
+ assert.match((await sim('Apa beza acrylic dengan mirror artpaper?')).text,/Acrylic Mirror Gold.*Mirror Gold Artpaper/);
+ assert.match((await conversation('harga mirror gold A6','acrylic'))[1].text,/Acrylic Cake Topper A6 Standard/);
+ assert.match((await conversation('harga mirror gold A6','artpaper'))[1].text,/Mirror Gold Artpaper A6 Standard/);
+ assert.match((await conversation('nak order topper','artpaper','A6'))[2].text,/tulis/);
+ assert.match((await conversation('nak order mirror gold A6','acrylic'))[1].text,/tulis/);
+ assert.match((await conversation('nak order acrylic','mirror gold','A6'))[2].text,/tulis/);
+ assert.match((await conversation('link mirror gold','artpaper'))[1].text,/mirror-gold-artpaper/);
+ assert.match((await conversation('link mirror gold','acrylic'))[1].text,/acrylic-cake-topper/);
+});
+test('the confirmation cart preserves material and Gold pricing after clarification',async()=>{
+ const first='nak order mirror gold A6 1 pc nama "Aina" pickup 28/01/2027';
+ for(const [choice,k,label] of [['artpaper','mirror','Mirror Gold Artpaper'],['acrylic','acrylic','Acrylic Mirror Gold']]){
+   for(const turns of [[first,choice],[first.replace('mirror gold',choice+' mirror gold')],['Saya nak order cake topper personalized',first,choice]]){
+     const r=await scenarioRun(turns);
+     const answer=r.transcript.at(-1).result;
+     assert.equal(answer.buttons,true,JSON.stringify(r.transcript.map(x=>x.text)));
+     const item=answer.cart.items[0];assert.equal(item.k,k);assert.equal(item.style,'Gold');
+     assert.equal(item.size,'A6 Standard');assert.equal(item.wording,'Aina');assert.ok(answer.text.includes(label));
+     if(turns.length>1)assert.equal(r.transcript.at(-3).result.buttons,undefined);
+   }
  }
 });

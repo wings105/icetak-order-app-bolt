@@ -53,7 +53,7 @@ export const ADMIN_PRODUCTS: Record<AdminProductKind, AdminProductConfig> = {
     defaultSize: '1 pc', defaultStyle: 'Happy Birthday', defaultReview: 'Need Review',
   },
   mirror: {
-    label: 'Mirror Gold Artpaper', shortLabel: 'Mirror Gold', tag: 'Premium',
+    label: 'Mirror Gold Artpaper', shortLabel: 'Mirror Gold Artpaper', tag: 'Premium',
     image: 'https://icetak.myshopify.com/cdn/shop/products/d1e36d97-b781-45d2-aa72-b66ea994ecdb_360x.jpg',
     process: ['Pre-order', 'Urgent'], sizes: ['A7 Mini', 'A6 Standard', 'A5 Large'], styles: ['Gold'],
     defaultSize: 'A7 Mini', defaultStyle: 'Gold', defaultReview: 'No Review',

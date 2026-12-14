@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {supabase} from '../lib/supabase';
 import type {ProductRow} from './ProductList';
-const kinds=[['printed','Cake Topper Glossy'],['edible','Edible Image'],['acrylic','Acrylic'],['mirror','Mirror Gold'],['wafer','Wafer Paper'],['burnaway','Burn Away']];
+const kinds=[['printed','Cake Topper Glossy'],['edible','Edible Image'],['acrylic','Acrylic'],['mirror','Mirror Gold Artpaper'],['wafer','Wafer Paper'],['burnaway','Burn Away']];
 function issue(value:string){if(value==='PRODUCT_CHANGED_RELOAD')return 'Produk berubah. Muat semula dan preview lagi.';if(value==='CATALOG_DESIGN_REQUIRED')return 'Produk asas dikekalkan; pilih produk katalog.';if(value.startsWith('REVIEW_REQUIRED:'))return 'Perlu semakan: '+value.slice(16).replace(/[\[\]"]/g,'');if(value.startsWith('NOT_READY:'))return 'Belum lengkap: '+value.slice(10).replace(/[\[\]"]/g,'');return value;}
 type Result={id:string;name?:string;ok:boolean;error?:string;kind?:string};
 export default function CatalogBulk({rows,onClose,onApplied,operation:initialOperation='prepare',eventId}:{rows:ProductRow[];onClose:()=>void;onApplied:(message:string)=>void;operation?:string;eventId?:string}){

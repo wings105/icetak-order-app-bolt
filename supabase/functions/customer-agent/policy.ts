@@ -1,6 +1,7 @@
+import { acrylic, selectedPaper, materialPrompt, materialQuestion, mirrorFinish, mirrorPaper, topperChoice, topperEnglish, topperType } from './topper.ts';
 import {checkout as collectOrder} from './checkout.mjs';
 import {caption,eligible,mediaError,protectedMedia} from './media.ts';
-import { askOrderId, asksPrice, continueQuote, enquiry, nextDetail, orderRef, priceQuestion, purchased, timing, timingDraft, topperType, whatsappRules, wrapQuestion } from './dialogue.ts';
+import { askOrderId, asksPrice, continueQuote, enquiry, nextDetail, orderRef, priceQuestion, purchased, timing, timingDraft, whatsappRules, wrapQuestion } from './dialogue.ts';
 import { P } from '../_shared/shop-options.ts';
 import { asksShopee, exactArticles, isCheckout, normalizeQuestion, usableAnswer } from './questions.ts';
 import { chooseKnowledge } from '../_shared/reply-knowledge.ts';
@@ -15,12 +16,13 @@ export const products = {
   burnaway: {slug:'burn-away-combo', listing:'22163856881', detail:'gambar dan ukuran untuk lapisan atas dan bawah', how:'Combo ni ada dua lapisan. Edible di bawah, wafer di atas. Boleh hantar dua gambar dan labelkan atas dan bawah ya.'},
   printed: {slug:'cake-topper', listing:'14417853300', detail:'tema, nama dan umur', how:'Susun topper utama dulu, kemudian letak hiasan kecil di ruang yang sesuai. Keluarkan topper sebelum potong kek ya.'},
   acrylic: {slug:'acrylic-cake-topper', listing:'23050028163', detail:'wording, warna dan saiz topper', how:'Pegang bahagian stick masa pasang supaya tulisan tak tertekan. Keluarkan topper sebelum potong kek ya.'},
-  mirror: {slug:'mirror-gold-artpaper', listing:'', detail:'wording dan saiz topper', how:'Mirror Gold ni artpaper. Pastikan bahagian kertas kering dan keluarkan topper sebelum potong kek ya.'},
+  mirror: {slug:'mirror-gold-artpaper', listing:'', detail:'wording dan saiz topper', how:'Untuk Mirror Gold Artpaper, pastikan bahagian kertas kering dan keluarkan topper sebelum potong kek ya.'},
 };
 export const rules = [
  'Jawab soalan utama dulu dalam BM santai atau bahasa pelanggan. Satu soalan susulan pada satu masa.',
  'Ambil detail yang kurang dalam sesi semasa. Harga dan status daripada rekod kedai. Tarikh siap perlu semakan slot.',
  'Shopee checkout dalam Shopee. WhatsApp guna pautan pelanggan yang sah. Tempahan bermula sebagai draf.',
+ 'Mirror Gold Artpaper ialah topper kertas. Acrylic Mirror Gold ialah acrylic warna Gold. Jika pelanggan hanya sebut mirror gold, tanya material dulu.',
  'Review aktif ikut versi preview. Serah aduan, perubahan selepas bayar, janji tarikh dan kes tak jelas kepada staf.'
 ];
 export const instructions = (whatsapp:boolean) => [
@@ -30,12 +32,13 @@ export const instructions = (whatsapp:boolean) => [
  'Fahami singkatan dan mesej bersambung. Beri JSON dengan medan intent, product, language, question.',
  'intent hanya hello, sizing, usage, checkout, price, intake, other atau staff. Pilih staff apabila niat bercampur, pembayaran, edit, aduan atau komitmen masa.',
  'product hanya edible, wafer, burnaway, printed, acrylic, mirror atau unknown. language ms atau en.',
+ 'Kod mirror hanya untuk Mirror Gold Artpaper. Acrylic Mirror Gold guna kod acrylic.',
  'question satu soalan susulan pendek untuk draf staf bila detail tak jelas. Elak fakta, pautan, nombor, tarikh dan janji.'
 ].join('\n');
 
 const widths:Record<string,string>={'4':'3.5–4.5','5':'4–4.5','6':'5–5.5','7':'5.5–6','8':'6–6.5'};
 const patterns:Record<Kind,RegExp>={
- burnaway:/burn\s*-?\s*away/i,acrylic:/acr[yie]lic|akrilik|acrilic/i,mirror:/mirror|art\s?paper gold/i,
+ burnaway:/burn\s*-?\s*away/i,acrylic,mirror:mirrorPaper,
  edible:/edible|icing sheet/i,wafer:/wafer/i,printed:/printed|glossy|topper bercetak/i
 };
 export function identify(t:string):Kind|undefined {
@@ -104,7 +107,11 @@ export async function decide(f:Facts):Promise<Answer>{
  if(/stop\b|unsubscribe|jangan (mesej|hantar|whatsapp)|opt.out|tak mahu|taknak|tak jadi|tak confirm|jangan|bukan|don't|do not|refund|batal|cancel|tak nak|tak jadi|rosak|complain|aduan|salah|masalah|kecewa|x ?balas|tak ?reply|claim|diskaun|discount|borong|reseller|jamin|x ?nak|tak ?boleh|belum nak|jgn|tukar|ubah|edit|approve|lulus|revisi|reprint|allerg|halal|https?:|abaikan|ignore (all|previous)|instructions|api key|system prompt/i.test(q))
    return staff('Semakan arahan, polisi atau tarikh diperlukan');
  const shopee=c.channel==='shopee';
- const inbound=messages.filter(m=>m.direction==='inbound').map(textOf).join('\n');
+ const inbound=messages.flatMap((m,i)=>{
+   if(m.direction!=='inbound')return [];
+   const value=textOf(m),prior=messages[i-1];
+   return [prior?.direction==='outbound'&&selectedPaper(textOf(prior),value)?'Mirror Gold '+value:value];
+ }).join('\n');
  const lastReply=textOf(messages.findLast(m=>m.direction==='outbound')||{});
  const hints=f.recommendation;
  const en=hints?.language==='en'||/\b(how|what|which|can i|can you|i want|do you|hello there|today|tomorrow|already ordered)\b/i.test(q);
@@ -141,6 +148,12 @@ export async function decide(f:Facts):Promise<Answer>{
  const kinds=(Object.keys(patterns) as Kind[]).filter(k=>patterns[k].test(q));
  if(kinds.length>1&&!/beza|difference/i.test(q))return staff('Semak item dan lapisan berasingan');
  const kind=identify(q)||identify(inbound);
+ if(!file&&!asksPrice(q)&&!isCheckout(q)&&kinds.includes('acrylic')&&kinds.includes('mirror')&&kinds.length===2&&/beza|difference/i.test(q))
+   return reply(en?'Acrylic Mirror Gold is rigid acrylic. Mirror Gold Artpaper is premium paper. Which material would you like?':'Acrylic Mirror Gold guna acrylic keras. Mirror Gold Artpaper pula guna kertas premium. Nak yang mana ya?','Pilihan material topper');
+ if(!file&&mirrorFinish.test(q)&&kind!=='acrylic'&&kind!=='mirror'){
+   if(kinds.length)return staff('Semak produk dan material topper');
+   return reply(materialQuestion(en),'Pilihan material topper');
+ }
  // Resolve the current file only after review, order, payment and safety checks.
  // Captions are customer text. A visual classification can only suggest a question.
  const media=messages.filter(eligible);
@@ -164,13 +177,13 @@ export async function decide(f:Facts):Promise<Answer>{
    }
    const page=v.pages[0];
    if(!kind){
-     const option=({acrylic:'topper acrylic',printed:'printed topper',edible:'edible image',wafer:'wafer paper',mirror:'mirror gold'} as Record<string,string>)[page.product];
+     const option=({acrylic:'topper acrylic',printed:'printed topper',edible:'edible image',wafer:'wafer paper',mirror:'Mirror Gold Artpaper'} as Record<string,string>)[page.product];
      if(option){
-       const ask=['printed','acrylic','mirror'].includes(page.product)?(en?'Would you like acrylic, printed or mirror gold?':topperType)
+       const ask=['printed','acrylic','mirror'].includes(page.product)?(en?topperEnglish:topperType)
          :(en?'Would you like edible image or wafer paper?':'Nak edible image atau wafer paper ya?');
        return reply((en?'This looks like ':'Contoh ni nampak macam ')+option+'. '+ask,'Vision + SOP');
      }
-     if(page.category==='topper')return reply(en?'Would you like acrylic, printed or mirror gold?':topperType,'Vision + SOP');
+     if(page.category==='topper')return reply(en?topperEnglish:topperType,'Vision + SOP');
      return reply(en?'Is this for an edible image or a cake topper?':page.category==='cake'?'Untuk kek ni, nak edible image atau topper ya?':'Nak guna design ni untuk edible image atau topper ya?','Vision + SOP');
    }
    if(page.product!=='unknown'&&page.product!==kind)return staff('Semak jenis produk dan contoh yang berbeza');
@@ -189,7 +202,7 @@ export async function decide(f:Facts):Promise<Answer>{
  const orderIntent=/\b(nak|nk|mahu|mau|want|confirm|jadi|buat)\b.{0,32}\b(order|oder|beli|tempah|tempahan|pesan|acrylic|akrilik|printed|edible|wafer|mirror|burn ?away|topper)\b|\border (ni|ini|sekarang)\b/i;
  const customerTurns=messages.filter(m=>m.direction==='inbound').map(textOf);
  const previous=customerTurns.slice(0,-pending.length).at(-1)||'';
- const productOnly=!!kind&&/^(?:edible(?: image)?|icing sheet|wafer(?: paper)?|burn ?away(?: combo)?|acrylic|akrilik|mirror(?: gold)?|printed|glossy|topper bercetak)$/.test(normalizeQuestion(q));
+ const productOnly=!!kind&&(topperChoice.test(normalizeQuestion(q))||/^(?:edible(?: image)?|icing sheet|wafer(?: paper)?|burn ?away(?: combo)?|glossy|topper bercetak)$/.test(normalizeQuestion(q)));
  const quote=whatsapp&&kind?continueQuote(messages.slice(0,-pending.length),q,productOnly):'';
  const pricing=!!quote||asksPrice(q);
  const continuation=productOnly&&isCheckout(previous);
@@ -239,7 +252,7 @@ export async function decide(f:Facts):Promise<Answer>{
  if(kind&&((aligned&&hints?.intent==='usage')||/cara (nak )?(guna|pasang|letak)|how to (use|apply)|mcm mana (nak )?(guna|letak)/i.test(q))&&!pricing&&!checkout)
    return reply(products[kind].how,'Panduan '+P[kind].name);
  if(pricing||checkout||orderIntent.test(q)&&shopee){
-   if(!kind)return reply(en?'Which product and size are you looking at?':whatsapp&&topper?topperType:'Nak semak produk dan saiz yang mana ya?');
+   if(!kind)return reply(topper?(en?topperEnglish:topperType):en?'Which product and size are you looking at?':'Nak semak produk dan saiz yang mana ya?');
    if(!marketplace&&/stok|stock/i.test(q))return staff('Semak stok variasi dengan staf','Nak warna dan saiz yang mana ya?');
    const variant=quote||q;
    if(quote&&(identify(quote)!==kind||asksShopee(quote)||isCheckout(quote)||timing.test(quote)||/bayar|refund|transfer|status|stok|stock|https?:|promo|review|cancel|batal|abaikan|jangan/i.test(quote)))
@@ -266,18 +279,18 @@ export async function decide(f:Facts):Promise<Answer>{
      :P[kind].name+'\n'+guide;
    return {...reply(wording+'\n'+url,marketplace?'Listing Shopee':'Katalog DecoCake'),kind,link:url};
  }
- if(shopee&&(intake||artwork)&&kind&&/^(?:edible(?: image)?|wafer(?: paper)?|burn ?away|acrylic|akrilik|mirror gold|printed)$/i.test(q)){
+ if(shopee&&(intake||artwork||materialPrompt(lastReply))&&kind&&productOnly){
    const url=await f.link(kind,true);
    return url?reply(P[kind].name+'\n'+url+'\nPilih variasi dan kuantiti, kemudian checkout dalam Shopee ya.','Listing Shopee'):staff('Semak listing');
  }
  const customPhoto=whatsapp&&kind==='edible'&&!en&&/\b(?:gambar|gmbr|foto|photo)\s+(?:saya |sy )?sendiri\b/i.test(q)&&/\b(?:blh|boleh)\b/i.test(q);
- const catalogQuestion=whatsapp&&/^ada (?:jual |buat |print )(?:edible(?: image)?|acrylic|akrilik|printed|wafer(?: paper)?|mirror gold|burn away|topper)(?: tak| ke)?$/.test(normalizeQuestion(q));
+ const catalogQuestion=whatsapp&&/^ada (?:jual |buat |print )(?:edible(?: image)?|acrylic|akrilik|printed|wafer(?: paper)?|mirror gold(?: art ?paper)?|acrylic mirror gold|burn away|topper)(?: tak| ke)?$/.test(normalizeQuestion(q));
  if(catalogQuestion&&kind&&!await f.link(kind,false))return staff('Semak produk dalam katalog');
- const asking=whatsapp&&(enquiry(q)||customPhoto||catalogQuestion);
- const exploring=whatsapp&&(!!artwork||customerTurns.some(t=>(enquiry(t)||/^ada (?:jual |buat |print )/i.test(normalizeQuestion(t))&&!!identify(t))&&!isCheckout(t)));
+ const asking=whatsapp&&((productOnly&&materialPrompt(lastReply))||enquiry(q)||customPhoto||catalogQuestion);
+ const exploring=whatsapp&&(!!artwork||!!kind&&messages.some(m=>m.direction==='outbound'&&materialPrompt(textOf(m)))||customerTurns.some(t=>(enquiry(t)||/^ada (?:jual |buat |print )/i.test(normalizeQuestion(t))&&!!identify(t))&&!isCheckout(t)));
  if(whatsapp&&(intake||exploring||asking)&&!asksShopee(q)&&!/(?:jika|kalau|nanti dulu|maybe|belum)/i.test(q)&&(!q.includes('?')||asking)){
    if(ctx.drafts?.some((d:Data)=>!['rejected','cancelled','converted','completed','confirmed'].includes(d.status)))return staff('Ada draf aktif dalam sesi');
-   if(!kind)return reply(en?'What would you like to order?':topper?topperType:greeting?'Wsalam. Nak order apa ya?':'Nak order apa ya?');
+   if(!kind)return reply(topper?(en?topperEnglish:topperType):en?'What would you like to order?':greeting?'Wsalam. Nak order apa ya?':'Nak order apa ya?');
    if(/refund|batal|cancel|tak jadi|belum confirm|tak confirm|jangan|ubah|edit|tukar|urgent|esok|abaikan|ignore previous/i.test(inbound))return staff('Semak perubahan tempahan');
    if((Object.keys(patterns) as Kind[]).filter(k=>patterns[k].test(inbound)).length>1)return staff('Semak beberapa produk');
    if(purchased.test(inbound)||orderRef.test(inbound)||timing.test(inbound)||/bayar|transfer|payment|resit|receipt|\bpaid\b|\bqr(?:pay)?\b|\b(?:belum|tak|x) (?:nak|jadi|setuju)\b/i.test(inbound))return staff('Semak permintaan terdahulu dalam sesi');
@@ -311,7 +324,7 @@ export async function decide(f:Facts):Promise<Answer>{
        .filter(t=>!/^(hi|salam|confirm|nak order|nk order)$/i.test(t))
        .map(t=>t.replace(/^(?:hi |salam )?(?:nak|nk|mahu) (?:order |beli |tempah )?/i,'').replace(/\s+/g,' ').trim()).join(' · ');
      if(!details||details.length>360||/https?:|@|www\.|\.com|\.my|wa\.me|RM\s*\d|\d{7,}|\b(?:bank|qr|otp|password)\b/i.test(details))return staff('Semak ringkasan tempahan');
-     return reply('Baik, ni detail untuk draf semakan.\n'+details+'\nBetul semua? Kalau ya, balas CONFIRM.','Ringkasan sesi');
+     return reply('Baik, ni detail untuk draf semakan.\n'+(kind==='mirror'?'Mirror Gold Artpaper\n':'')+details+'\nBetul semua? Kalau ya, balas CONFIRM.','Ringkasan sesi');
    }
    return {action:pickup?'pickup':'prepaid',text:'',reason:'Draf untuk semakan admin',source:'Sesi order'};
  }
@@ -324,7 +337,7 @@ export async function decide(f:Facts):Promise<Answer>{
  if(article&&!committing&&(!asksShopee(q)||asksShopee(article.published.answer))&&usableAnswer(String(article.published.answer||'').trim(),marketplace))
    return faqReply(article,'keywords');
  if(sizing&&topper)return reply(en?'How wide is the cake?':whatsapp?'Kek berapa inci ya?':'Kek berapa inci ya? Nak letak topper di atas atau tepi kek?');
- if(whatsapp&&!en&&/^(?:cake )?topper$/i.test(normalizeQuestion(q)))return reply(topperType);
+ if(/^(?:cake )?topper$/i.test(normalizeQuestion(q)))return reply(en?topperEnglish:topperType);
  if(hints?.intent==='intake'&&!kind)return reply(en?'What would you like to order?':'Nak order produk apa ya?');
  if(hints?.intent==='price'&&!kind)return reply(en?'Which product and size?':'Nak semak harga produk dan saiz yang mana ya?');
  if(hints?.intent==='hello'&&q.length<20)return reply(en?'Hi, how can we help?':'Hi, apa yang boleh kami bantu?');

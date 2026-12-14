@@ -1,3 +1,4 @@
+import { materialPrompt, selectedPaper, topperChoice, topperType } from './topper.ts';
 import { normalizeQuestion } from './questions.ts';
 import type { Data, Kind } from './policy.ts';
 
@@ -16,7 +17,6 @@ const cakeMeasure = /(?:kek|cake)\s*(?:(?:saiz|size|sz|diameter)\s*)?\d+(?:[.,]\
 const shape = /\b(?:bulat|round|petak|square|love|hati|rectangle|segi empat|custom shape)\b/i;
 const sizes = 'A7 mini, A6 standard atau A5 large';
 const sizeOptions = 'Nak semak harga saiz mana ya, '+sizes+'?';
-export const topperType = 'Nak topper acrylic, printed atau mirror gold?';
 export const askOrderId = (en:boolean) => en?'Could you copy your Order ID here so we can check?':'Boleh copy Order ID sini? Kita check dulu ya.';
 
 export function timingDraft(q:string,session:string,kind:Kind|undefined,en:boolean) {
@@ -56,18 +56,19 @@ export function continueQuote(past:Data[],q:string,productOnly:boolean) {
    const answer=past[i],prior=past[i-1];
    if(answer.direction!=='outbound'||prior.direction!=='inbound'||prior.message_type!=='text')break;
    const prompt=String(answer.text_content||'').trim();
-   const choice=prompt===topperType&&productOnly;
+   const choice=(prompt===topperType||materialPrompt(prompt))&&productOnly;
    if(!choice&&!(quotePrompts.includes(prompt)&&variant.test(q)))break;
+   if(choice&&selectedPaper(prompt,q))text='Mirror Gold '+text;
    q=String(prior.text_content||'').trim();
    text=q+' '+text;
    if(asksPrice(q))return text;
-   productOnly=/^(?:acrylic|akrilik|printed|mirror gold)$/i.test(q);
+   productOnly=topperChoice.test(normalizeQuestion(q))||/^mirror gold$/i.test(q);
  }
  return '';
 }
 
 export function enquiry(t:string) {
- return /^(?:(?:slm|sy|saya|can i) )?(?:(?:boleh|blh) )?(?:nak )?(?:order|tempah|beli|buat)(?: (?:edible(?: image)?|wafer|burn away|acrylic|akrilik|printed|mirror gold|topper|cake topper))?(?: (?:boleh|blh|ke|tak|boleh tak|blh tak))?$/.test(normalizeQuestion(t));
+ return /^(?:(?:slm|sy|saya|can i) )?(?:(?:boleh|blh) )?(?:nak )?(?:order|tempah|beli|buat)(?: (?:edible(?: image)?|wafer|burn away|acrylic|akrilik|printed|mirror gold(?: art ?paper)?|acrylic mirror gold|topper|cake topper))?(?: (?:boleh|blh|ke|tak|boleh tak|blh tak))?$/.test(normalizeQuestion(t));
 }
 
 const diameterAsk='Diameter kek berapa inci ya?';
