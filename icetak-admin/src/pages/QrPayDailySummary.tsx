@@ -96,6 +96,7 @@ export type QrPayCreatePayload = {
 type Props = {
   onOpenOrder?:(orderNo:string)=>void; canManage?:boolean;
   onCreateOrder?:(payment:QrPayCreatePayload)=>void;
+  onCreateAddon?:(payment:QrPayCreatePayload)=>void;
 };
 
 const money=(value:number|string|null|undefined)=>`RM ${Number(value||0).toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
@@ -183,7 +184,7 @@ const progressCategory=(row:Row):Exclude<ProgressFilter,'all'>=>{
 };
 const progressMatches=(row:Row,filter:ProgressFilter)=>filter==='all'||progressCategory(row)===filter;
 
-export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateOrder}:Props){
+export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateOrder,onCreateAddon}:Props){
   const params=new URLSearchParams(window.location.search);
   const today=malaysiaDate();
   const periodValues:PeriodPreset[]=['day','week','month','3months','6months','year','calendar_month','custom','all'];
@@ -339,8 +340,8 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
     finally{setMatchLoading(false);}
   };
 
-  const openReview=(row:Row)=>{
-    setReviewRow(row);setReviewCategory(row.review_category||'');setReviewRemark(row.review_remark||'');setReviewError(null);
+  const openReview=(row:Row, addon=false)=>{
+    setReviewRow(row);setReviewCategory(row.review_category||'');setReviewRemark(row.review_remark||(addon?'Menunggu padanan · Tambahan order. Catat Order ID asal selepas dikenal pasti.':''));setReviewError(null);
   };
   const closeReview=()=>{if(!reviewLoading){setReviewRow(null);setReviewError(null);}};
   const submitReview=async(action:ReviewAction)=>{
@@ -494,7 +495,7 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
                         :row.workflow_status==='ignored'
                         ?canManage&&<button className="btn btn-outline btn-sm" onClick={()=>openReview(row)}>Review / Reopen</button>
                         :canManage
-                          ?<><button className="btn btn-primary btn-sm" onClick={()=>openMatch(row)}>Match Order</button>{onCreateOrder&&<button className="btn btn-outline btn-sm" onClick={()=>onCreateOrder({transactionId:row.transaction_id,amount:Number(row.amount),phone:row.phone||'',customerName:row.sender_name||'',paidAt:row.paid_at})}>Create Order</button>}</>
+                          ?<><button className="btn btn-primary btn-sm" onClick={()=>openMatch(row)}>Match Order</button>{onCreateOrder&&<button className="btn btn-outline btn-sm" onClick={()=>onCreateOrder({transactionId:row.transaction_id,amount:Number(row.amount),phone:row.phone||'',customerName:row.sender_name||'',paidAt:row.paid_at})}>Create Order</button>}{onCreateAddon&&<button className="btn btn-outline btn-sm" onClick={()=>onCreateAddon({transactionId:row.transaction_id,amount:Number(row.amount),phone:row.phone||'',customerName:row.sender_name||'',paidAt:row.paid_at})}>Guna untuk tambahan order</button>}{canManage&&<button className="btn btn-outline btn-sm" onClick={()=>openReview(row,true)}>Catat menunggu padanan</button>}</>
                           :row.whatsapp_link?<a className="btn btn-outline btn-sm" href={row.whatsapp_link}>Call</a>:<span className="cell-sub">Semak payment</span>}
                     {canManage&&!row.bundle_order_count&&row.workflow_status!=='ignored'&&<button className="btn btn-outline btn-sm" onClick={()=>openReview(row)}>{row.review_remark?'Edit Remark':'Remark / Ignore'}</button>}
                     {!row.order_no&&row.workflow_status!=='ignored'&&canManage&&row.whatsapp_link&&<a className="btn btn-outline btn-sm" href={row.whatsapp_link}>Call</a>}

@@ -165,10 +165,20 @@ Deno.serve(async (req) => {
     const order = await findOrder(body.order_reference || {});
     if (!order) return json({ success: false, error: { code: 'ORDER_NOT_FOUND' } }, 404);
 
+    const group = await sb.rpc('icetak_addon_shipping_context', { p_order_id: order.id });
+    if (group.error) return json({ success: false, error: { code: 'PACKING_CHECK_UNAVAILABLE' } }, 503);
+    const packing = group.data || {};
+    if (packing.is_addon && !['check_readiness','get_quote'].includes(action)) {
+      return json({success:false,error:{code:'ADDON_BOOK_MASTER_ONLY'}},409);
+    }
+
     const { data: settingRows } = await sb.from('shipping_settings').select('key,value');
     const settings = Object.fromEntries((settingRows || []).map((row: any) => [row.key, row.value]));
     const policy = settings.policy || {};
     const blocks: string[] = [];
+    if (packing.is_addon) blocks.push('ADDON_BOOK_MASTER_ONLY');
+    if (packing.pending) blocks.push('ADDON_PAYMENT_PENDING');
+    if (packing.has_addons && (!packing.ready || !packing.master_ready)) blocks.push('ADDON_PACKING_NOT_READY');
 
     const paid = [order.payment_status, order.payment]
       .some((value) => ['paid', 'completed', 'success'].includes(String(value || '').toLowerCase()));
@@ -187,7 +197,7 @@ Deno.serve(async (req) => {
 
     const confidence = blocks.length ? 0 : 1;
     const readiness = { ready: blocks.length === 0, blocking_reasons: blocks, confidence };
-    const { data: run } = await sb.from('shipping_agent_runs').insert({
+    const { data: run, error: runError } = await sb.from('shipping_agent_runs').insert({
       request_id: requestId,
       action,
       mode: body.mode || settings.agent_mode || 'automatic',
@@ -198,6 +208,8 @@ Deno.serve(async (req) => {
       requires_human: !readiness.ready,
     }).select('*').single();
 
+    if (runError || !run) return json({success:false,error:{code:'SHIPPING_READINESS_REJECTED'}},409);
+
     if (action === 'check_readiness') {
       const result = {
         success: true,
@@ -206,6 +218,7 @@ Deno.serve(async (req) => {
         result: {
           order_id: order.id,
           readiness,
+          packing_orders: [order.order_no, ...(packing.order_nos || [])],
           defaults: {
             weight_kg: policy.default_weight_kg || 1,
             content: policy.default_content || 'decoration cake',
@@ -276,7 +289,7 @@ Deno.serve(async (req) => {
       return json(result);
     }
 
-    const reference = String(body.reference || order.order_no || order.order_id || order.id).slice(0, 100);
+    const reference = String(packing.has_addons ? order.order_no : (body.reference || order.order_no || order.order_id || order.id)).slice(0, 100);
     const { data: existing } = await sb.from('shipments').select('*').eq('reference', reference)
       .order('created_at', { ascending: false }).limit(1).maybeSingle();
     if (existing && !['cancelled', 'archived'].includes(String(existing.normalized_status || existing.status || '').toLowerCase())) {
@@ -319,12 +332,17 @@ Deno.serve(async (req) => {
       contentValueCurrency: 'MYR',
       reference,
     };
+    // Claim under the same order-row lock used by draft updates; concurrent
+    // booking or an uncertain courier response must not issue a second AWB.
+    const booking = await sb.rpc('icetak_addon_claim_booking', {p_order_id:order.id,p_request_id:String(requestId)});
+    if(booking.error) return json({success:false,error:{code:'PACKING_CHECK_UNAVAILABLE'}},503);
+    if(booking.data?.allowed!==true) return json({success:false,error:{code:booking.data?.reason || 'ADDON_BOOKING_BLOCKED'}},409);
     const createdRaw = await provider('/v1/partner/order/create', createRequest);
     const created = createdRaw?.success || createdRaw?.data || createdRaw;
     const providerOrderId = first(created.orderId, created.objectId, created.id, created.order_id);
     if (!providerOrderId) throw new Error('ParcelDaily response missing orderId');
 
-    const { data: createdShipment } = await sb.from('shipments').insert({
+    const { data: createdShipment, error: persistError } = await sb.from('shipments').insert({
       order_id: order.id,
       provider: 'parceldaily',
       provider_order_id: providerOrderId,
@@ -342,6 +360,7 @@ Deno.serve(async (req) => {
       awb_status: 'pending',
     }).select('*').single();
 
+    if (persistError || !createdShipment) throw new Error('AWB_BOOKING_RECONCILE_REQUIRED');
     let shipment = createdShipment;
     let checkoutRaw: any = null;
     if (['create_and_checkout', 'create_and_book_shipment'].includes(action)) {

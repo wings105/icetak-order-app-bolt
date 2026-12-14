@@ -74,6 +74,7 @@ type Order = {
   canCancel?: boolean;
   customerConfirmed?: boolean;
   items: OrderItem[];
+  relatedOrders?: {order_no:string;status:string;shared_delivery:boolean;items:{title:string;qty:number;size:string}[]}[];
 };
 type Payment = {
   id: string;
@@ -447,6 +448,11 @@ function renderOrder(main: HTMLElement, order: Order) {
         }).join('')}</div>
       </article>`).join('')}
     </section>
+    ${(order.relatedOrders || []).map(related=>`<section class="cp-section cp-production">
+      <header class="cp-section-head"><b>Order berkait · ${escapeHtml(related.order_no)}</b><span>${escapeHtml(related.status)}</span></header>
+      <p>${related.shared_delivery ? 'Pos sekali' : 'Penghantaran berasingan'}</p>
+      ${related.items.map(item=>`<article class="cp-item-card"><b>${Number(item.qty)}× ${escapeHtml(item.title)}</b><span>${escapeHtml(item.size || '')}</span></article>`).join('')}
+    </section>`).join('')}
     <section class="cp-section cp-payment ${order.payment === 'Paid' ? 'paid' : ''}">
       <div class="cp-payment-heading"><b>Payment: ${escapeHtml(order.payment)}${order.payment === 'Paid' ? ' ✅' : ''}</b>${order.payment === 'Paid' && paidAt ? `<span>Paid ${escapeHtml(paidAt)}</span>` : ''}</div>
       <p>${order.payment === 'Paid' ? 'Bayaran telah diterima.' : order.payment === 'Cash at Counter' ? 'Bayar semasa pickup di kaunter.' : order.paymentStatus === 'pending_review' ? 'Bukti bayaran sedang disemak oleh admin.' : 'Selesaikan bayaran untuk mula proses order.'}</p>

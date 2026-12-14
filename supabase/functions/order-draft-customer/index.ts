@@ -205,7 +205,7 @@ async function load(token: string) {
     payment_qr_url: paymentQr,
     saved_addresses: addresses,
     smart_scheduling_enabled: eligibleSmartDraft(draft),
-    delivery_options: deliveryOptions,
+    delivery_options: draft.working_draft?.icetak_addon?.combine === true ? deliveryOptions.filter(o=>o.code===draft.working_draft?.delivery) : deliveryOptions,
   };
 }
 
@@ -318,10 +318,11 @@ Deno.serve(async (request) => {
         return out({ ok: false, error: 'customer_edit_required' }, 409);
       }
       if (!draft.admin_approved_at) return out({ ok: false, error: 'Draft belum diluluskan admin' }, 409);
-      const delivery = text(body.delivery || draft.working_draft?.delivery).toLowerCase();
+      const combined=draft.working_draft?.icetak_addon?.combine===true;
+      const delivery = text((combined ? draft.working_draft?.delivery : body.delivery) || draft.working_draft?.delivery).toLowerCase();
       const option = deliveryOptions.find((item) => item.code === delivery);
       if (!option) return out({ ok: false, error: 'Pilihan courier tidak sah' }, 400);
-      const customer = allowedCustomer(body.customer || {});
+      const customer = combined ? (draft.working_draft?.customer || {}) : allowedCustomer(body.customer || {});
       if (option.requires_address && !validAddress(customer)) {
         return out({ ok: false, error: 'Sila lengkapkan alamat, poskod, bandar dan negeri sebelum bayar' }, 400);
       }
