@@ -1,3 +1,7 @@
+# 2026-12-15 — Acrylic review workspace and cutting board
+
+- [VERIFIED] Acrylic Production adds a responsive design queue, attachment comparison, zoom, keyboard navigation, review routing and direct card access. The authenticated Notice action preserves other labels and checks the ClickUp revision. Auto Review retains delivery ownership. Desktop and mobile layouts, controlled task workflows and the live access guard were checked. Signed-in provider operations remain untested. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).
+
 # 2026-12-14 — Staff handoff and personalisation in Admin Pelanggan
 
 - [VERIFIED] Customers asking to customise a name now get material choices and channel-specific examples. Unclear questions can use a bounded intent classifier before review. Eligible Auto cases get a single holding message and a paused chat. Admin V2 shows the staff queue, receipts and resume action. Chat and Vision model controls are separate. Controlled checks covered both channels, replay protection, budget refusal and rendered controls. Signed-in staff and live delivery checks remain pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
