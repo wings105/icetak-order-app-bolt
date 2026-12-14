@@ -37,18 +37,32 @@ export async function checkout(f,pending){
  let item=cart.items.at(-1);
  const history=o.history?h:null;
  const last=history?.last||[];
- const frequent=(history?.variants||[]).filter(x=>x.n90>=2&&products[x.k]&&x.size&&x.style);
+ // Compare variant counts within the requested product. Prefer the last
+ // completed order only when requested. A tie never selects a variant.
+ const frequent=rows=>{
+   const candidates=(rows||[]).filter(x=>products[x.k]&&(!matches[0]||matches[0]===x.k));
+   const recent=candidates.filter(x=>x.n90>=2);
+   const pool=recent.length?recent:candidates.filter(x=>x.n180>=3);
+   const key=recent.length?'n90':'n180';
+   pool.sort((a,b)=>b[key]-a[key]);
+   return pool.length&&(pool.length===1||pool[0][key]>pool[1][key])?pool[0]:null;
+ };
  const recent=/\b(?:last|dulu|lepas)\b/i.test(s);
- const guess=recent&&last.length===1?last[0]:frequent.length&&(frequent.length===1||frequent[0].n90>frequent[1].n90)?frequent[0]:null;
- if(cart.suggested&&yes.test(s))Object.assign(item,cart.suggested);
+ const previous=last.filter(x=>products[x.k]&&(!matches[0]||matches[0]===x.k));
+ const guess=recent?(previous.length===1?previous[0]:null):frequent(history?.variants)||frequent(history?.products);
+ const suggestion=cart.suggested;
+ const accepted=suggestion&&yes.test(s);
  delete cart.suggested;
  if(matches[0]&&item.k!==matches[0]){
    if(item.k&&cart.items.length>1&&!add)return staff('Semak item yang diubah');
    item=cart.items[cart.items.length-1]={k:matches[0]};
  }
- if(!item.k&&guess&&products[guess.k]&&!matches.length&&!/\d/.test(s)&&!pending.some(m=>m.message_type!=='text')){
-   cart.suggested={k:guess.k,size:guess.size,style:guess.style};
-   return say('Nak '+label(guess)+(recent?' macam order lepas':' macam biasa')+' ke? Kalau lain, bagitahu jenis dan saiz ya.','Cadangan dari order siap');
+ const propose=!accepted&&!add&&!old?.ready&&(!matches.length||repeat)&&
+   (suggestion||(!old||!item.k||repeat)&&guess);
+ if(propose&&(!item.k||item.k===propose.k)){
+   item.k=propose.k;
+   item.size=item.size||propose.size||undefined;
+   item.style=item.style||propose.style||undefined;
  }
  if(!item.k)return say('Nak order edible, wafer, topper print, acrylic atau mirror gold ya?');
  const paper=['edible','wafer'].includes(item.k);
@@ -56,6 +70,7 @@ export async function checkout(f,pending){
  if(rawSize.length>1||/\d\s*(?:cm|mm|ft)|\d\s*[x×]\s*\d/i.test(s))return staff('Semak ukuran sebenar');
  const size=rawSize[0]?.[0].toUpperCase();
  if(size){
+   if(paper&&item.size&&size.startsWith('A')!==item.size.startsWith('A'))delete item.style;
    item.size=paper?(size.startsWith('A')?size:parseFloat(size)+' inch'):({A7:'A7 Mini',A6:'A6 Standard',A5:'A5 Large'})[size];
    if(!item.size||item.k==='printed')return staff('Saiz khas perlu semakan');
  }
@@ -102,6 +117,12 @@ export async function checkout(f,pending){
  delete cart.editing;
  if((offered||old?.editing)&&JSON.stringify({...old,editing:undefined})===JSON.stringify(cart))return staff('Perubahan belum jelas');
  cart.ready=false;
+ if(propose&&item.k===propose.k){
+   if(suggestion&&label(item)===label(suggestion)&&!files.length&&!qty)return staff('Sahkan pilihan produk dengan staf');
+   cart.suggested={k:item.k,size:item.size,style:item.style};
+   const suffix=label(item)===label(propose)&&!suggestion?(recent?' macam order lepas':' macam biasa'):'';
+   return say('Nak '+label(item)+suffix+' ke? Kalau lain, bagitahu jenis dan saiz ya.','Cadangan dari order siap');
+ }
  if(!item.size)return say(paper?'Nak saiz cetakan berapa inci atau A4 ya?':'Nak A7 Mini, A6 Standard atau A5 Large ya?');
  if(!item.style)return say(paper?(item.size.startsWith('A')?'Nak portrait atau landscape?':'Nak bulat, petak atau hati?'):'Nak warna apa ya?');
  if(!paper&&!item.wording)return say('Nak tulis apa ya? Taip nama dalam tanda petik macam ni, nama "Aina".');
@@ -130,6 +151,6 @@ export async function checkout(f,pending){
  const mode=cash?'Bayar di kaunter semasa pickup.':!pickup&&o.autoPay?'Prepaid. Bayar selepas semak alamat dan jumlah akhir.':'Admin semak dulu sebelum proses.';
  const text=['Semak dulu ya 😊',...details,'Pre-order dengan review · '+method,'Guna '+cart.date+' · Anggaran '+(pickup?'siap ':'sampai ')+quote.estimate,'Jumlah '+money(quote.total),mode,'Kalau dah betul, tekan Betul dalam 15 minit. Nak tambah item, taip “tambah” dan jenis produk.'].join('\n');
  if(text.length>950)return staff('Ringkasan panjang perlu semakan staf');
- const compare=last.length?cart.items.some(x=>!last.some(y=>label(x)===label(y)))?'Pilihan berbeza daripada order lepas':'Pilihan sepadan dengan order lepas':'Ringkasan semasa';
+ const compare=last.length?last.length!==cart.items.length||cart.items.some(x=>!last.some(y=>label(x)===label(y)))?'Pilihan berbeza daripada order lepas':'Pilihan sepadan dengan order lepas':'Ringkasan semasa';
  return say(text,compare,{buttons:true,quote});
 }

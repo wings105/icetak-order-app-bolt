@@ -64,7 +64,7 @@ export async function simulateConversation(payload:{channel:string;scenario?:str
  let prior:Data|undefined;
  const scenario=payload.scenario;
  const variant={k:'edible',size:'6 inch',style:'Round / Bulat',n90:4,n180:6};
- const profile={id:'simulation',revision:1,policy:scenario==='regular'?'normal':scenario,candidate:scenario==='trusted',
+ const profile={id:'simulation',revision:1,preferred:'learn',policy:scenario==='regular'?'normal':scenario,candidate:scenario==='trusted',
    counts:{pickups:4,total90:4,last_pickup:true},variants:[variant],last:[variant]};
  let waitingForStaff=false,complete=false;
  for(const [index,turn] of payload.turns.entries()){

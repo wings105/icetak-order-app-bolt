@@ -465,3 +465,41 @@ test('multi-item quote, current wording and over-limit path',async()=>{
  assert.match(msg.text,/Aina/);assert.match(msg.text,/Silver/);
  assert.match(run.transcript.at(-1).text,/semakan staf/);
 });
+
+test('new measurements override the usual variant and prior quantity is never imported',async()=>{
+ const r=await scenarioRun(['nk repeat macam biasa tapi 7 inci 2 pcs','ya',mockDrawing,'28/01/2027','ya',confirmOrder]);
+ const replies=r.transcript.filter(x=>x.role==='assistant');
+ assert.match(replies[0].text,/7 inch/);
+ assert.match(replies.at(-1).text,/7 inch.*× 2/);
+ assert.match(replies.at(-2).text,/pickup juga/);
+ assert.equal(r.complete,true);
+});
+test('WhatsApp worker sends bound IDs and checks receipt permission again after creating a draft',async()=>{
+ for(const path of ['offer','pickup','prepaid','staff','uncertain','expired','blocked','closed']){
+   const conversation={id:'chat',revision:'r',identities:[{phone:'test',channel:'whatsapp'}],channel:'whatsapp',messages:[{id:'m',...incoming('mock')}]};
+   let sends=0,accepts=0,last,final;
+   await work({id:'job',conversation_id:'chat',lease:'lease',message_id:'m',channel:'whatsapp'},{
+     rpc:async(op,b)=>{
+       if(op==='read')return {mode:'auto',conversation,offered:true,choice:path==='expired'?'invalid':'ok'};
+       if(op==='receipt')return {allowed:path!=='blocked'};
+       if(op==='reserve')return {reserved:true};
+       if(op==='finish')final=b;
+       return {};
+     },
+     plan:async()=>({result:path==='offer'?{action:'reply',text:'mock',buttons:true,cart:{}}:{action:'checkout',acceptedRevision:'r'}}),
+     policy:async()=>({ok:true,can_send:true}),
+     checkout:async()=>{accepts++;return {ok:true,saved:{state:['uncertain','blocked'].includes(path)?'prepaid':path,order_no:'mock',token:'mock-token',draft_id:'d'}};},
+     whatsapp:async b=>{
+       if(b.dry_run)return {ok:true,dry_run:true,has_24h_window:path!=='closed',can_send:true,conversation_id:'chat'};
+       sends++;last=b;if(path==='uncertain')throw Error('timeout');
+       return {ok:true,provider_message_id:'mock',local_message_id:'seen',conversation_id:'chat'};
+     }
+   });
+   assert.doesNotMatch(JSON.stringify(final),/mock-token/);
+   assert.equal(final.state,({offer:'sent',pickup:'created',prepaid:'created',staff:'created',uncertain:'uncertain',expired:'staff',blocked:'uncertain',closed:'staff'})[path]);
+   assert.equal(sends,Number(['offer','pickup','prepaid','uncertain'].includes(path)));
+   assert.equal(accepts,Number(['pickup','prepaid','staff','uncertain','blocked'].includes(path)));
+   if(path==='offer')assert.deepEqual(last.interactive.action.buttons.map(b=>b.reply.id),['ico:job:ok','ico:job:edit','ico:job:staff']);
+   if(path==='prepaid')assert.match(last.message,/order-review\.html\?token=mock-token/);
+ }
+});
