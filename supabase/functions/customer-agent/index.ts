@@ -115,7 +115,12 @@ async function plan(b:Data,token:string) {
    visual=summary(read.result)+(read.cached?' · cache':'');
    return read.result;
  };
- const facts={readFile,conversation:c,messages,context:ctx,articles,activeReview:reviews.length>0,
+ const ident=identity(c);
+ const phone=String(ident.phone||'').replace(/\D/g,'').replace(/^0/,'60');
+ const matched=c.channel==='whatsapp'&&phone&&ctx.identity_status==='matched'&&ctx.customer?.phone===phone&&(!ident.master_id||ident.master_id===ctx.customer.id);
+ const profile=matched?await db('rpc/icetak_agent_history',{p_master:ctx.customer.id}):null;
+ const orderFlow={...b.flow,profile};
+ const facts={orderFlow,quote:(cart:Data)=>db('rpc/icetak_agent_quote',{p_cart:cart}),readFile,conversation:c,messages,context:ctx,articles,activeReview:reviews.length>0,
    status:(ref:string)=>orderStatus(ref,c,ctx,String(b.shop||'')),
    link:(k:Kind,marketplace:boolean)=>productLink(k,marketplace,c.channel==='shopee'?String(b.shop||''):'188218638'),
    price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
@@ -137,11 +142,11 @@ async function plan(b:Data,token:string) {
  }
  if(result.action==='reply'&&c.channel==='shopee'&&/whatsapp|wasap|decocake\.my|wa\.me|https?:\/\/(?!shopee\.com\.my\/product\/)/i.test(result.text))
    result=staff('Semak saluran');
- if(['prepaid','pickup'].includes(result.action)){
+ if(result.cart||['prepaid','pickup','checkout'].includes(result.action)){
    const pending=await db('qrpay_order_drafts?conversation_id=eq.'+c.id+'&status=in.(pending_admin,ready_customer,change_requested,awaiting_payment)&select=id&limit=1');
    if(pending.length)result=staff('Draf aktif ditemui');
  }
- if(result.action==='reply'&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
+ if(result.action==='reply'&&!result.cart&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
    conversation_id:c.id,inbound_revision:c.inbound_revision,text:result.text,article_id:result.faq?.id??null,article_version:result.faq?.version??null}});
  return output({ok:true,result:{...result,visual,engine,policy:revision}});
 }
@@ -155,6 +160,7 @@ async function conversationTest(payload:Data,token:string,tester:string) {
  const articles=await db(publishedPath);
  try{
    const session=await simulateConversation(payload,articles,{
+     quote:(cart:Data)=>db('rpc/icetak_agent_quote',{p_cart:cart}),
      link:(k:Kind,m:boolean)=>productLink(k,m,'188218638'),
      price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
        p_kind:k,p_size:size,p_style:style,p_process:'Pre-order',p_review:'No Review'}))
@@ -187,10 +193,16 @@ Deno.serve(async req=>{
        if(raw.length>24000)return output({ok:false},413);
        return await conversationTest(body.payload,token,qa);
      }
+     if(body.action==='complete_order'){
+       const event=await mediaAPI(token).bridge('accept',{id:body.job?.id,lease:body.job?.lease});
+       if(!event?.offer)return output({ok:false});
+       const saved=await db('rpc/icetak_agent_accept',{p_event:event});
+       return saved?.draft_id?output({ok:true,saved}):output({ok:false});
+     }
      if(body.action==='health'){
        const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
        const data=await request(inbox,{'x-admin-window-token':token},{action:'snapshot',payload:{state:'health'}});
-       return output({ok:true,gpt_configured:!!aiKey&&access.allowed===true,model,vision_enabled:data.data?.settings?.vision_enabled,enabled:data.data?.settings?.enabled,channels:[data.data?.settings?.shopee,data.data?.settings?.whatsapp]});
+       return output({ok:true,gpt_configured:!!aiKey&&access.allowed===true,model,order_options:data.data?.settings?.order_options,vision_enabled:data.data?.settings?.vision_enabled,enabled:data.data?.settings?.enabled,channels:[data.data?.settings?.shopee,data.data?.settings?.whatsapp]});
      }
      return await plan(body,token);
    }
@@ -208,6 +220,12 @@ Deno.serve(async req=>{
    const {action,payload={}}=JSON.parse(raw);
    if(action==='analyse_media')return takeover?await uploadTest(payload,token,user.id):output({ok:false},403);
    if(raw.length>24000)return output({ok:false},413);
+   if(action==='profile'&&uuid.test(payload.id))return output({ok:true,manage,profile:await db('rpc/icetak_agent_history',{p_master:payload.id})});
+   if(action==='candidates'&&manage)return output({ok:true,rows:await db('rpc/icetak_agent_candidates',{})});
+   if(action==='preferences'&&manage){
+     const saved=await db('rpc/icetak_agent_preferences',{p_updates:payload.updates,p_actor:admin.username}).catch(()=>null);
+     return saved?.saved?output({ok:true,...saved}):output({ok:false,error:'Profil berubah atau belum layak. Muat semula.'});
+   }
    if(!['snapshot','save','pause','test','preview','conversation'].includes(action))return output({ok:false},400);
    if((['save','preview'].includes(action)&&!manage)||(action==='pause'&&!takeover))return output({ok:false},403);
    if(action==='conversation')return await conversationTest(payload,token,takeover?user.id:'');

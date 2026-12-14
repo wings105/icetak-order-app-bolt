@@ -1,3 +1,7 @@
+# 2026-12-14 — Repeat orders in Admin Pelanggan
+
+- [PRODUCTION] WhatsApp order collection adds optional repeat suggestions from settled orders, CRM controls, itemized quotes, approval buttons and a conversation simulator. Pickup and prepaid use separate approval paths. Controlled tests use synthetic inputs. Live provider delivery, payment and ClickUp acceptance remain pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-14 — Image and PDF support for Admin Pelanggan
 
 - [VERIFIED] Admin Pelanggan adds opt-in image and PDF classification with per-chat reuse, budget limits, staff handoff and a paid file action in the conversation simulator. Controlled React tests and production backend probes with synthetic artwork verified file analysis, duplicate reuse, PDF page selection, Shopee checkout and simulated WhatsApp intake. Signed-in staff acceptance and real customer delivery remain untested. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

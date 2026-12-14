@@ -2,8 +2,8 @@ import {useEffect,useRef,useState} from 'react';
 import {supabase} from '../lib/supabase';
 import './CustomerConversationTest.css';
 
-type Input={role:'customer'|'staff';text:string;ref?:string};
-type Result={action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
+type Input={role:'customer'|'staff';text:string;ref?:string;choice?:string;sample?:boolean};
+type Result={buttons?:boolean;action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
 type Entry={role:'customer'|'staff'|'assistant'|'notice';text:string;index:number;result?:Result};
 type Session={transcript:Entry[];waitingForStaff:boolean;complete:boolean;remaining:number;policy:string};
 function encode(file:File){
@@ -19,6 +19,7 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
  const [file,setFile]=useState<File>(),[notice,setNotice]=useState('');
  const picker=useRef<HTMLInputElement>(null);
  const remove=()=>{if(picker.current)picker.current.value='';setFile(undefined);};
+ const [scenario,setScenario]=useState('');
  const [channel,setChannel]=useState('whatsapp'),[turns,setTurns]=useState<Input[]>([]);
  const [session,setSession]=useState<Session>(),[text,setText]=useState(''),[role,setRole]=useState<Input['role']>('customer');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -26,12 +27,12 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
  useEffect(()=>{log.current?.scrollTo({top:log.current.scrollHeight});},[session]);
  const reset=(next=channel)=>{
    if((file||turns.length)&&!window.confirm('Mulakan conversation baharu? Perbualan ujian ini akan dikosongkan.'))return;
-   remove();setNotice('');setChannel(next);setTurns([]);setSession(undefined);setText('');setRole('customer');setError('');
+   remove();setNotice('');setChannel(next);if(next!=='whatsapp')setScenario('');setTurns([]);setSession(undefined);setText('');setRole('customer');setError('');
  };
- const send=async(paid=false)=>{
-   if(lock.current||(!text.trim()&&!file)||(file&&(!paid||!canUpload||!available||role!=='customer'||session?.waitingForStaff))||session?.complete||session?.remaining===0)return;
+ const send=async(paid=false,choice='',label='')=>{
+   if(lock.current||(!text.trim()&&!file&&!label)||(file&&(!paid||!canUpload||!available||role!=='customer'||session?.waitingForStaff))||session?.complete||session?.remaining===0)return;
    lock.current=true;setBusy(true);setError('');
-   const turn:Input={role,text:text.trim()};
+   const turn:Input=label?{role:'customer',text:label,...(choice?{choice}:{sample:true})}:{role,text:text.trim()};
    setNotice('');
    try{
      if(file){
@@ -43,7 +44,7 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
        onRead?.();
      }
      const next=[...turns,turn];
-     const {data,error:problem}=await supabase.functions.invoke('customer-agent',{body:{action:'conversation',payload:{channel,turns:next}}});
+     const {data,error:problem}=await supabase.functions.invoke('customer-agent',{body:{action:'conversation',payload:{channel,turns:next,...(scenario?{scenario}:{})}}});
      if(problem||!data?.ok)throw Error(data?.error||'Ujian gagal. Mesej belum dimasukkan. Cuba lagi.');
      remove();setSession(data.session);setTurns(next);setText('');setRole('customer');
    }catch(e){setError((e as Error).message);}
@@ -59,6 +60,11 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
      </select></label>
      <button disabled={busy||(!turns.length&&!file)} onClick={()=>reset()}>Conversation baharu</button>
    </div>
+   {channel==='whatsapp'&&<label>Profil ujian WhatsApp<select value={scenario} disabled={busy||!!turns.length} onChange={e=>setScenario(e.target.value)}>
+    <option value="">SOP biasa</option><option value="trusted">Pickup dipercayai</option><option value="regular">Pelanggan biasa</option>
+    <option value="prepaid">Prepaid sahaja</option><option value="manual">Staf sahaja</option>
+   </select></label>}
+   {scenario&&<p>Profil rekaan · edible 6 inci bulat · 4 pickup · had contoh RM100. Cuba “nak repeat macam biasa” atau “nak acrylic A6 gold 1 pc nama "Aina" pickup” dan beri tarikh. Tiada order atau caj untuk gambar contoh.</p>}
    {!turns.length&&<div className="ca-row ca-examples"><span>Cuba mula dengan</span>
      {['Nak order edible','Nak order acrylic','Nak order printed topper'].map(q=><button key={q} disabled={busy} onClick={()=>{setText(q);input.current?.focus();}}>{q}</button>)}
    </div>}
@@ -78,6 +84,11 @@ export default function CustomerConversationTest({canUpload,available,onRead}:Pr
    </div>
    {session?.waitingForStaff&&<p className="ca-chat-handoff">Kes ini perlu staf. Pilih Balasan staf untuk menyambung sebagai staf. Teks ini hanya digunakan dalam sesi ujian.</p>}
    {done?<p role="status">{session?.complete?'Simulasi sampai ke langkah draf order. Staf masih perlu semak sebelum order sebenar.':'Had 20 mesej dicapai. Mulakan conversation baharu untuk ujian seterusnya.'}</p>:
+   {scenario&&!session?.waitingForStaff&&!session?.complete&&session?.remaining!==0&&<div className="ca-row">
+     {session?.transcript.slice(-1)[0]?.result?.buttons&&[['ok','Betul'],['edit','Ubah'],['staff','Tanya admin']].map(([cmd,label])=>
+       <button key={cmd} disabled={busy||!!file||!!text} onClick={()=>void send(false,cmd,label)}>{label}</button>)}
+     <button disabled={busy||!!file||!!text} onClick={()=>void send(false,'','Gambar contoh')}>Gambar contoh (percuma)</button>
+   </div>}
    <form onSubmit={e=>{e.preventDefault();void send();}}>
      <label>Hantar sebagai<select disabled={busy} value={role} onChange={e=>setRole(e.target.value as Input['role'])}>
        <option value="customer">Customer</option>

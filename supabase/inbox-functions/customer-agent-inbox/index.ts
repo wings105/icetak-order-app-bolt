@@ -21,10 +21,10 @@ Deno.serve(async req=>{
    const settings=Object.fromEntries(rows.map((r:Data)=>[r.setting_key,r.setting_value]));
    if(token!==settings.admin_window_bridge_token)return out({ok:false},401);
    const {action,payload={},actor}=await req.json();
-   const rpc=(op:string,data:Data)=>db('rpc/icetak_customer_agent',{p_action:op,p_data:data,p_actor:actor||'worker'});
+   const rpc=(op:string,data:Data)=>db(['read','save','receipt','accept'].includes(op)?'rpc/icetak_agent_buttons':'rpc/icetak_customer_agent',{p_action:op,p_data:data,p_actor:actor||'worker'});
    const vision=(op:string,data:Data)=>db('rpc/icetak_agent_media',{p_action:op,p_data:data,p_actor:actor||'worker'});
-   if(['snapshot','save','budget','lookup','begin','complete'].includes(action))return out({ok:true,data:await vision(action,payload)});
-   if(action==='pause')return out({ok:true,data:await rpc(action,payload)});
+   if(['snapshot','budget','lookup','begin','complete'].includes(action))return out({ok:true,data:await vision(action,payload)});
+   if(['pause','save','accept'].includes(action))return out({ok:true,data:await rpc(action,payload)});
    if(action==='media'){
      const cfg=await vision('settings',{});
      if(!cfg?.vision_enabled||!cfg.enabled||!cfg.vision_limit||!cfg.daily_limit)return out({ok:true,data:{error:'DISABLED'}});
@@ -42,6 +42,7 @@ Deno.serve(async req=>{
    const jobs=await rpc('claim',{});
    const bridge={'x-admin-window-token':token};
    const results=await Promise.allSettled(jobs.map((job:Data)=>work(job,{
+     checkout:job=>call(order+'customer-agent',bridge,{action:'complete_order',job},45000),
      rpc,plan:b=>call(order+'customer-agent',bridge,b,41000),
      policy:b=>call(order+'automation-order-policy',{'x-automation-token':t},b),
      whatsapp:b=>call(here+'external-whatsapp-send',{'x-icetak-key':t,'x-client-id':'icetak-automation'},b,35000),

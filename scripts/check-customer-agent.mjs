@@ -431,3 +431,37 @@ test('media origin, cache path and live message binding fail closed',async()=>{
  assert.throws(()=>direct('https://lookaside.fbsbx.com@attacker.invalid'));
  await assert.rejects(retrieve({conversation_id:'other'},{conversation:{id:'ours',messages:[]}},{}),/MEDIA_UNAVAILABLE/);
 });
+
+import {simulateConversation as replayOrders} from '../supabase/functions/customer-agent/simulator.ts';
+const confirmOrder={text:'Betul',choice:'ok'};
+const mockDrawing={text:'Gambar contoh',sample:true};
+const mockAcrylic='nak acrylic A6 Gold 1 pc nama "Aina" pickup 28/01/2027';
+const scenarioRun=(turns,scenario='trusted',safe=true)=>replayOrders({channel:'whatsapp',scenario,turns:turns.map(x=>({role:'customer',...(typeof x==='string'?{text:x}:x)}))},[],{
+ quote:async cart=>({safe,items:cart.items.map(x=>({...x,price:10})),estimate:'2027-01-20',delivery_fee:0,total:cart.items.reduce((t,x)=>t+10*x.qty,0)})
+});
+test('repeat suggests only settled variants, requires current design and respects edits',async()=>{
+ const a=await scenarioRun(['nak repeat macam biasa','ya','2 pcs',mockDrawing,'28/01/2027','pickup',{text:'Ubah',choice:'edit'},'7 inch',confirmOrder]);
+ const replies=a.transcript.filter(x=>x.role==='assistant');
+ assert.match(replies[0].text,/6 inch/);
+ assert.match(replies[2].text,/gambar/);
+ assert.match(replies.at(-1).text,/7 inch.*× 2/);
+ assert.match(a.transcript.at(-1).text,/Cash Counter/);
+ assert.equal(a.complete,true);
+});
+test('trusted pickup, ordinary pickup and prepaid remain separate',async()=>{
+ assert.match((await scenarioRun([mockAcrylic,confirmOrder],'regular')).transcript.at(-1).text,/semakan staf/);
+ assert.match((await scenarioRun([mockAcrylic.replace('pickup','SPX Selangor 40100'),confirmOrder],'prepaid')).transcript.at(-1).text,/Prepaid/);
+ assert.equal((await scenarioRun([mockAcrylic],'prepaid')).waitingForStaff,true);
+ assert.equal((await scenarioRun([mockAcrylic],'manual')).waitingForStaff,true);
+ assert.equal((await scenarioRun([mockAcrylic],'trusted',false)).waitingForStaff,true);
+ assert.equal((await scenarioRun([mockAcrylic,'Betul'])).waitingForStaff,true);
+ assert.equal((await scenarioRun([mockAcrylic,{text:'Tanya admin',choice:'staff'}])).waitingForStaff,true);
+ await assert.rejects(scenarioRun([confirmOrder]));
+});
+test('multi-item quote, current wording and over-limit path',async()=>{
+ const run=await scenarioRun([mockAcrylic,'tambah acrylic A7 silver 10 pcs nama "B" ',confirmOrder]);
+ const msg=run.transcript.filter(x=>x.role==='assistant').at(-1);
+ assert.equal(msg.result.quote.items.length,2);
+ assert.match(msg.text,/Aina/);assert.match(msg.text,/Silver/);
+ assert.match(run.transcript.at(-1).text,/semakan staf/);
+});

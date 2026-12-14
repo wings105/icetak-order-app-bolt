@@ -1,3 +1,4 @@
+import {checkout as collectOrder} from './checkout.mjs';
 import {caption,eligible,mediaError,protectedMedia} from './media.ts';
 import { askOrderId, asksPrice, continueQuote, enquiry, nextDetail, orderRef, priceQuestion, purchased, timing, timingDraft, topperType, whatsappRules, wrapQuestion } from './dialogue.ts';
 import { P } from '../_shared/shop-options.ts';
@@ -6,7 +7,7 @@ import { chooseKnowledge } from '../_shared/reply-knowledge.ts';
 
 export type Data = Record<string,any>;
 export type Kind = keyof typeof P;
-export type Answer = { action:'reply'|'staff'|'ignore'|'prepaid'|'pickup'; text:string; reason:string; source:string; link?:string; kind?:Kind;
+export type Answer = { action:'reply'|'staff'|'ignore'|'prepaid'|'pickup'|'checkout'; cart?:Data;buttons?:boolean;pause?:boolean;quote?:Data; text:string; reason:string; source:string; link?:string; kind?:Kind;
  faq?:{id:string;title:string;version:number;reference:string;match:'exact'|'keywords'} };
 export const products = {
   edible: {slug:'edible-image', listing:'6503348978', detail:'gambar, bentuk dan saiz cetakan', how:'Pastikan permukaan kek rata dan kering. Gunting lebihan, letak gambar perlahan-lahan dan tekan lembut. Elakkan semburan air terus pada gambar.'},
@@ -69,6 +70,7 @@ export function spec(k:Kind,text:string) {
 }
 
 export type Facts = {
+ orderFlow?:Data;quote?:(cart:Data)=>Promise<Data>;
  conversation:Data; messages:Data[]; context:Data; articles:Data[]; activeReview:boolean;
  readFile?:(m:Data)=>Promise<Data>; recommendation?:Data; link:(kind:Kind,shopee:boolean)=>Promise<string>;
  price:(kind:Kind,size:string,style:string)=>Promise<number>;
@@ -87,6 +89,10 @@ export async function decide(f:Facts):Promise<Answer>{
  const pending=messages.slice(messages.findLastIndex(m=>m.direction==='outbound')+1);
  const textOf=caption;
  const whatsapp=c.channel==='whatsapp';
+ if(whatsapp&&f.orderFlow){
+   const step=await collectOrder(f,pending.map(m=>({...m,inputText:caption(m)})));
+   if(step)return step as Answer;
+ }
  const files=pending.filter(m=>m.message_type!=='text');
  const file=files[0];
  if(files.length>1)return staff('Semak padanan beberapa fail dengan item');
@@ -292,7 +298,8 @@ export async function decide(f:Facts):Promise<Answer>{
    }
    if(!intake)return staff('Semak niat tempahan');
    if(media.length>1||lastFile&&!artwork)return staff('Semak fail yang betul sebelum draf');
-   const pickup=/pickup|pick up|ambil sendiri|ambil kedai/i.test(inbound);
+   if(f.orderFlow?.options?.intake===false||f.orderFlow?.options?.buttons)return staff('Perlu semakan sebelum buat draf');
+   const pickup=/pickup|pick up|ambil sendiri|ambil kedai|cash (?:at )?(?:kaunter|counter)|tunai (?:di )?kaunter/i.test(inbound);
    const courier=/\b(pos|post|courier|spx|jnt|ninja|delivery)\b/i.test(inbound);
    if(pickup&&courier)return staff('Semak pilihan pos atau pickup');
    if(!pickup&&!courier)return reply(en?'Pickup or delivery?':'Nak pickup atau pos ya?');
