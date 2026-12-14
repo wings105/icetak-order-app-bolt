@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
+import {phoneDigits} from './command-center/contracts';
 import WhatsAppShortcuts from './command-center/WhatsAppShortcuts';
 import {clickupRequest} from '../lib/taskDashboard';
 
@@ -31,13 +32,13 @@ function CommentEntry({comment,productionNote=false}:{comment:Comment;production
  </div>;
 }
 
-export default function AcrylicTaskComments({taskId,updatedAt,refresh,children}:{taskId:string;updatedAt:string;refresh:number;children?:ReactNode}) {
+export default function AcrylicTaskComments({taskId,updatedAt,refresh,children,summary}:{taskId:string;updatedAt:string;refresh:number;children?:ReactNode;summary?:ReactNode}) {
  const showAutoBrief=children!=null;
  const section = useRef<HTMLElement>(null);
  const artwork = useRef<HTMLDivElement>(null);
  const dialog = useRef<HTMLDialogElement>(null);
  const request = useRef(0);
- const [nearby,setNearby] = useState(false);
+ const [nearby,setNearby] = useState(showAutoBrief);
  const [page,setPage] = useState<CommentPage|null>(null);
  const [loading,setLoading] = useState(false);
  const [error,setError] = useState('');
@@ -96,13 +97,13 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh,children}:
 
  useEffect(()=>{
   if (!nearby) return;
-  void load();
-  return ()=>{request.current++;};
- },[nearby,updatedAt,refresh,load]);
+  const timer=setTimeout(()=>void load(),showAutoBrief?90:0);
+  return ()=>{clearTimeout(timer);request.current++;};
+ },[nearby,updatedAt,refresh,load,showAutoBrief]);
 
  const brief=showAutoBrief?page?.comments.map(comment=>autoBriefBody(comment.text,taskId)).find(Boolean):undefined;
  const briefPhone=brief?.match(/^chat whatsapp:[^\r\n]*https:\/\/wa\.me\/(\d{8,15})(?!\d)/im)?.[1];
- const phone=page?.phone||briefPhone;
+ const phone=phoneDigits(page?.phone||briefPhone);
  const note = page?.comments.find(isProductionNote);
  const hasHistory = Boolean(page?.comments.length);
  const comments = <section className="acp-comments" ref={section} aria-label="Komen ClickUp">
@@ -113,7 +114,7 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh,children}:
   {(hasHistory || phone || error) && <div className="acp-comment-tools">
    {hasHistory && <button type="button" onClick={()=>dialog.current?.showModal()}>Lihat semua komen</button>}
    {error && <button type="button" disabled={loading} onClick={()=>void load()}>Cuba semula komen</button>}
-   <WhatsAppShortcuts phone={phone} name="customer"/>
+   {!showAutoBrief&&<WhatsAppShortcuts phone={phone} name="customer"/>}
   </div>}
   <dialog className="acp-comment-dialog" ref={dialog} aria-label="Komen ClickUp" onClick={event=>{
    if(event.target === event.currentTarget) event.currentTarget.close();
@@ -130,11 +131,18 @@ export default function AcrylicTaskComments({taskId,updatedAt,refresh,children}:
  </section>;
  if(!showAutoBrief)return comments;
  return <div className="acp-ai-artwork-layout" ref={artwork}>
-  <div>{children}{comments}</div>
+  <div className="ac-canvas">{children}</div>
   <aside className="acp-ai-autobrief" aria-label="AutoBrief">
-   <h3>AutoBrief</h3>
-   {brief?<p className="acp-ai-autobrief-text">{brief}</p>:
+   {summary}
+   <div className="ac-contact">
+    <h3>Hubungi customer</h3>
+    {phone?<><WhatsAppShortcuts phone={phone} name="customer"/><small>+{phone}</small></>:<small>{loading||!page&&!error?'Menyemak nombor…':'Tiada nombor WhatsApp yang disahkan'}</small>}
+    {comments}
+   </div>
+   <details open><summary>AutoBrief</summary>
+   {brief?<p className="acp-ai-autobrief-text">{brief.split(/(https:\/\/[^\s<>]+)/gi).map((part,i)=>i%2?<a href={part} key={i} target="_blank" rel="noreferrer">{part.startsWith('https://wa.me/')?'WhatsApp ↗':'Buka pautan ↗'}</a>:part)}</p>:
     <p role="status">{error?'AutoBrief gagal dimuat.':loading||!page?'Memuatkan AutoBrief…':'Tiada AutoBrief untuk task ini.'}</p>}
+   </details>
   </aside>
  </div>;
 }

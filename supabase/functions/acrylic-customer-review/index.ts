@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import {reviewField,taskAttachments} from '../task-clickup/panel.ts';
+import {reviewNotice,REVIEW_NOTICE_ID} from '../_shared/review-route.ts';
+import {reviewField,taskAttachments,panelFields} from '../task-clickup/panel.ts';
 import {acrylicReviewPreview,previewUploadedAt} from '../customer-design-review/decision.ts';
 
 const url=Deno.env.get('SUPABASE_URL')||'',key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')||'';
@@ -32,6 +33,15 @@ async function actor(req:Request){
  const [grant]=await db('admin_permissions?username=eq.'+encodeURIComponent(admin.username)+'&select=permissions&limit=1');
  return grant?.permissions?.includes('approve_production')?admin.username:'';
 }
+function routeInfo(task:any){
+ const notice=reviewNotice(task);
+ if(!notice)return {route:'unavailable',held:false};
+ const field=task.custom_fields.find((f:any)=>f.id===REVIEW_NOTICE_ID);
+ const held=field.type_config.options.some((o:any)=>notice.values.includes(o.id)&&
+  ['manual review','no review'].includes(String(o.label||o.name).trim().toLowerCase()));
+ const wa=notice.values.includes(notice.choices.whatsapp),shop=notice.values.includes(notice.choices.shopee);
+ return {route:wa&&shop?'conflict':wa?'whatsapp':shop?'shopee':'none',held};
+}
 Deno.serve(async req=>{
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
  try{
@@ -40,24 +50,59 @@ Deno.serve(async req=>{
   const staff=await actor(req);if(!staff)return out({ok:false,error:'Log masuk admin dengan kebenaran approve production.'},403);
   const b=await req.json(),id=String(b.task_id||'');
   const resend=b.action==='resend_review';
-  if(b.action!=='move_to_review'&&!resend)return out({ok:false,error:'Muat semula paparan. Gunakan butang Masukkan ke Review.'},409);
+  const inspect=b.action==='workspace_info',routeChange=b.action==='set_route';
+  if(b.action!=='move_to_review'&&!resend&&!inspect&&!routeChange)return out({ok:false,error:'Muat semula paparan. Gunakan butang Masukkan ke Review.'},409);
   if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id))return out({ok:false},400);
   const [cards,snapshot]=await Promise.all([rpc('icetak_acrylic_review_cards',{}),rpc('icetak_acrylic_production_snapshot',{})]);
   const card=cards[id],row=snapshot.rows?.find((r:any)=>r.task_id===id);
-  if(!card||!row||card.approved||!['acrylic','artpaper','review'].includes(card.stage))return out({ok:false,error:'Task tidak tersedia untuk hantar review sekarang.'},409);
+  if(!card||!row||(!inspect&&(card.approved||!['acrylic','artpaper','review'].includes(card.stage))))return out({ok:false,error:'Task tidak tersedia untuk hantar review sekarang.'},409);
   const clickToken=await setting('clickup_designer_api_token');if(!clickToken)throw Error('ClickUp belum disambungkan.');
   async function click(path:string,body?:unknown,method=body===undefined?'GET':'POST'){
    const r=await fetch('https://api.clickup.com/api/v2/'+path,{method,headers:{authorization:clickToken,'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(16000)});
    if(!r.ok)throw Error('Kemas kini ClickUp belum disahkan.');
+   if(method==='POST'&&path.endsWith('/field/'+REVIEW_NOTICE_ID))return {};
    return r.json();
   }
   const path='task/'+id;
   const current=await click(path);
-  if(String(current.id)!==id||String(current.list?.id)!=='18375902'||current.archived||!validStage(current))
+  if(String(current.id)!==id||String(current.list?.id)!=='18375902'||current.archived||(!validStage(current)&&!(inspect&&current.status?.status?.toLowerCase()==='cake topper - printing')))
    throw Error('Task tidak tersedia untuk dipindahkan ke Review.');
   const field=reviewField(current);
   const stage=field.options.find((o:any)=>o.id===field.value)?.name.trim().toLowerCase();
   const currentStatus=String(current.status?.status).toLowerCase();
+  if(inspect||routeChange){
+   const jobs=(row.jobs||[]).map((job:string)=>job.trim().toLowerCase());
+   if(!jobs.includes('acrylic cake topper')||jobs.includes('artpaper')||currentStatus!==card.stage)
+    throw Error('Task berubah. Refresh senarai.');
+   const info=routeInfo(current);
+   if(inspect){
+    const images=taskAttachments({attachments:(current.attachments||[]).filter((a:any)=>!a.hidden)})
+     .filter(a=>a.is_image).map(({id,url,name})=>({id,url,name})).slice(0,50);
+    const required=current.custom_fields?.find((f:any)=>f.id==='1c84a9f1-64fd-4d6d-b2fb-b4677c151015');
+    return out({ok:true,...info,images,updated:String(current.date_updated||''),
+     required:required?['true','1'].includes(String(required.value)):null,
+     editable:currentStatus==='acrylic'&&!card.approved&&stage!=='approved'&&!info.held&&info.route!=='unavailable'});
+   }
+   const notice=reviewNotice(current);
+   if(currentStatus!=='acrylic'||stage==='approved'||info.held||!notice||
+     !current.date_updated||String(current.date_updated)!==b.updated||b.previous!==info.route||
+     (b.channel!=='whatsapp'&&b.channel!=='shopee'))throw Error('Semak semula Notice dan status task sebelum tukar laluan.');
+   const liveJobs=panelFields(current).products.map((name:string)=>name.trim().toLowerCase());
+   if(!liveJobs.includes('acrylic cake topper')||liveJobs.includes('artpaper'))throw Error('Semak semula material task.');
+   const target=b.channel==='whatsapp'?notice.choices.whatsapp:notice.choices.shopee;
+   const value=[...notice.values.filter(v=>!Object.values(notice.choices).includes(v)),target];
+   if(info.route!==b.channel)await click(path+'/field/'+REVIEW_NOTICE_ID,{value},'POST');
+   const verified=await click(path),after=reviewNotice(verified);
+   if(verified.id!==id||verified.archived||verified.status?.status?.toLowerCase()!=='acrylic'||!after||
+     routeInfo(verified).held||after.values.length!==value.length||!value.every(v=>after.values.includes(v)))
+    throw Error('Perubahan Notice belum disahkan. Refresh untuk semak semula.');
+   return out({ok:true,route:b.channel,updated:String(verified.date_updated||'')});
+  }
+  if(b.channel!==undefined){
+   const info=routeInfo(current);
+   if(info.held||!['whatsapp','shopee'].includes(info.route)||info.route!==b.channel)
+    throw Error('Laluan Auto Review berubah. Refresh dan semak Notice.');
+  }
   if(stage==='approved')
    throw Error('Stage task sudah Approved.');
   if(currentStatus==='review'&&!resend)return out({ok:true,status:'review',already:true});
