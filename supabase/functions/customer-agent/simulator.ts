@@ -5,7 +5,7 @@ import { decide, identify, type Data, type Facts } from './policy.ts';
 import { asksShopee, exactArticles, usableAnswer } from './questions.ts';
 
 type ReadOnly = Pick<Facts,'price'|'link'|'quote'>&{words?:Data[]};
-export const revision='2026-12-14.6';
+export const revision='2026-12-16.1';
 export const articleFields='id,published,published_version';
 export const publishedPath='reply_knowledge?published=not.is.null&select='+articleFields+'&order=updated_at.desc,id&limit=200';
 
@@ -52,11 +52,13 @@ export async function canTeach(message:string,channel:string,articles:Data[],res
  return check.ok;
 }
 
-export type ConversationInput = {role:'customer'|'staff';text:string;ref?:string;choice?:string;sample?:boolean};
+export type ConversationInput = {more?:boolean;role:'customer'|'staff';text:string;ref?:string;choice?:string;sample?:boolean};
+const customerText=(t:Data)=>t?.role==='customer'&&t.ref===undefined&&t.choice===undefined&&t.sample===undefined;
 export function validConversation(payload:Data):payload is {channel:string;scenario?:string;turns:ConversationInput[]} {
  return !!payload&&(!payload.scenario||payload.channel==='whatsapp'&&['regular','trusted','manual','prepaid'].includes(payload.scenario))&&['whatsapp','shopee'].includes(payload.channel)&&Array.isArray(payload.turns)&&
    payload.turns.length>0&&payload.turns.length<=20&&payload.turns[0]?.role==='customer'&&
-   payload.turns.every((t:Data)=>t&&['customer','staff'].includes(t.role)&&typeof t.text==='string'&&t.text.length<=800&&
+   payload.turns.every((t:Data,i:number)=>t&&['customer','staff'].includes(t.role)&&typeof t.text==='string'&&t.text.length<=800&&
+     (t.more===undefined||t.more===true&&customerText(t)&&customerText(payload.turns[i+1]))&&
      (t.ref===undefined?t.text.trim().length>0:t.role==='customer'&&typeof t.ref==='string'&&/^[a-f0-9-]{36}$/.test(t.ref)));
 }
 // Replay customer inputs and explicit operator replies against today's policy and FAQ.
@@ -85,6 +87,9 @@ export async function simulateConversation(payload:{channel:string;scenario?:str
    if(turn.ref&&!vision)throw Error('INVALID_CONVERSATION');
    messages.push({id:'mock-'+index,created_at:new Date().toISOString(),direction:'inbound',sender_type:'customer',message_type:vision?(vision.pdf?'document':'image'):'text',text_content:text,vision});
    transcript.push({role:'customer',text:vision?[text,summary(vision)].filter(Boolean).join('\n'):text,index});
+   // Replay a group of text messages without adding a synthetic shop
+   // reply in between. Use the same decision path on its last message.
+   if(turn.more)continue;
    if(waitingForStaff){
      transcript.push({role:'notice',text:'Menunggu balasan staf. Pilih Balasan staf untuk sambung.',index});
      continue;

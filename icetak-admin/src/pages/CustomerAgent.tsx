@@ -78,6 +78,11 @@ export default function CustomerAgent(){
     <label className="ca-check"><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> Aktifkan Admin Pelanggan</label>
     <div className="ca-pair">{(['whatsapp','shopee'] as const).map(k=><label key={k}>{k==='whatsapp'?'WhatsApp':'Shopee'}<select value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}>{modes.map(m=><option key={m} value={m}>{m==='off'?'Off':m==='auto'?'Auto':'Draft'}</option>)}</select></label>)}</div>
     <p>Draft simpan cadangan sahaja. Jika perlu staf dalam Auto, agent boleh hantar satu mesej menunggu dan jeda chat. Semak giliran staf di atas. Tukar tetapan membatalkan kerja yang belum dihantar. Permintaan yang sudah dihantar ke penyedia masih boleh selesai.</p>
+    <details><summary>Bila agent mula balas?</summary>
+     <p>Agent kumpul mesej WhatsApp dan Shopee dalam chat yang sama sebelum memprosesnya.</p>
+     <p>Soalan biasa · 8 saat<br/>Salam sahaja atau detail order · 15 saat<br/>Gambar atau PDF · 20 saat<br/>Butang order WhatsApp · terus masuk semakan</p>
+     <p>Setiap mesej baharu memulakan semula kiraan, sehingga 45 saat dari mesej pertama. Masa pemprosesan dan penghantaran bergantung pada giliran dan sambungan.</p>
+    </details>
     <label>Had panggilan GPT sehari (MYT)<input type="number" min={0} max={5000} value={form.daily_limit} onChange={e=>setForm({...form,daily_limit:Number(e.target.value)})}/></label>
     <p>{info.ai?'Chat '+info.model+' · Vision '+(info.visionModel||info.model):'GPT tidak tersedia'} · {used} digunakan hari ini · <a href="/?admin=v2&view=openai">OpenAI Control</a></p>
     <div className="ca-vision">

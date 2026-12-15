@@ -1,3 +1,7 @@
+# 2026-12-16 — Admin Pelanggan groups consecutive messages
+
+- [VERIFIED] WhatsApp and Shopee now collect related messages before replying. The waiting period depends on the message type and stops extending after 45 seconds. WhatsApp order buttons go directly to the existing checks. A new simulator action tests several customer messages with one reply. Controlled database and rendered interface tests passed. Live customer delivery remains untested. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-15 — Acrylic review workspace and cutting board
 
 - [VERIFIED] Acrylic Production adds a responsive design queue, attachment comparison, zoom, keyboard navigation, review routing and direct card access. The authenticated Notice action preserves other labels and checks the ClickUp revision. Auto Review retains delivery ownership. Desktop and mobile layouts, controlled task workflows and the live access guard were checked. Signed-in provider operations remain untested. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).

@@ -1,6 +1,6 @@
 # Admin Pelanggan iCetak · Panduan AI dan staf
 
-Versi operasi 2026-12-14.6 • Disemak pada 14 Disember 2026 (MYT)
+Versi operasi 2026-12-16.1 • Disemak pada 16 Disember 2026 (MYT)
 
 [Admin Pelanggan](https://shop.decocake.my/?admin=v2&view=automation&automation_tab=customer) · [FAQ dalam AI Dashboard](https://shop.decocake.my/?admin=v2&view=ai-dashboard&ai_tab=knowledge) · [Draf order](https://shop.decocake.my/?admin=v2&view=draft-orders) · [OpenAI Control](https://shop.decocake.my/?admin=v2&view=openai)
 
@@ -49,6 +49,22 @@ Panduan [dialogue.ts](../supabase/functions/customer-agent/dialogue.ts) digunaka
 
 Panduan ini menterjemahkan SOP kepada tindakan agent. Runtime membaca peraturan dalam [policy.ts](../supabase/functions/customer-agent/policy.ts) bersama FAQ dan data kedai. Ia tidak memuat turun Google Docs setiap kali pelanggan chat. Selepas SOP berubah, semak beza, kemas kini FAQ atau kod polisi, ubah versi, uji kedua-dua channel dan semak semula dalam Draft. Penerbitan FAQ tidak memberi kebenaran baharu untuk perubahan bayaran, order atau pengeluaran.
 
+## Bila agent mula balas?
+
+Dalam Draft dan Auto, agent baca mesej pelanggan yang masuk berturut-turut dalam chat yang sama. Kiraan bermula apabila Inbox menerima mesej. Setiap mesej baharu yang layak memulakan semula kiraan, dengan had 45 saat dari mesej pertama dalam kumpulan itu.
+
+| Jenis mesej | Masa kumpul | Contoh |
+| --- | ---: | --- |
+| Soalan biasa | 8 saat | Harga acrylic A6 berapa? |
+| Salam sahaja | 15 saat | Salam kak |
+| Detail order | 15 saat | Nak order edible → 6 inci → bulat |
+| Gambar atau dokumen | 20 saat | Gambar dan keterangan susulan |
+| Butang order WhatsApp | 0 saat | Betul, Ubah atau Tanya admin |
+
+Contohnya jika pelanggan mula pada 10.00.01 dan hantar “bulat” pada 10.00.08 selepas “nak order edible” dan “6 inch”, giliran itu layak diproses pada 10.00.23. Agent boleh terus minta gambar. Mesej susulan bagi gambar mengekalkan tempoh 20 saat, dan sambungan detail order mengekalkan 15 saat. Butang order masuk semakan segera. Teks yang ditaip sendiri seperti “Betul” tidak mendapat kelulusan butang.
+
+Had 45 saat hanya untuk mengumpul mesej. Masa giliran, GPT, Vision dan penghantaran boleh menambah masa sebelum jawapan diterima. Jika pelanggan menambah mesej sebelum penghantaran ditempah, agent semak versi terbaharu dahulu. Penghantaran yang sudah dimulakan boleh selesai. Draft hanya simpan cadangan.
+
 ## Bila pelanggan perlu staf
 
 Contoh ujian yang boleh dicuba ialah “salam” → “nak order” → “yang boleh custom nama” → “acrylic” → “A6”. Agent beri pilihan produk dahulu. Untuk contoh acrylic di WhatsApp, pelanggan dapat pautan Galeri dan Mockup. Di Shopee, pelanggan dapat listing kedai dalam Shopee. Selepas itu, agent sambung kumpul detail yang kurang dalam sesi semasa.
@@ -66,6 +82,8 @@ Mesej menunggu memerlukan penerima, saluran, kebenaran dan versi perbualan yang 
 ## Uji conversation penuh
 
 Di Automation → Admin Pelanggan, buka **Uji conversation penuh**. Pilih WhatsApp atau Shopee dan taip sebagai customer. Sambung mesej seperti dalam chat sebenar. Setiap ujian membaca SOP, FAQ yang diterbitkan dan katalog semasa. Jawapan dijana semula menggunakan konteks sesi itu.
+
+Untuk uji beberapa mesej sekali gus, tekan **Contoh 4 mesej** dan **Hantar sebagai 4 mesej**. Boleh juga guna Shift+Enter untuk asingkan baris dan pilih butang hantar sebagai beberapa mesej. Setiap baris berisi dikira satu mesej pelanggan. Simulator menunjukkan satu keputusan selepas baris terakhir tanpa menunggu masa sebenar. **Hantar mesej ujian** kekal sebagai satu mesej termasuk baris baharu.
 
 Cuba “nak order edible”, kemudian saiz, bentuk, gambar yang diperlukan, jumlah, tarikh guna dan pickup atau pos. Gunakan teks rekaan seperti “gambar dah ready” untuk menguji aliran detail. Untuk ujian fail dengan OpenAI, ikut langkah di bawah. Audio memerlukan staf. Buka **Sumber jawapan** pada setiap balasan untuk melihat polisi atau versi FAQ.
 
@@ -181,7 +199,7 @@ Semak ruang sebenar dan hiasan sebelum menentukan ukuran akhir. Untuk tepi kek, 
 
 ## Nota teknikal dan bukti
 
-Unified Inbox menerima mesej customer baharu sahaja. Queue menunggu kira-kira enam saat untuk mesej bersambung. Scheduler menyemak kerja matang setiap sepuluh saat. Tempoh sebenar bergantung pada API dan queue. Versi tetapan, versi mesej, ambil alih dan kunci kerja disemak sebelum tindakan. WasapFlow menggunakan semakan penerima dan tetingkap melalui sender rasmi. Shopee menggunakan revision chat dan ID permintaan unik. Timeout selepas tempahan tindakan masuk semakan resit.
+Unified Inbox menerima mesej customer baharu sahaja. Migrasi [customer_agent_reply_timing](../supabase/inbox-migrations/20261216040000_customer_agent_reply_timing.sql) menetapkan masa tunggu mengikut jenis mesej tanpa panggilan AI. Scheduler menyemak giliran setiap saat apabila satu saluran aktif dan setiap sepuluh saat apabila dimatikan. Tiada panggilan kepada worker jika tiada kerja matang. Uji had kumpulan, pengasingan chat, mesej lambat, butang dan jeda melalui [ujian masa Inbox](../supabase/tests/customer_agent_reply_timing_rollback.sql). Tempoh sebenar bergantung pada API dan queue. Versi tetapan, versi mesej, ambil alih dan kunci kerja disemak sebelum tindakan. WasapFlow menggunakan semakan penerima dan tetingkap melalui sender rasmi. Shopee menggunakan revision chat dan ID permintaan unik. Timeout selepas tempahan tindakan masuk semakan resit.
 
 Pasang migrasi customer_agent_control pada Order System serta customer_agent_queue dan customer_agent_vision pada Unified Inbox. Deploy customer-agent-inbox di Inbox dan customer-agent di Order System sebelum panel Admin V2. Kedua-dua fungsi mengesahkan akses sendiri. Rahsia kekal di server. Rujuk [OpenAI Control](OPENAI_CONTROL.md) dan [Reply Knowledge](REPLY_KNOWLEDGE.md).
 

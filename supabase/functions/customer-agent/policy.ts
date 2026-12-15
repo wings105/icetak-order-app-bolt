@@ -121,10 +121,22 @@ async function decideTurn(f:Facts):Promise<Answer>{
  const clean=normalizeQuestion(input);
  const named=namePrompt(lastReply);
  const plain=pending.every(m=>m.message_type==='text');
- const nameQuery=plain&&asksForName(input);
+ // When several bubbles arrive before one reply, allow a final request
+ // for examples or personalisation after a simple greeting/order opener.
+ // Keep the entire input for safety, channel, product and cart checks.
+ const grouped=plain&&pending.length>1&&pending.slice(0,-1).every(m=>{
+   const t=caption(m);
+   if(t.length>100||!/^[\p{L} .,!?😊]+$/u.test(t))return false;
+   const x=normalizeQuestion(t);
+   return /^(?:salam|slm|assalamualaikum|hi|hello|hai|helo|kak|sis)(?: kak| sis)?$/.test(x)||
+     /^(?:(?:saya|sy) )?(?:nak )?(?:order|tempah|beli)$/.test(x)||
+     /^(?:(?:saya|sy) )?(?:nak )?(?:(?:order|tempah|beli) )?(?:acrylic|akrilik|printed|mirror gold art ?paper|edible|wafer|(?:cake )?topper(?: personali[sz]ed)?)(?: topper)?(?: kak)?$/.test(x);
+ });
+ const request=grouped?caption(latest):input;
+ const nameQuery=plain&&asksForName(request);
  const sampleChoice=named&&/^(?:(?:cake )?topper )?(?:acrylic|akrilik|acrilic|printed|mirror gold art ?paper|art ?paper)(?: topper)?(?: kak)?$/i.test(clean);
- const sample=pending.every(m=>m.message_type==='text')&&
-   (sampleChoice||asksForSamples(input)||lastReply===sampleProduct&&/^(?:(?:cake )?topper )?(?:acrylic|akrilik|acrilic|edible|printed|wafer)(?: topper)?(?: kak)?$/i.test(clean));
+ const sample=plain&&
+   (sampleChoice||asksForSamples(request)||lastReply===sampleProduct&&/^(?:(?:cake )?topper )?(?:acrylic|akrilik|acrilic|edible|printed|wafer)(?: topper)?(?: kak)?$/i.test(clean));
  const flow=f.orderFlow;
  const nameAck=named&&plain&&/^(ya|ye|ok|okay|nak|boleh|yes|nak tengok|nak tgk)$/.test(clean);
  if(whatsapp&&flow&&(!(sample||nameQuery||nameAck)||flow.choice||flow.profile?.blocked||flow.profile?.policy==='manual')){
@@ -305,10 +317,11 @@ async function decideTurn(f:Facts):Promise<Answer>{
  };
  if(exact&&!checkout&&(!orderIntent.test(q)||/\b(?:contoh|cara|macam mana|mcm mana|apa detail)\b/i.test(q))&&!(intake&&productOnly))return faqReply(exact,'exact');
  const greeting=/^(?:salam|assalamualaikum|as salam|slm|assalam|asslm)\b/i.test(q);
- if(whatsapp&&/^(?:hi+|hello|hey|salam|assalamualaikum|as salam|slm|assalam|asslm|hai+|helo|hye)(?: admin)?[\s!.😊]*$/i.test(q))
-   return reply(en?'Hi, how can we help?':greeting?'Wsalam. Nak order apa ya?':'Hi, apa yang boleh kami bantu?');
- if(/^(hi+|hello|hey|salam|assalamualaikum|hai+|helo|hye|hai admin|hi admin)[\s!.😊]*$/i.test(q))
-    return reply(en?'Hi 😊 What would you like to order?':/salam/i.test(q)?'Waalaikumussalam 😊 Nak tanya pasal produk yang mana ya?':'Hi 😊 Nak tanya pasal produk yang mana ya?');
+ const greetingOnly=/^(?:hi+|hello|hey|salam|assalamualaikum|as salam|slm|assalam|asslm|hai+|helo|hye|selamat (?:pagi|petang|malam)|good (?:morning|afternoon|evening))(?:[ ,]+(?:kak|sis|admin|boss|tuan|puan|bro))*[\s!.,😊]*$/iu.test(q);
+ if(greetingOnly){
+   if(whatsapp)return reply(en?'Hi, how can we help?':greeting?'Wsalam. Nak order apa ya?':'Hi, apa yang boleh kami bantu?');
+   return reply(en?'Hi 😊 What would you like to order?':greeting?'Waalaikumussalam 😊 Nak tanya pasal produk yang mana ya?':'Hi 😊 Nak tanya pasal produk yang mana ya?');
+ }
  if(checkout&&!kind&&!pricing){
    if(exact&&(!marketplace||asksShopee(exact.published.answer)))return faqReply(exact,'exact');
    return reply(en?'Which product would you like a link for?':marketplace?'Nak link Shopee untuk produk mana ya?':'Nak link produk mana ya?','Panduan checkout');

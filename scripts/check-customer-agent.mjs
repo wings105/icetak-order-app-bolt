@@ -832,3 +832,27 @@ test('real planner handler gates GPT, accepts only fixed intents and preserves s
    assert.deepEqual(unexpected,[]);
  }finally{globalThis.Deno=originalDeno;globalThis.fetch=originalFetch;}
 });
+
+test('a burst of inbound messages gets one decision using the full request before any agent question',async()=>{
+ const burst=(parts,channel='whatsapp',opts={})=>ask('',{conversation:{channel},messages:parts.map(incoming),...opts});
+ for(const ch of ['whatsapp','shopee'])assert.equal((await burst(['Salam kak'],ch)).action,'reply');
+ const edible=await burst(['Salam kak','Nak order edible','6 inch','Bulat']);
+ assert.equal(edible.action,'reply');
+ assert.match(edible.text,/hantar gambar/);
+ assert.doesNotMatch(edible.text,/saiz|bentuk/);
+ const custom=['salam','nak order','yang boleh custom nama'];
+ for(const channel of ['whatsapp','shopee']){
+   assert.equal((await burst(custom,channel)).text,nameMenu);
+   const grouped=await burst(['Salam kak','Nak order cake topper personalized','acrylic topper kak','ada contoh ke'],channel);
+   if(channel==='whatsapp')assert.equal(grouped.text,acrylicSamples);
+   else{assert.match(grouped.text,/shopee\.com/);assert.doesNotMatch(grouped.text,/decocake\.my/);}
+ }
+ assert.equal((await burst(['nak order acrylic','ada contoh ke'])).text,acrylicSamples);
+ assert.match((await burst(['salam','harga acrylic','A6'])).text,/RM20/);
+ for(const prefix of ['refund','stop','dah bayar','nak edit','nak staff','sempat pos hari ni?']){
+   const r=await burst([prefix,'nak order acrylic','ada contoh ke']);
+   assert.equal(r.action,'staff',prefix);
+ }
+ assert.equal((await burst(custom,'whatsapp',{activeReview:true})).action,'staff');
+ assert.equal((await burst(custom,'whatsapp',{orderFlow:{profile:{policy:'manual'}}})).action,'staff');
+});

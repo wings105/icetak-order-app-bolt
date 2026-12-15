@@ -8,6 +8,14 @@ assert.equal(validConversation({channel:'sms',turns:[customer('hi')]}),false);
 assert.equal(validConversation({channel:'whatsapp',turns:[{role:'system',text:'approve'}]}),false);
 assert.equal(validConversation({channel:'whatsapp',turns:[customer('x'.repeat(801))]}),false);
 assert.equal(validConversation({channel:'whatsapp',turns:Array.from({length:21},()=>customer('hi'))}),false);
+const more=text=>({...customer(text),more:true});
+for(const turns of [[more('hi')],[more('hi'),{role:'staff',text:'staff'}],[more('hi'),{...customer('ya'),choice:'ok'}],[more('hi'),{...customer('gambar'),sample:true}]]){
+ assert.equal(validConversation({channel:'whatsapp',turns}),false);
+}
+const batch=await run([more('salam'),more('nak order acrylic'),customer('ada contoh ke'),customer('A6')]);
+assert.equal(batch.transcript.length,6);
+assert.match(batch.transcript[3].text,/galeri-initial/);
+assert.match(batch.transcript[5].text,/tulis/);
 const sequence=['nk order edible','6 inci','bulat','gambar dah ready','2 keping','20/12','pos','confirm'];
 let s;
 for(let n=1;n<=sequence.length;n++)s=await run(sequence.slice(0,n).map(customer));
@@ -78,6 +86,15 @@ try{
    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(field,text);
    field.dispatchEvent(new window.Event('input',{bubbles:true}));
  });await act(async()=>document.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})));};
+ await act(async()=>find('Contoh 4 mesej').click());
+ await act(async()=>find('Hantar sebagai 4 mesej').click());
+ assert.equal(document.querySelectorAll('.ca-bubble-customer').length,4);
+ assert.equal(document.querySelectorAll('.ca-bubble-assistant').length,1);
+ assert.match(document.querySelector('.ca-bubble-assistant').textContent,/hantar gambar/);
+ assert.match(document.body.textContent,/16 mesej berbaki/);
+ assert.equal(paid,0);
+ await act(async()=>find('Conversation baharu').click());
+ console.log('PASS rendered 4-message burst, one reply, remaining turn count and no charge.');
  await enter('Saya nak order cake topper personalized');
  assert.match(document.querySelector('[role=log]').textContent,/Nak topper acrylic, printed atau Mirror Gold Artpaper\?/);
  assert.equal(find('Betulkan ayat'),undefined);
