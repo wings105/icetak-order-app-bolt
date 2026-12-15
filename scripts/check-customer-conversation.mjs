@@ -72,9 +72,9 @@ const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
 const {pathToFileURL}=await import('node:url');
 const path='.conversation-ui-qa.mjs';
 try{
- await build({stdin:{contents:"export {default} from './icetak-admin/src/pages/CustomerConversationTest.tsx'; export {default as StaffQueue} from './icetak-admin/src/components/StaffQueue.tsx'; export {default as CustomerModels} from './icetak-admin/src/pages/CustomerModels.tsx';",resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'esm',jsx:'automatic',
+ await build({stdin:{contents:"export {default} from './icetak-admin/src/pages/CustomerConversationTest.tsx'; export {default as StaffQueue} from './icetak-admin/src/components/StaffQueue.tsx'; export {default as CustomerAgent} from './icetak-admin/src/pages/CustomerAgent.tsx'; export {default as CustomerModels} from './icetak-admin/src/pages/CustomerModels.tsx';",resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'esm',jsx:'automatic',
    outfile:path,external:['react','react/jsx-runtime','react-dom'],loader:{'.css':'empty'},
-   plugins:[{name:'fixture',setup(b){b.onResolve({filter:/\/lib\/supabase$/},()=>({path:'fixture',namespace:'fixture'}));
+   plugins:[{name:'fixture',setup(b){b.onResolve({filter:/\/supabase$/},()=>({path:'fixture',namespace:'fixture'}));
      b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const supabase={functions:{invoke:async(name,opts)=>globalThis.__SIM_TEST__(opts)}};',loader:'js'}));}}]});
  const React=await import('react'),{act}=React,{createRoot}=await import('react-dom/client');
  const bundle=await import(pathToFileURL(process.cwd()+'/'+path)),Component=bundle.default;
@@ -247,6 +247,54 @@ try{
  assert.deepEqual(config,{chat:'gpt-4.1-mini',vision:'gpt-6-luna',version:3});
  assert.equal(paid,1);
  console.log('PASS independent chat and Vision settings, save, cost display and return to earlier selection.');
+ const options={intake:true,buttons:false,history:false,autoPay:false,autoCash:false,cashLimit:0};
+ const initial={enabled:false,whatsapp:'off',shopee:'off',revision:0,vision_enabled:false,daily_limit:100,vision_limit:10,order_options:options};
+ let stored={...initial,actor:'fixture',model_version:7},saveFailure=503,readFailure=false,mismatch=false;
+ const saves=[];
+ globalThis.__SIM_TEST__=async({body})=>{
+   if(body.action==='snapshot'){
+     if(readFailure)return {error:{context:{status:503}}};
+     return {data:{ok:true,manage:true,takeover:true,ai:true,model:'fixture',rules:[],products:{},
+       data:{settings:stored,used:0,counts:{},jobs:[],paused:[]}}};
+   }
+   assert.equal(body.action,'save');
+   saves.push(body.payload);
+   if(saveFailure)return {error:{context:{status:saveFailure}}};
+   if(body.payload.revision!==stored.revision)return {data:{ok:true,data:{error:'STALE_SETTINGS'}}};
+   stored={...stored,...body.payload,revision:stored.revision+1};
+   if(mismatch)stored={...stored,order_options:{...options,history:true}};
+   return {data:{ok:true,data:stored}};
+ };
+ await act(async()=>root.render(React.createElement(bundle.CustomerAgent)));
+ const toggle=()=>act(async()=>document.querySelector('.ca-check input').click());
+ await toggle();
+ await choose(document.querySelector('.ca-pair select'),'draft');
+ const saveSettings=()=>click('Simpan tetapan');
+ const alertText=()=>document.querySelector('.ca > [role=alert]')?.textContent;
+ const successText=()=>document.querySelector('.ca > [role=status]')?.textContent;
+ await saveSettings();
+ assert.deepEqual(saves,[{...initial,enabled:true,whatsapp:'draft'}]);
+ assert.match(alertText(),/Simpanan belum dapat disahkan/);
+ await act(async()=>window.dispatchEvent(new Event('agent-queue')));
+ assert.match(alertText(),/Simpanan belum dapat disahkan/);
+ assert.equal(successText(),undefined);
+ saveFailure=403;await saveSettings();assert.match(alertText(),/tiada akses/);
+ saveFailure=401;await saveSettings();assert.match(alertText(),/Log masuk semula/);
+ saveFailure=0;await saveSettings();
+ assert.match(successText(),/disimpan dan disahkan.*WhatsApp Draft · Shopee Off/);
+ assert.equal(document.querySelector('.ca-pill').textContent,'ON');
+ assert.equal(saves.length,4);
+ readFailure=true;await click('Matikan semua');
+ assert.equal(stored.enabled,false);
+ assert.match(alertText(),/Simpanan belum dapat disahkan/);assert.equal(successText(),undefined);
+ readFailure=false;await click('Muat semula');
+ assert.equal(document.querySelector('.ca-pill').textContent,'OFF');
+ assert.equal(alertText(),undefined);
+ mismatch=true;await saveSettings();assert.match(alertText(),/dibaca berbeza/);assert.equal(successText(),undefined);
+ stored={...stored,revision:stored.revision+1};
+ await saveSettings();assert.match(alertText(),/dah berubah/);assert.equal(successText(),undefined);
+ assert.equal(saves.length,7);
+ console.log('PASS Admin Pelanggan Draft save, scoped fields, 503/403/401, persisted warning, stop, readback failure, options mismatch and stale revision.');
  await act(async()=>root.unmount());
  console.log('PASS actual React component rendered and exercised: ongoing context, recap/confirmation, draft simulation, reset/cancel, failure/retry, staff reply and channel reset.');
 }finally{await rm(path,{force:true});dom.window.close();}

@@ -1,3 +1,7 @@
+# 2026-12-16 — Admin Pelanggan settings save
+
+- [VERIFIED] Fixed settings and model updates rejected by the Inbox API database guard. The panel checks saved values before showing success and explains how to recover from an interrupted save. Tested through the deployed Inbox API with rollback and the rendered admin component. Signed-in staff verification remains pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-16 — Admin Pelanggan groups consecutive messages
 
 - [VERIFIED] WhatsApp and Shopee now collect related messages before replying. The waiting period depends on the message type and stops extending after 45 seconds. WhatsApp order buttons go directly to the existing checks. A new simulator action tests several customer messages with one reply. Controlled database and rendered interface tests passed. Live customer delivery remains untested. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

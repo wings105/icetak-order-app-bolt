@@ -17,35 +17,71 @@ type ResponseData={data:{settings:Settings;jobs:Job[];counts:Record<string,numbe
 const states:Record<string,string>={queued:'Menunggu',working:'Memproses',draft:'Draf',staff:'Perlu staf',skipped:'Dilangkau',
  sending:'Menghantar',sent:'Diterima penyedia',creating:'Menyediakan order',created:'Draf order dibuat',failed:'Gagal',uncertain:'Semak resit'};
 const modes=['off','draft','auto'];
+const unverified='Simpanan belum dapat disahkan. Tekan Muat semula dan semak tetapan sebelum cuba lagi.';
+const modeLabel=(mode:string)=>mode==='auto'?'Auto':mode==='draft'?'Draft':'Off';
+function settingsPayload({revision,enabled,whatsapp,shopee,daily_limit,vision_enabled,vision_limit,order_options}:Settings):Settings{
+ return {revision,enabled,whatsapp,shopee,daily_limit,vision_enabled,vision_limit,order_options};
+}
+function matchesSave(sent:Settings,stored:Settings){
+ return stored.revision===sent.revision+1&&stored.enabled===sent.enabled&&stored.whatsapp===sent.whatsapp&&
+   stored.shopee===sent.shopee&&stored.daily_limit===sent.daily_limit&&stored.vision_enabled===sent.vision_enabled&&
+   stored.vision_limit===sent.vision_limit&&(!sent.order_options||(Object.keys(defaults) as (keyof typeof defaults)[])
+     .every(key=>stored.order_options?.[key]===sent.order_options?.[key]));
+}
 const names:Record<string,string>={edible:'Edible Image',wafer:'Wafer Paper',printed:'Cake Topper',mirror:'Mirror Gold Artpaper',acrylic:'Acrylic',burnaway:'Burn Away Combo'};
 const describe=(r:Result)=>r.route==='pickup'?'Cash Counter · '+r.order_no:r.route==='prepaid'?'Prepaid · semak bayaran':r.route==='staff'?'Draf menunggu kelulusan staf':r.text||(r.action==='pickup'?'Draf pickup tunai':r.action==='prepaid'?'Draf prepaid':r.reason);
 const chat=(id:string)=>'/inbox/?conversation='+encodeURIComponent(id);
 async function api(action:string,payload:object={}):Promise<ResponseData>{
- const {data,error}=await supabase.functions.invoke('customer-agent',{body:{action,payload}});
+ const {data,error}=await supabase.functions.invoke('customer-agent',{body:{action,payload}}).catch(()=>{
+   throw Error(action==='save'?unverified:'Sambungan terganggu. Cuba muat semula.');
+ });
+ if(error?.context?.status===401)throw Error('Sesi dah tamat. Log masuk semula.');
+ if(error?.context?.status===403)throw Error('Akaun ini tiada akses untuk tindakan ini. Semak kebenaran dengan pengurus.');
  if(data?.data?.error==='STALE_SETTINGS')throw Error('Tetapan dah berubah. Muat semula dulu.');
  if(data?.data?.error==='STALE_HANDOFF')throw Error('Semak chat dalam giliran staf di bahagian atas dan pilih Selesai & sambung agent.');
- if(error||!data?.ok||data?.data?.error)throw Error('Tak dapat jalankan tindakan. Semak akses dan sambungan.');
+ if(error||!data?.ok||data?.data?.error)throw Error(action==='save'?unverified:'Tak dapat jalankan tindakan. Semak akses dan sambungan.');
  return data;
 }
 export default function CustomerAgent(){
  const [info,setInfo]=useState<ResponseData>(),[form,setForm]=useState<Settings>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [state,setState]=useState(''),[offset,setOffset]=useState(0),[notice,setNotice]=useState('');
+ const [saveIssue,setSaveIssue]=useState('');
  const seq=useRef(0);
+ const saving=useRef(false);
  const load=useCallback(async (reset=false)=>{
+   if(saving.current&&!reset)return;
    const id=++seq.current;
    try{const res=await api('snapshot',{state,offset});
-     if(id===seq.current){setInfo(res);setForm(v=>reset||!v?res.data.settings:v);setError('');}
-   }catch(e){if(id===seq.current)setError((e as Error).message);}
+     if(!res.data?.settings)throw Error('Tak dapat baca tetapan. Tekan Muat semula.');
+     if(id!==seq.current)return;
+     setInfo(res);setForm(v=>reset||!v?res.data.settings:v);setError('');
+     if(reset)setSaveIssue('');
+     return res.data.settings;
+   }catch(e){if(id===seq.current&&!saving.current)setError((e as Error).message);}
  },[state,offset]);
  useEffect(()=>{const refresh=()=>void load();window.addEventListener('agent-queue',refresh);return()=>window.removeEventListener('agent-queue',refresh);},[load]);
  useEffect(()=>{void load();const t=window.setInterval(()=>{if(!document.hidden)void load();},30000);
   return()=>{window.clearInterval(t);seq.current++;};},[load]);
- async function act(action:string,payload:object){
+ async function persist(values:Settings){
+  if(saving.current)return;
+  saving.current=true;setBusy(true);setNotice('');setError('');setSaveIssue('');
+  try{
+   const sent=settingsPayload(values);
+   await api('save',sent);
+   const stored=await load(true);
+   if(!stored){setSaveIssue(unverified);return;}
+   if(!matchesSave(sent,stored)){setSaveIssue('Tetapan yang dibaca berbeza. Semak nilai terkini sebelum cuba lagi.');return;}
+   const status=stored.enabled?'WhatsApp '+modeLabel(stored.whatsapp)+' · Shopee '+modeLabel(stored.shopee):'Admin Pelanggan OFF';
+   setNotice('Tetapan disimpan dan disahkan. '+status+'.');
+  }catch(e){setSaveIssue((e as Error).message||unverified);}
+  finally{saving.current=false;setBusy(false);}
+ }
+ async function pause(id:string,on:boolean){
   setBusy(true);setError('');setNotice('');
   try{
-   await api(action,payload);
-   if(action==='pause')window.dispatchEvent(new Event('agent-queue'));
-   await load(action==='save');setNotice(action==='save'?'Tetapan disimpan.':'Kawalan chat dikemas kini.');
+   await api('pause',{conversation_id:id,paused:on});
+   window.dispatchEvent(new Event('agent-queue'));
+   await load();setNotice('Kawalan chat dikemas kini.');
   }catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
  if(!info||!form)return <section className="auto-panel">{error||'Memuat Admin Pelanggan…'} {error&&<button onClick={()=>void load(true)}>Cuba lagi</button>}</section>;
@@ -62,21 +98,20 @@ export default function CustomerAgent(){
    if(v.enabled&&v.whatsapp==='auto'&&v.order_options?.autoCash&&!window.confirm('Pickup dipercayai boleh terus jadi order dan masuk giliran task sebelum bayaran. Had RM'+v.order_options.cashLimit+' setiap order. Teruskan?'))return;
    if(v.vision_enabled&&!settings.vision_enabled&&!window.confirm('Fail yang layak dalam Draft atau Auto akan dihantar ke OpenAI dan boleh dikenakan caj. Aktifkan Vision untuk chat pelanggan?'))return;
    if(v.enabled&&[v.shopee,v.whatsapp].includes('auto')&&!window.confirm('Auto akan membalas pelanggan sebenar dan memproses order ikut suis semasa. Teruskan?'))return;
-   void act('save',v);
+   void persist(v);
  };
- const pause=(id:string,on:boolean)=>void act('pause',{conversation_id:id,paused:on});
  return <div className="ca">
   <div className="ca-row"><h2>Admin Pelanggan</h2><span className={'ca-pill '+(settings.enabled?'on':'')}>{settings.enabled?'ON':'OFF'}</span>
    <button disabled={busy} onClick={()=>{setNotice('');void load(true);}}>Muat semula</button>
    {settings.enabled&&info.manage&&<button className="ca-stop" disabled={busy} onClick={()=>save({...settings,enabled:false})}>Matikan semua</button>}
   </div>
-  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {error&&<p role="alert">{error}</p>}{saveIssue&&<p role="alert">{saveIssue}</p>}{notice&&!stale&&<p role="status">{notice}</p>}
   {stale&&<p role="alert">Tetapan berubah. Muat semula untuk sambung.</p>}
   <div className="ca-split">
    <section><h3>Kawalan balasan</h3>
-    <fieldset disabled={busy||!info.manage||stale}>
+    <fieldset disabled={busy||!info.manage||stale} onChange={()=>setNotice('')}>
     <label className="ca-check"><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> Aktifkan Admin Pelanggan</label>
-    <div className="ca-pair">{(['whatsapp','shopee'] as const).map(k=><label key={k}>{k==='whatsapp'?'WhatsApp':'Shopee'}<select value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}>{modes.map(m=><option key={m} value={m}>{m==='off'?'Off':m==='auto'?'Auto':'Draft'}</option>)}</select></label>)}</div>
+    <div className="ca-pair">{(['whatsapp','shopee'] as const).map(k=><label key={k}>{k==='whatsapp'?'WhatsApp':'Shopee'}<select value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}>{modes.map(m=><option key={m} value={m}>{modeLabel(m)}</option>)}</select></label>)}</div>
     <p>Draft simpan cadangan sahaja. Jika perlu staf dalam Auto, agent boleh hantar satu mesej menunggu dan jeda chat. Semak giliran staf di atas. Tukar tetapan membatalkan kerja yang belum dihantar. Permintaan yang sudah dihantar ke penyedia masih boleh selesai.</p>
     <details><summary>Bila agent mula balas?</summary>
      <p>Agent kumpul mesej WhatsApp dan Shopee dalam chat yang sama sebelum memprosesnya.</p>
