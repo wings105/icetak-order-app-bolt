@@ -1,0 +1,27 @@
+--- a/supabase/functions/customer-design-review/index.ts
++++ b/supabase/functions/customer-design-review/index.ts
+@@ -225,7 +225,11 @@
+   const phone = taskReviewPhone(task);
+   if (channel === 'shopee' && !order.shopee) throw Error('review_shopee_order_missing');
+   const taskBsuid = channel === 'whatsapp' ? taskWhatsAppId(task) : '';
+-  if (channel === 'whatsapp' && !await whatsappReviewAllowed(order,phone || taskBsuid)) throw Error('review_whatsapp_blocked');
++  // For a Shopee WA route without a task phone/BSUID, resolve the exact
++  // order in the Inbox first. A staff-facing @username is never a send key.
++  const needsBoundWhatsAppId = channel === 'whatsapp' && order.shopee && !phone && !taskBsuid;
++  if (channel === 'whatsapp' && !needsBoundWhatsAppId &&
++      !await whatsappReviewAllowed(order,phone || taskBsuid)) throw Error('review_whatsapp_blocked');
+   if (taskBsuid && order.directBinding?.bsuid && taskBsuid !== order.directBinding.bsuid) throw Error('review_whatsapp_id_changed');
+   const direct = order.shopee && phone && channel === 'whatsapp' ? { phone, from_notice: true } : order.directBinding;
+   // A task field is a cross-check only. A session, CRM identity or order
+@@ -235,6 +239,11 @@
+   const destination = await conn.bridge({ ...context, action: 'resolve',
+     phone: channel === 'whatsapp' ? order.directBinding?.phone || phone : undefined });
+   if (destination.ok !== true || !destination.conversation_id) throw Error(destination.reason || 'review_conversation_unverified');
++  if (needsBoundWhatsAppId &&
++      (!whatsappUserId(destination.bsuid) ||
++       !await whatsappReviewAllowed(order,whatsappUserId(destination.bsuid)))) {
++    throw Error('review_whatsapp_identity_unverified');
++  }
+   if (channel === 'whatsapp' && (taskBsuid || order.directBinding?.bsuid) &&
+       destination.bsuid !== (taskBsuid || order.directBinding?.bsuid)) throw Error('review_whatsapp_id_changed');
+   if (previous && destination.conversation_id !== previous.conversation_id) throw Error('review_original_conversation_changed');
