@@ -1,0 +1,51 @@
+name: Engineering Release Gate Tests
+on:
+  pull_request:
+    branches: [production]
+    paths:
+      - 'ops/engineering-hub-phase*/**'
+      - '.github/workflows/engineering-release-tests.yml'
+      - 'supabase/migrations/*icetak_engineering*.sql'
+  push:
+    branches: [feat/engineering-release-gate-phase4-20261216]
+permissions:
+  contents: read
+jobs:
+  release-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: engineering_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d engineering_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Isolated release and previous phase regressions
+        env:
+          PGPASSWORD: isolated-fixture-only
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGDATABASE: engineering_test
+        run: |
+          set -euo pipefail
+          cmp ops/engineering-hub-phase2/registry.sql supabase/migrations/20261216135315_icetak_engineering_registry_phase2.sql
+          cmp ops/engineering-hub-phase3/leases.sql supabase/migrations/20261216140219_icetak_engineering_resource_leases_phase3.sql
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase2/fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase2/registry.sql
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase2/test_registry.sql
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase3/leases.sql
+          python3 ops/engineering-hub-phase3/test_concurrency.py
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase4/release.sql
+          python3 ops/engineering-hub-phase4/test_release.py
+          cd ops/engineering-hub-phase4
+          python3 -m unittest -v test_pr_guard.py
