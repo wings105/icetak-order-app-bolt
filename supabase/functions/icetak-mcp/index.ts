@@ -1,3 +1,4 @@
+import {isEngineeringBearer,handleEngineering} from './engineering.ts';
 import {sendOrderImage} from './order-image.ts';
 import {createConsent,checkConsent,consentCookie,CONSENT_REVISION} from './consent.ts';
 import {request as httpsRequest} from 'node:https';
@@ -249,6 +250,7 @@ export async function handle(req:Request):Promise<Response>{
  return json(await dispatch());
  }
  if(!['/','/mcp'].includes(path))return json({error:'not_found'},404);
+ if(isEngineeringBearer(req))return await handleEngineering(req,db);
  const p=await principal(req);if(!p)return json({error:'unauthorized'},401,{'www-authenticate':`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource"`});
  if(req.headers.get('origin')&&req.headers.get('origin')!==ORIGIN&&!['https://chatgpt.com','https://chat.openai.com'].includes(req.headers.get('origin')!))return json({error:'invalid_origin'},403);
  if(req.method==='GET')return json({error:'Streaming GET not offered; POST JSON-RPC supported'},405,{'allow':'POST,DELETE'});
