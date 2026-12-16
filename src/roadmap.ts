@@ -1,5 +1,6 @@
 import { supabase } from './appdeploy-client';
 import './roadmap.css';
+import {mountEngineeringMonitor} from './engineering-monitor';
 import {PRIORITIES,WORK_TYPES,OUTCOMES,LEVELS,RULES_URL,comparePriority,latestRun,checkFilter,isStale,type CheckRun,type CheckEvent} from './roadmap-checker';
 
 type Status = 'idea'|'planned'|'building'|'testing'|'completed'|'on_hold';
@@ -14,7 +15,7 @@ const esc=(val:unknown):string=>String(val??'').replace(/[&<>"']/g,c=>({'&':'&am
 const date=(d:string|null)=>d?new Intl.DateTimeFormat('ms-MY',{day:'numeric',month:'short',year:'numeric'}).format(new Date(d)):'';
 const safeReference=(raw:string|null|undefined)=>{try{const parsed=new URL(raw||'');return parsed.protocol==='https:'?parsed.href:'';}catch{return '';}};
 const targetDate=(d:string|null)=>d?new Intl.DateTimeFormat('ms-MY',{month:'short',year:'numeric'}).format(new Date(d+'T12:00:00')):'';
-let owner=false,manage=false,tab:'roadmap'|'changelog'|'ai-checker'='roadmap',category='all',search='',items:Item[]=[],events:Event[]=[];
+let owner=false,manage=false,tab:'roadmap'|'changelog'|'ai-checker'|'engineering'='roadmap',category='all',search='',items:Item[]=[],events:Event[]=[];
 let modalId:string|null=null,editId:string|null=null,loading=true,notice='',failure='';
 let releases:Release[]=[],releaseCount=35,releaseError='';
 let priority='all',workType='all',sortBy='priority',checkState='all',checkItem='all';
@@ -186,18 +187,19 @@ function render():void{
  '<nav class="rm-headlinks"><a href="/?admin=v2">Admin ERP</a>'+(owner?'<a href="'+(manage?'/roadmap':'/roadmap?manage=1')+'">'+(manage?'Public View':'Urus Roadmap')+'</a>':'')+'</nav></header>'+
  '<div class="rm-main"><div class="rm-intro"><div><div class="rm-eyebrow">iCetak · Product development</div><h1>Roadmap & Progress</h1><p>Idea, perancangan, pembangunan dan update sistem iCetak dalam satu tempat.</p></div>'+
  (manage?'<button class="rm-btn" data-add>+ Tambah Planning</button>':'')+'</div>'+
- '<nav class="rm-tabs"><button class="'+(tab==='roadmap'?'on':'')+'" data-tab="roadmap">Roadmap</button><button class="'+(tab==='changelog'?'on':'')+'" data-tab="changelog">Changelog</button><button class="'+(tab==='ai-checker'?'on':'')+'" data-tab="ai-checker">AI Checker</button><a href="'+RULES_URL+'" target="_blank" rel="noopener noreferrer">README rules ↗</a></nav>'+
- '<div class="rm-filters"><input class="rm-search" id="rmSearch" type="search" placeholder="Cari feature..." aria-label="Cari feature" value="'+esc(search)+'">'+
+ '<nav class="rm-tabs"><button class="'+(tab==='roadmap'?'on':'')+'" data-tab="roadmap">Roadmap</button><button class="'+(tab==='changelog'?'on':'')+'" data-tab="changelog">Changelog</button><button class="'+(tab==='ai-checker'?'on':'')+'" data-tab="ai-checker">AI Checker</button>'+(manage?'<button class="'+(tab==='engineering'?'on':'')+'" data-tab="engineering">Engineering Monitor</button>':'')+'<a href="'+RULES_URL+'" target="_blank" rel="noopener noreferrer">README rules ↗</a></nav>'+
+ (tab==='engineering'?'':'<div class="rm-filters"><input class="rm-search" id="rmSearch" type="search" placeholder="Cari feature..." aria-label="Cari feature" value="'+esc(search)+'">'+
  '<select class="rm-filter" id="rmCategory" aria-label="Kategori"><option value="all">Semua kategori</option>'+optionMap(CATS,category)+'</select>'+
  '<select class="rm-filter" id="rmPriority" aria-label="Priority"><option value="all">Semua priority</option>'+optionMap(PRIORITIES,priority)+'</select>'+
  '<select class="rm-filter" id="rmWorkType" aria-label="Jenis kerja"><option value="all">Semua jenis kerja</option>'+optionMap(WORK_TYPES,workType)+'</select>'+
  '<select class="rm-filter" id="rmSort" aria-label="Sorting">'+optionMap({priority:'Priority & urutan dahulu',recent:'Kemas kini terbaru',...(manage?{unchecked:'Belum disemak dahulu'}:{})},sortBy)+'</select>'+
  (manage?'<select class="rm-filter" id="rmCheckState" aria-label="Status AI Checker">'+optionMap({all:'Semua status semakan',never:'Belum disemak',running:'Sedang disemak',stale:'Terhenti > 2 jam',needs_action:'Perlu tindakan / sambung',verified:'Disahkan dengan ujian'},checkState)+'</select>':'')+
- '<span class="rm-counts">'+relevant().length+' feature'+(manage?' · owner / private view':'')+'</span></div>'+
+ '<span class="rm-counts">'+relevant().length+' feature'+(manage?' · owner / private view':'')+'</span></div>')+
  (notice?'<div class="rm-note" role="status">'+esc(notice)+'</div>':'')+(failure?'<div class="rm-error" role="alert">'+esc(failure)+'</div>':'')+
- (loading?'<div class="rm-coming">Memuatkan roadmap...</div>':tab==='roadmap'?(manage?'<section class="rm-queue"><h3>Buat / fix dahulu</h3><p>P0 kritikal → P1 dahulu → P2 seterusnya → P3 kemudian. Nombor urutan kecil didahulukan dalam priority yang sama.</p>'+ordered(relevant().filter(i=>i.status!=='completed')).slice(0,6).map(i=>'<button data-view="'+esc(i.id)+'"><span class="rm-prio '+esc(i.priority)+'">'+esc(i.priority.toUpperCase())+' #'+i.priority_rank+'</span><span><strong>'+esc(i.title)+'</strong><small>'+esc(i.priority_reason||'Alasan priority belum direkodkan; AI perlu semak dahulu.')+'</small></span><span class="rm-tag">'+esc(WORK_TYPES[i.work_type])+'</span></button>').join('')+'</section>':'')+board():tab==='ai-checker'?checkLog():changelog())+
+ (loading?'<div class="rm-coming">Memuatkan roadmap...</div>':tab==='roadmap'?(manage?'<section class="rm-queue"><h3>Buat / fix dahulu</h3><p>P0 kritikal → P1 dahulu → P2 seterusnya → P3 kemudian. Nombor urutan kecil didahulukan dalam priority yang sama.</p>'+ordered(relevant().filter(i=>i.status!=='completed')).slice(0,6).map(i=>'<button data-view="'+esc(i.id)+'"><span class="rm-prio '+esc(i.priority)+'">'+esc(i.priority.toUpperCase())+' #'+i.priority_rank+'</span><span><strong>'+esc(i.title)+'</strong><small>'+esc(i.priority_reason||'Alasan priority belum direkodkan; AI perlu semak dahulu.')+'</small></span><span class="rm-tag">'+esc(WORK_TYPES[i.work_type])+'</span></button>').join('')+'</section>':'')+board():tab==='ai-checker'?checkLog():tab==='engineering'&&manage?'<div id="engMonitor"></div>':changelog())+
  '<footer class="rm-footer"><span>iCetak Roadmap · Dikemas kini oleh pasukan</span><a href="/">Kembali ke DecoCake</a></footer></div></main>'+
  '<div class="rm-overlay" id="rmModal" hidden></div>';modal();
+ const eng=root.querySelector<HTMLElement>('#engMonitor');if(eng&&manage&&owner)mountEngineeringMonitor(eng,true);
 }
 function close():void{editId=null;modalId=null;checkerItem=null;startRequestId=null;render();}
 async function reload():Promise<void>{
@@ -247,6 +249,7 @@ async function init():Promise<void>{
  manage=owner&&new URLSearchParams(location.search).get('manage')==='1';
  const params=new URLSearchParams(location.search);
  if(params.get('tab')==='ai-checker')tab='ai-checker';
+ if(manage&&params.get('tab')==='engineering')tab='engineering';
  if(manage&&params.get('item'))checkItem=params.get('item')!;
  if(root){
   root.addEventListener('click',e=>{
@@ -261,7 +264,7 @@ async function init():Promise<void>{
    const d=el.closest<HTMLElement>('[data-edit]');if(d&&manage){editId=d.dataset.edit||'';modalId=null;render();return;}
    if(el.closest('[data-more]')){releaseCount+=35;render();return;}
    if(el.closest('[data-add]')&&manage){editId='';modalId=null;render();return;}
-   const t=el.closest<HTMLElement>('[data-tab]');if(t){tab=t.dataset.tab==='changelog'?'changelog':t.dataset.tab==='ai-checker'?'ai-checker':'roadmap';notice='';if(tab!=='ai-checker')checkItem='all';render();if(tab==='ai-checker')void loadCheckHistory();}
+   const t=el.closest<HTMLElement>('[data-tab]');if(t){tab=t.dataset.tab==='changelog'?'changelog':t.dataset.tab==='ai-checker'?'ai-checker':t.dataset.tab==='engineering'&&manage?'engineering':'roadmap';notice='';if(tab!=='ai-checker')checkItem='all';render();if(tab==='ai-checker')void loadCheckHistory();}
   });
   root.addEventListener('input',e=>{
    const el=e.target as HTMLInputElement;if(el.id!=='rmSearch')return;
