@@ -34,6 +34,8 @@ function prompt(q:string,files:Data[],ordered:boolean,hasItem:boolean,shopee:boo
  }
  if(ordered||/\b(?:huruf|font|wording|stick)\b/i.test(q)&&files.length){
    if(/\bstick\b/i.test(q))return say('Kita semak dulu kalau boleh tambah stick untuk order ni ya.','Let me check if we can add a stick to this order.');
+   if(ordered&&/\b(?:huruf|wording|ejaan)\b/i.test(q)&&!/[?？]|\b(?:font|boleh|blh|can|what|which|apa|mana)\b/i.test(q))
+     return say('Terima kasih 😊 Kita semak wording ikut item dalam order dulu ya.','Thanks 😊 Let me match the wording to the items in your order.');
    if(/\b(?:font|huruf|wording|ejaan)\b/i.test(q))return say('Baik, kita semak font dan ejaan dulu ya 😊','Thanks! Let me check the font and spelling first.');
    if(files.length&&!q)return say('Gambar ni untuk cetak terus atau rujukan design ya?','Is this for printing or just a design reference?');
    return say('Terima kasih 😊 Kita semak detail dengan order dulu ya.','Thanks! Let me check the details against your order.');

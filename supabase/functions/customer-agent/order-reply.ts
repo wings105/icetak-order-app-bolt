@@ -1,6 +1,7 @@
 // Facts stay in the ERP. The model can phrase a short, validated reply
 // from a closed set using placeholders. It cannot add a status or an action.
 import {caption,eligible,summary} from './media.ts';
+import {wordingReceived} from './order-wording.ts';
 import {noContact} from './help.ts';
 import {staff,type Answer,type Data,type Facts} from './policy.ts';
 
@@ -49,6 +50,8 @@ export function propose(f:Facts,a:Answer,e:Data):Proposal|undefined{
  const q=incoming.map(caption).join(' ').trim();
  const raw=incoming.map(m=>[m.text_content,m.caption].join(' ')).join(' ');
  if(q.length>700||newOrder.test(q)||noContact.test(raw)||protectedText.test(raw))return;
+ const wording=wordingReceived(f,e,rows);
+ if(wording)return wording;
  const en=/\b(?:did|do you|can you|have you|i sent|received|what|which|when|is it|my|any|how|already|could|please|i want|change|can i)\b/i.test(q);
  const say=(ms:string,eng:string)=>en?eng:ms;
  const o=e.order,question=/[?？]|\b(?:ke|tak|blh|boleh|dah|dh|ada|mana|ape|apa|bila|belum|did|can|which|what|how|when|any)\b/i.test(q);

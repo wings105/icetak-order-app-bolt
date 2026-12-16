@@ -1,6 +1,6 @@
 # Admin Pelanggan iCetak · Panduan AI dan staf
 
-Versi operasi 2026-12-16.4 • Disemak pada 16 Disember 2026 (MYT)
+Versi operasi 2026-12-16.5 • Disemak pada 16 Disember 2026 (MYT)
 
 [Admin Pelanggan](https://shop.decocake.my/?admin=v2&view=automation&automation_tab=customer) · [FAQ dalam AI Dashboard](https://shop.decocake.my/?admin=v2&view=ai-dashboard&ai_tab=knowledge) · [Draf order](https://shop.decocake.my/?admin=v2&view=draft-orders) · [OpenAI Control](https://shop.decocake.my/?admin=v2&view=openai)
 
@@ -216,6 +216,20 @@ Jika mesej atau penerima berubah, draf lama tidak boleh diluluskan. Kosongkan te
 **Had semakan.** Sistem menyemak sehingga lapan rekod terkini setiap sumber dalam profil. Nombor order yang tepat membolehkan semakan tambahan pada saluran asal. Untuk padanan automatik, hanya satu order aktif dalam 90 hari dipertimbangkan. Bukti task yang tidak lengkap, bercanggah atau lebih 24 jam tidak digunakan untuk mendakwa semua kerja sedang dalam design. Masa sync ClickUp dan masa semakan draf berbeza. Sesetengah fail order hanya mempunyai bilangan atau status preview. Gambar chat dan lampiran ClickUp memerlukan akses yang sah.
 
 **Kos dan privasi.** Cadangan berasaskan order menggunakan fakta yang diperiksa di pelayan. Untuk ayat tertentu, GPT boleh memilih antara ayat yang dibenarkan dalam had penggunaan sedia ada. Butiran sebenar menggantikan ruang item selepas itu. Laluan ini tidak menghantar profil, butiran order atau fail kepada GPT untuk memilih ayat. Bacaan gambar pelanggan menggunakan tetapan Vision berasingan. **Jana semula** tidak menggunakan panggilan model baharu.
+
+### Bila pelanggan beri wording selepas membeli topper
+
+Dalam **Draft**, baca satu kumpulan mesej pelanggan selepas balasan terakhir. Bezakan arahan seperti “huruf kecik” daripada soalan pilihan font. Padankan warna dengan variasi order yang sah, kemudian bandingkan ejaan dan huruf dengan item, AutoBrief dan ClickUp jika sudah ada. Susunan mesej dan susunan item boleh berbeza.
+
+Contoh rekaan untuk dua topper, selepas pelanggan beri salam dan hantar wording mengikut warna.
+
+> Hi, noted ya 😊<br>
+> Gold – Aina & Amir<br>
+> White – engaged (semua huruf kecil)
+
+- Kekalkan ejaan dan huruf asal. Nyatakan arahan huruf hanya pada item yang dimaksudkan. Wording bebas tanpa label atau pemisah memerlukan padanan tepat kepada satu item dengan AutoBrief yang disahkan.
+- Tanya hanya warna yang masih kurang jika satu item jelas belum ada wording. Jika warna sama, kuantiti lebih daripada satu, ada percanggahan atau kerja sudah lanjut, semak dengan staf. Jangan janjikan perubahan design.
+- Semak draf sebelum **Lulus & Hantar**. Ringkasan khusus pelanggan ini tidak boleh diajar sebagai jawapan umum. Padanan ini tidak memanggil GPT, mengubah task, meluluskan design atau menghantar balasan automatik.
 
 ## Suis dan operasi harian
 

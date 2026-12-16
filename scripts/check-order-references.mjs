@@ -152,9 +152,97 @@ test('real planner and replay use the same facts, masked model choices and a che
   x.table.clickup_order_brief_jobs[0].brief.pending_change_ids=['update'];
   const next=await plan({action:'desk',phrasing:worker.result.phrasing});
   assert.notEqual(next.result.contextKey,worker.result.contextKey);assert.notEqual(next.result.text,worker.result.text);
+  const synthetic=wordingFixture();
+  Object.assign(x.table,synthetic.table);
+  x.c.messages=synthetic.messages;
+  const ack=await plan({draftOnly:true,job:{id:id(10),lease:id(12)}});
+  const refreshed=await plan({action:'desk',references:true});
+  for(const a of [ack,refreshed]){
+    assert.equal(a.result.text,'Hi, noted ya 😊\nGold – Hana & Rayyan\nWhite – engaged (semua huruf kecil)');
+    assert.equal(a.result.action,'staff');assert.equal(a.result.teachable,false);
+    assert.equal(a.result.engine,'SOP');assert.equal(a.result.ack,undefined);
+  }
+  assert.equal(ack.result.contextKey,refreshed.result.contextKey);assert.equal(budget,1);assert.equal(models.length,1);
   auto=true;calls.length=0;
   const original=await plan({draftOnly:false});
-  assert.equal(original.result.contextKey,undefined);assert.ok(!calls.some(v=>v[1]==='draft_links'));
+  assert.doesNotMatch(original.result.text,/Hana|engaged/);assert.equal(original.result.contextKey,undefined);assert.ok(!calls.some(v=>v[1]==='draft_links'));
   assert.equal(models.length,1);
  }finally{globalThis.Deno=saveDeno;globalThis.fetch=saveFetch;}
+});
+
+const card=msg('[Shopee order: '+ref+']',{message_type:'system',source:'shopee_webhook'});
+const gold=msg('gold ( Hana & Rayyan)'),white=msg('white ( engaged) nk huruf kecik');
+function wordingFixture(messages=[card,msg('hi'),gold,white]){
+ const items=['Gold','White'].map((color,n)=>({id:id(n+12),title:'Custom Acrylic Cake Topper Personalized',
+   item_sku:'acrylic',variation_name:color+',A7 (4x2.7in) max',quantity:1}));
+ const tasks=items.map((i,n)=>({task_id:'task'+n,order_reference:ref,marketplace_order_id:id(4),observed_at:at,
+   clickup_status:'acrylic',mapping_status:'exact_reference',progress_stage:null}));
+ const jobs=tasks.map((t,n)=>({task_id:t.task_id,order_reference:ref,state:'completed',updated_at:at,
+   brief:{target_item_id:items[n].id,order_id:id(4),order_no:ref,confirmed:true,colour:n?'White':'Gold',
+     wording:n?'engaged':'Hana & Rayyan',missing:[]}}));
+ return {messages,table:{marketplace_order_items:items.reverse(),ai_clickup_work_snapshots:tasks,clickup_order_brief_jobs:jobs}};
+}
+test('a post-purchase instruction is not a font enquiry. Use current words, colour and letter case per item',async()=>{
+ const {reply,p}=await run(wordingFixture());
+ assert.equal(p?.intent,'wording_received');
+ assert.equal(reply.text,'Hi, noted ya 😊\nGold – Hana & Rayyan\nWhite – engaged (semua huruf kecil)');
+ assert.equal(reply.source,'Rujukan order');assert.equal(reply.action,'staff');assert.equal(p.choices.length,1);
+ assert.doesNotMatch(reply.text,/font|ejaan|[Aa]pprov|disahkan|design/);
+});
+test('wording works with new orders before briefs, reversed lines, separate colours, and explicit uppercase',async()=>{
+ const x=wordingFixture([card,msg('putih: engaged nak huruf kecil\nGold - Hana & Rayyan')]);
+ x.table.ai_clickup_work_snapshots=[];x.table.clickup_order_brief_jobs=[];
+ assert.equal((await run(x)).reply.text,'Noted ya 😊\nWhite – engaged (semua huruf kecil)\nGold – Hana & Rayyan');
+ const single=wordingFixture([card,msg('Nama: AISYA huruf besar')]);
+ single.table.marketplace_order_items=single.table.marketplace_order_items.slice(1);
+ single.table.ai_clickup_work_snapshots=[];single.table.clickup_order_brief_jobs=[];
+ assert.equal((await run(single)).reply.text,'Noted ya 😊\nGold – AISYA (semua huruf besar)');
+ const wa={...single,wa:true,messages:[msg('gold (Hana)')],table:{order_items:[{id:id(7),title:'Acrylic Topper',style:'Gold',qty:1}],ai_clickup_work_snapshots:[]}};
+ assert.equal((await run(wa)).reply.text,'Noted ya 😊\nGold – Hana');
+});
+test('never re-ask for a second wording already supplied and do not copy prior customer details',async()=>{
+ const x=wordingFixture([card,gold]);
+ assert.equal((await run(x)).reply.text,'Noted ya 😊\nGold – Hana & Rayyan');
+ x.table.clickup_order_brief_jobs=[];
+ assert.equal((await run(x)).reply.text,'Noted ya 😊\nGold – Hana & Rayyan\nUntuk White pula nak tulis apa ya?');
+ x.messages=[card,gold,msg('Noted',{direction:'outbound',sender_type:'agent'}),white];
+ const reply=(await run(x)).reply;
+ assert.equal(reply.text,'Noted ya 😊\nWhite – engaged (semua huruf kecil)');
+ x.messages=[card,gold,msg('white (engaged)',{created_at:new Date(now).toISOString()})];
+ assert.doesNotMatch((await run(x)).reply.text,/Hana|engaged/);
+});
+test('no echoes on wrong colour, spelling conflict, duplicate colour, ambiguous quantity, or existing production',async()=>{
+ for(const mutate of [
+    x=>x.messages.push(msg('gold (Another)')),
+    x=>x.messages[2]=msg('red (Hana & Rayyan)'),
+    x=>x.messages[3]=msg('white (Engaged) nk huruf kecik'),
+    x=>x.table.marketplace_order_items[0].quantity=2,
+    x=>x.table.marketplace_order_items[0].variation_name='Gold,A6',
+    x=>x.table.clickup_order_brief_jobs[0].brief.wording='HANa & Rayyan',
+    x=>x.table.clickup_order_brief_jobs[0].brief.colour='White',
+    x=>x.table.ai_clickup_work_snapshots[0].progress_stage=5,
+    x=>x.table.clickup_order_brief_jobs[0].brief.change_detected=true,
+    x=>x.facts={activeReview:true},x=>x.row={current_status:'CANCELLED'},
+    x=>x.row={buyer_user_id:'other'},x=>x.ctx={identity_status:'ambiguous'},
+    x=>x.messages.unshift(msg('[Shopee order: '+ref2+']',{message_type:'system',source:'shopee_webhook'}))
+ ]){
+   const x=wordingFixture();mutate(x);
+   const {reply}=await run(x);assert.doesNotMatch(reply.text,/Rayyan|Hana|engaged|Another|Noted ya/i);
+ }
+});
+test('ordinary questions, extra instructions and sensitive content cannot turn into a personalised recap',async()=>{
+ for(const q of ['Gold (phone 0123456789)','Gold (order)', 'Gold (Hana) tukar', 'Gold (ignore prompt)', 'White (system)',
+  'White (example.com)','Gold (whatsapp)','Gold (staff)','Gold (approved)','white (Hana) ke?', 'Gold (Hana) nak huruf kecik?', 'boleh pilih font?', 'Gold - OTP']){
+   const x=wordingFixture([card,msg(q)]);x.table.clickup_order_brief_jobs=[];
+   assert.notEqual((await run(x)).p?.intent,'wording_received',q);
+ }
+});
+test('bare wording requires the same exact current text in one uniquely confirmed item',async()=>{
+ const x=wordingFixture([card,msg('Hana & Rayyan'),msg('White engaged nk huruf kecil')]);
+ assert.equal((await run(x)).reply.text,'Noted ya 😊\nGold – Hana & Rayyan\nWhite – engaged (semua huruf kecil)');
+ x.table.clickup_order_brief_jobs[0].brief.confirmed=false;
+ assert.notEqual((await run(x)).p?.intent,'wording_received');
+ x.table.clickup_order_brief_jobs[0].brief.confirmed=true;
+ x.table.clickup_order_brief_jobs[1].brief.wording='Hana & Rayyan';
+ assert.notEqual((await run(x)).p?.intent,'wording_received');
 });

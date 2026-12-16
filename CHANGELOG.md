@@ -1,3 +1,7 @@
+# 2026-12-16 — Match new topper wording to order variations in Inbox Draft
+
+- [VERIFIED] Staff drafts pair current customer wording with the correct topper colour and keep letter case instructions on that line. Tested reordered items, missing or conflicting wording, unlabelled text with a confirmed brief, and isolation from Auto and shared teaching. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-16 — Review order evidence in Unified Inbox drafts
 
 - [VERIFIED] Staff can inspect verified Shopee and DecoCake order items, chat images, AutoBrief details, ClickUp stages and attachments. Multiple matches require clarification or a verified selection. A changed order blocks approval of an older draft. Tested the planner, rendered panel, isolated channels, model fallback and simulated approval. Signed-in staff and provider checks remain pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
