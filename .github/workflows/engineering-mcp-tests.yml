@@ -51,5 +51,5 @@ jobs:
           deno-version: v2.5.6
       - name: Typecheck and controlled MCP transport tests
         run: |
-          deno check --config supabase/functions/icetak-mcp/deno.json supabase/functions/icetak-mcp/engineering.ts ops/engineering-hub-phase6/engineering_test.ts
-          deno test --config supabase/functions/icetak-mcp/deno.json ops/engineering-hub-phase6/engineering_test.ts
+          deno check --config supabase/functions/icetak-mcp/deno.json supabase/functions/icetak-mcp/index.ts supabase/functions/icetak-mcp/engineering.ts ops/engineering-hub-phase6/engineering_test.ts
+          deno test --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY --config supabase/functions/icetak-mcp/deno.json ops/engineering-hub-phase6/engineering_test.ts
