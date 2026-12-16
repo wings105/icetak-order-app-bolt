@@ -1,0 +1,59 @@
+name: Engineering Resource Lease Concurrency
+on:
+  pull_request:
+    branches: [production]
+    paths:
+      - 'ops/engineering-hub-phase2/**'
+      - 'ops/engineering-hub-phase3/**'
+      - 'supabase/migrations/*icetak_engineering_registry_phase2.sql'
+      - '.github/workflows/engineering-lease-tests.yml'
+  push:
+    branches: [feat/engineering-resource-lock-phase3-20261216]
+    paths:
+      - 'ops/engineering-hub-phase3/**'
+      - '.github/workflows/engineering-lease-tests.yml'
+permissions:
+  contents: read
+jobs:
+  concurrent-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: engineering_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d engineering_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Phase 2 migration parity and isolated regression
+        env:
+          PGPASSWORD: isolated-fixture-only
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGDATABASE: engineering_test
+        run: |
+          set -euo pipefail
+          cmp ops/engineering-hub-phase2/registry.sql supabase/migrations/20261216135315_icetak_engineering_registry_phase2.sql
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase2/fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261216135315_icetak_engineering_registry_phase2.sql
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase2/test_registry.sql
+      - name: Actual concurrent resource lease tests
+        env:
+          PGPASSWORD: isolated-fixture-only
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGDATABASE: engineering_test
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase3/leases.sql
+          python3 ops/engineering-hub-phase3/test_concurrency.py
