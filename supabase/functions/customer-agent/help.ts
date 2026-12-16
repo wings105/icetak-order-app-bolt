@@ -13,8 +13,8 @@ export function asksForName(input:string){
    !/\b(?:tak|x) nak\b|\btukar\b|\d/.test(q)&&q.split(' ').every(x=>simpleNameWords.has(x));
 }
 
-const noContact=/\b(?:stop|unsubscribe|opt[ -]?out|unsub|jangan|jgn|block|tak mahu|taknak|tak nak|x nak|do not|don.t|no messages|tak payah|jgn hantar|tak perlu balas|tak jadi|x jadi|batal|cancel)\b/i;
-const privateText=/https?:|www\.|@|\d(?:[ -]?\d){5,}|\b(?:alamat|address|postcode|poskod|email|telefon|phone|ic|passport|kata laluan|password|otp|tac|pin|bayar\w*|resit|qrpay|bank|transfer|duitnow|refund|paid|pay\w*|invoice|receipt|tracking|parcel|order id|nombor order|prompt|ignore|abaikan|instructions?|api key|secret)\b/i;
+export const noContact=/\b(?:stop|unsubscribe|opt[ -]?out|unsub|jangan|jgn|block|tak mahu|taknak|tak nak|x nak|do not|don.t|no messages|tak payah|jgn hantar|tak perlu balas|tak jadi|x jadi|batal|cancel)\b/i;
+export const privateText=/https?:|www\.|@|\d(?:[ -]?\d){5,}|\b(?:alamat|address|postcode|poskod|email|telefon|phone|ic|passport|kata laluan|password|otp|tac|pin|bayar\w*|resit|qrpay|bank|transfer|duitnow|refund|paid|pay\w*|invoice|receipt|tracking|parcel|order id|nombor order|prompt|ignore|abaikan|instructions?|api key|secret)\b/i;
 export const pendingText=(messages:Data[])=>messages.slice(messages.findLastIndex(m=>m.direction==='outbound')+1).map(caption).join(' ').trim();
 const textOnly=(f:Facts)=>f.messages.slice(f.messages.findLastIndex(m=>m.direction==='outbound')+1)
  .every(m=>m.direction==='inbound'&&m.sender_type==='customer'&&m.message_type==='text'&&!m.is_history);

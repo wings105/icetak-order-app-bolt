@@ -1,3 +1,7 @@
+# 2026-12-16 — Caption-aware staff drafts in Unified Inbox
+
+- [VERIFIED] Draft mode can suggest a follow-up from captions and grouped messages without reading attachments. Shopee item and order cards are distinguished from files. Owners can teach eligible staff prompts inline. Review and sensitive cases retain manual checks. Tested planner, replay, channel isolation and rendered controls with simulated senders. Signed-in delivery still requires provider checks. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-16 — Review AI drafts in Unified Inbox
 
 - [VERIFIED] Staff can open the original chat, approve or edit one text, regenerate, dismiss and take over. Owners can publish eligible wording separately. Recognised design responses and Shopee notices have their own lists. Fixed false failures after successful empty database responses. Tested rendered controls, isolated SQL claims, simulated senders and receipt protection. Signed-in live delivery remains pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

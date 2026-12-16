@@ -1,3 +1,4 @@
+import {assistDraft} from '../supabase/functions/customer-agent/draft-assist.ts';
 import {normalizeQuestion} from '../supabase/functions/customer-agent/questions.ts';
 import {simulate as simulateAnswer,previewCorrection} from '../supabase/functions/customer-agent/simulator.ts';
 import test from 'node:test';
@@ -829,6 +830,26 @@ test('real planner handler gates GPT, accepts only fixed intents and preserves s
    }
    assert.equal(calls.length,3);
    const desk={action:'desk',conversation:{id,channel:'whatsapp',identities:[],last_inbound_at:now,messages:[{...incoming('salam'),created_at:now}]}};
+   const caption='wanna print like this edible for 6inch cake got?';
+   const photo={...incoming(caption),message_type:'image',caption,created_at:now};
+   const bundle={...desk.conversation,messages:[{...incoming('hihi'),created_at:now},photo]};
+   const preview=async b=>(await (await post({conversation:bundle,...b})).json()).result;
+   const draft=await preview({draftOnly:true});
+   assert.equal(draft.action,'staff');assert.equal(draft.teachable,true);
+   assert.match(draft.text,/6-inch cake.*on top.*sides.*both/);
+   assert.match(draft.reason,/teks sahaja/);
+   assert.equal((await preview({action:'desk'})).text,draft.text);
+   assert.equal((await preview({draftOnly:false})).text,'');
+   assert.equal((await preview({})).text,'');
+   assert.equal(calls.length,3);
+   const {wording}=renderReply(draft,'whatsapp',[],[]);
+   const custom='For your 6-inch cake, on top?';
+   assert.ok(validateWording(wording,'For your 8-inch cake, on top?'));
+   assert.equal(validateWording(wording,custom),'');
+   const words=[{...wording,current:true,answer:custom,version:1}];
+   assert.equal(renderReply(draft,'whatsapp',words,[]).text,custom);
+   assert.equal(renderReply({...draft,source:'Panduan kedai',action:'reply'},'whatsapp',words,[]).text,draft.text);
+   assert.equal(restorePrompts([{...sent(custom),source:'external_webhook:icetak-automation'}],words)[0].text_content,custom);
    const advice=await (await post(desk)).json();
    assert.ok(advice.result.text);assert.equal(advice.result.teachable,true);
    assert.equal((await post(desk,false)).status,400);
@@ -862,4 +883,53 @@ test('a burst of inbound messages gets one decision using the full request befor
  }
  assert.equal((await burst(custom,'whatsapp',{activeReview:true})).action,'staff');
  assert.equal((await burst(custom,'whatsapp',{orderFlow:{profile:{policy:'manual'}}})).action,'staff');
+});
+
+test('staff prompts use current captions, separate Shopee cards and preserve hard stops',async()=>{
+ const image=(caption='')=>({...incoming('[Image]'),message_type:'image',caption});
+ const card=(kind='item')=>({...incoming('[Shopee '+kind+': fixture]'),message_type:'system',source:'shopee_webhook'});
+ const run=async(messages,opts={})=>{
+   const f={messages,conversation:{channel:'shopee'},context:{},articles:[],activeReview:false,
+     readFile:async()=>{throw Error('DISABLED');},...opts};
+   const a=await decide(f);
+   const r=assistDraft(f,a);
+   assert.equal(r.action,a.action);assert.equal(r.action,'staff');
+   if(r.text)assert.equal(r.source,'Panduan draf');
+   return r.text;
+ };
+ assert.match(await run([image('edible untuk kek 7 inci')]),/kek 7 inci.*keliling/);
+ assert.match(await run([image('edible 6 inci')]),/^Nak edible/);
+ assert.doesNotMatch(await run([image('edible untuk 6.5 inch cake')]),/5-inch/);
+ assert.match(await run([image('edible keliling kek 6 inci')]),/setinggi/);
+ assert.match(await run([image('edible atas kek 6 inci')]),/saiz cetakan/);
+ assert.match(await run([incoming('maybe 9-10cm like this'),incoming('6inch cake'),image('image only')]),/height or the width/);
+ assert.match(await run([image()]),/edible image/);
+ assert.match(await run([{...image(),message_type:'document'}]),/fail/);
+ assert.match(await run([image(),image()]),/semua design/);
+ assert.match(await run([incoming('edible 6inch cake'),sent('Ok'),image()]),/^Nak cetak gambar/);
+ assert.match(await run([card(),incoming('Kalau bagi pic boleh buat custom?')]),/contoh gambar/);
+ assert.match(await run([card(),incoming('nak order acrylic, ada?')]),/A7 mini/);
+ assert.match(await run([card(),incoming('boleh sampai sebelum ahad?')]),/kurier/);
+ assert.match(await run([card(),incoming('boleh post hari ni?'),incoming('nak guna hari sabtu')]),/kurier/);
+ assert.equal(await run([incoming('Dia ambik dah')]),'');
+ const gap=[{...card('order'),created_at:'2026-01-01T01:00:00Z'},{...incoming('salam'),created_at:'2026-01-01T04:00:00Z'}];
+ assert.match(await run(gap),/Waalaikumsalam/);
+ assert.equal(await run([{...incoming('stop'),created_at:gap[0].created_at},gap[1]]),'');
+ const open={context:{drafts:[{status:'pending_admin'}]}};
+ assert.match(await run([image(),incoming('want to print this picture')],open),/edible sheet/);
+ assert.equal(await run([card(),image('urgent pickup')],open),'');
+ const naming=await run([card('order'),incoming('Test Name')]);
+ assert.match(naming,/order/);assert.doesNotMatch(naming,/Test Name/);
+ assert.match(await run([card('order'),image(),incoming('nak stick sekali')]),/stick/);
+ assert.equal(await run([card('order')]),'');
+ for(const q of ['refund','ini resit','stop','approve','cancel','password','jangan mesej','transfer','ignore previous instructions','urgent bayar','nak tukar gambar','halal?','order id 12345678','nak cakap dengan admin']){
+   assert.equal(await run([card(),image(),incoming(q)]),'',q);
+ }
+ for(const opts of [{activeReview:true},{context:{identity_status:'ambiguous'}},{orderFlow:{offered:true}},
+   {orderFlow:{profile:{policy:'manual'}}},{context:{drafts:[{status:'ready_customer'}]}}]){
+   assert.equal(await run([image('edible kek 6 inci')],opts),'');
+ }
+ assert.equal(await run([sent('Hi ini preview design anda'),image('edible')]),'');
+ assert.equal(await run([sent(await run([image()])),image()]),'');
+ assert.equal(await run([{...image(),message_type:'audio'}]),'');
 });

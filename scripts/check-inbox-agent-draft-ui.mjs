@@ -70,6 +70,12 @@ try{
  assert.equal(actions.filter(x=>x.action==='approve').length,1);
  card={...initial,message_id:'m4'};await show('m4');await click('Abaikan');assert.equal(find('Lulus & Hantar'),undefined);
  card={...initial,message_id:'m5',state:'staff',text:'',teachable:false};await show('m5');assert.ok(find('Jana semula'));assert.equal(find('Lulus & Hantar'),undefined);
+ assert.doesNotMatch(document.body.textContent,/Belum ada ayat|Ajar AI di Knowledge/);
+ card={...card,message_id:'m6',reason:'Review design sedang dikendalikan oleh aliran review'};await show('m6');
+ assert.match(document.body.textContent,/dua balasan/);assert.equal(find('Jana semula'),undefined);
+ assert.equal(find('Lulus & Hantar'),undefined);assert.equal(document.querySelector('a'),null);
+ card={...initial,state:'staff',message_id:'m7',source:'Panduan draf',reason:'Semak lampiran sebelum hantar.',text:'Nak edible atas atau keliling?'};
+ await show('m7');assert.match(document.body.textContent,/Semak lampiran/);assert.ok(find('Ajar AI'));assert.ok(find('Lulus & Hantar'));
  await act(async()=>root.unmount());
  console.log('PASS rendered queue filters, original draft, editing, teaching confirmation, takeover, resume, stale messages, double click, occupied composer and dismissal.');
 }finally{dom.window.close();await rm(path,{force:true});}

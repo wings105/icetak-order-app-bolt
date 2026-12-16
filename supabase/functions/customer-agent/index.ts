@@ -1,4 +1,5 @@
 import {correction,renderReply,restorePrompts,wordingPath} from './wording.ts';
+import {assistDraft} from './draft-assist.ts';
 import {analyse,eligible,maxRequest,mediaError,protectedMedia,summary} from './media.ts';
 import { whatsappRules } from './dialogue.ts';
 import { canTeach, previewCorrection, publishedPath, revision, simulate, simulateConversation, validConversation } from './simulator.ts';
@@ -165,9 +166,11 @@ async function plan(b:Data,token:string) {
      }
    }catch{engine='Fallback staf';}
  }
+ // Only the authenticated Inbox worker or the desk can request staff suggestions.
+ if(b.action==='desk'||b.draftOnly===true)result=assistDraft(facts,result);
  const display=renderReply(result,c.channel,words,articles);
  result={...result,text:display.text};
- if(result.action==='reply'&&c.channel==='shopee'&&/whatsapp|wasap|decocake\.my|wa\.me|https?:\/\/(?!shopee\.com\.my\/product\/)/i.test(result.text))
+ if((result.action==='reply'||result.source==='Panduan draf')&&c.channel==='shopee'&&/whatsapp|wasap|decocake\.my|wa\.me|https?:\/\/(?!shopee\.com\.my\/product\/)/i.test(result.text))
    result=staff('Semak saluran');
  if(result.cart||['prepaid','pickup','checkout'].includes(result.action)){
    const pending=await db('qrpay_order_drafts?conversation_id=eq.'+c.id+'&status=in.(pending_admin,ready_customer,change_requested,awaiting_payment)&select=id&limit=1');
@@ -175,8 +178,8 @@ async function plan(b:Data,token:string) {
  }
  // Inbox staff can replay the current SOP without reserving GPT, sending,
  // changing an order or writing a new learning snapshot.
+ const w=(result.action==='reply'||result.source==='Panduan draf')&&result.text===display.text?display.wording:undefined;
  if(b.action==='desk'){
-   const w=result.action==='reply'&&result.text===display.text?display.wording:undefined;
    if(b.lesson){
      if(!w||!b.actor||w.answer!==b.lesson.before||w.version!==b.lesson.version)
        return output({ok:false,error:'Cadangan berubah. Jana semula dahulu.'});
@@ -187,15 +190,12 @@ async function plan(b:Data,token:string) {
      if(!saved?.version)return output({ok:false,error:'Versi, draf FAQ atau padanan berubah. Semak Knowledge.'});
      return output({ok:true,saved:saved.version,answer:change.data.answer});
    }
-   if(!result.text&&needsHelp(facts,result)){
-     result={...result,text:'Boleh bagi sikit lagi detail supaya kita boleh semak ya?'};
-   }
    return output({ok:true,result:{...result,engine,policy:revision,teachable:!!w,
      channels:w?.channels,wordingVersion:w?.version}});
  }
  if(result.action==='reply'&&!result.cart&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
    conversation_id:c.id,inbound_revision:c.inbound_revision,text:result.text,article_id:result.faq?.id??null,article_version:result.faq?.version??null}});
- return output({ok:true,result:{...result,visual,engine,policy:revision,teachable:!!display.wording&&result.action==='reply',channels:display.wording?.channels,wordingVersion:display.wording?.version}});
+ return output({ok:true,result:{...result,visual,engine,policy:revision,teachable:!!w,channels:w?.channels,wordingVersion:w?.version}});
 }
 
 async function conversationTest(payload:Data,token:string,tester:string,save?:{actor:string;edit:Data}) {

@@ -33,7 +33,7 @@ export async function work(job:Data,p:Ports){
    if(route)return await finish('skipped',route,{result:{action:'ignore',source:'Inbox',text:''}});
    // Only current conversation data crosses this internal bridge. Media is fetched separately under the live job lease.
    const conversation={...c,messages:c.messages.slice(-20).map((m:Data)=>({...m,media_url:null}))};
-   const {result}=await p.plan({conversation,shop:read.shop,job:ticket,
+   const {result}=await p.plan({conversation,shop:read.shop,job:ticket,draftOnly:read.mode==='draft',
      flow:{options:read.options,cart:read.cart,offered:read.offered,choice:read.choice}});
    if(!result||!['reply','ignore','staff','pickup','prepaid','checkout'].includes(result.action))throw Error();
    if(result.reason==='Review design sedang dikendalikan oleh aliran review'&&

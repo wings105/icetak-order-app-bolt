@@ -12,6 +12,13 @@ type Result={card?:Card;rows?:Row[];sent?:boolean;saved?:number;changed?:boolean
 const labels:Record<string,string>={draft:'Draf',staff:'Perlu staf',failed:'Gagal',uncertain:'Semak resit',
  REVIEW_FLOW:'Review design',SYSTEM_NOTICE:'Notifikasi'};
 const signal=()=>window.dispatchEvent(new Event('agent-desk'));
+function manualStep(reason=''){
+ if(/review design|aliran review/i.test(reason))return 'Semak status Review design dulu supaya pelanggan tak terima dua balasan.';
+ if(/bertindih|identiti|akaun manual/i.test(reason))return 'Semak identiti pelanggan dan order sebelum balas sendiri.';
+ if(/bayaran|resit|payment/i.test(reason))return 'Semak transaksi dalam Payments sebelum sahkan apa-apa kepada pelanggan.';
+ if(/arahan|polisi|perubahan|draf aktif|tempahan semasa/i.test(reason))return 'Semak arahan terakhir dan rekod order. Ambil alih jika perlu balas sendiri.';
+ return '';
+}
 async function request(action:string,body:Record<string,unknown>={}):Promise<Result>{
  const {data,error}=await supabase.functions.invoke('inbox-agent-draft',{body:{action,...body}});
  if(error||!data?.ok)throw Error(data?.error||'Tak dapat sahkan tindakan. Semak chat dan muat semula.');
@@ -92,7 +99,7 @@ function Desk({conversation,lastId,ready,occupied,expired,onPick}:Props&{lastId:
        approved:action==='approve'||action==='edit',publish:action==='teach'});
      setNote(response.sent?'Diterima penyedia. Semak status di chat.':response.saved?
        (response.changed?'Ayat disimpan. Chat dah berubah.':'Ayat disimpan untuk padanan seterusnya. Tiada mesej dihantar.'):
-       action==='generate'?(response.same?'Dah semak semula. Cadangan masih sama.':'Panduan dan konteks disemak semula.'):
+       action==='generate'?(response.same&&!card.text?'':response.same?'Tiada perubahan pada draf.':'Panduan dan konteks disemak semula.'):
        action==='dismiss'?'Draf diabaikan. Tiada mesej dihantar.':action==='takeover'?'Agent dijeda.':'Agent disambung untuk mesej baharu.');
      update();signal();
      if(response.sent)window.dispatchEvent(new Event('agent-desk-sent'));
@@ -106,6 +113,7 @@ function Desk({conversation,lastId,ready,occupied,expired,onPick}:Props&{lastId:
  const check=['sending','uncertain','creating'].includes(card?.state||'');
  const routed=card?.reason==='REVIEW_FLOW'||card?.reason==='SYSTEM_NOTICE';
  const active=card?.active;
+ const manual=active&&!card?.text&&manualStep(card?.reason);
  if(!active&&!pending&&!check&&!card?.paused&&!routed&&!note&&!error)return null;
  const blocked=busy||occupied||expired;
  return <section className="ad-draft" aria-label="Cadangan Admin Pelanggan">
@@ -117,8 +125,8 @@ function Desk({conversation,lastId,ready,occupied,expired,onPick}:Props&{lastId:
    {error&&<p role="alert">{error}</p>}{note&&<p role="status">{note}</p>}
    {check&&<p>Semak status penghantaran dahulu. Jangan hantar semula.</p>}
    {routed&&<p>{card?.reason==='REVIEW_FLOW'?'Semak di Review design.':'Notifikasi sistem. Tiada balasan diperlukan.'}</p>}
-   {active&&card?.reason&&<small>{card.state==='failed'?'Cadangan gagal disediakan. Cuba Jana semula.':card.reason}</small>}
-   {active&&!card?.text&&!mode&&<p>Belum ada ayat untuk diluluskan. Cuba Jana semula atau balas sendiri di ruang mesej.</p>}
+   {active&&card?.reason&&<small>{card.state==='failed'?'Sambungan terganggu. Cuba Jana semula.':card.reason}</small>}
+   {active&&!card?.text&&!mode&&card?.state!=='failed'&&<p>{manual||'Semak mesej dan lampiran terakhir. Jika perlu balas, pilih Ambil alih dan taip di ruang mesej.'}</p>}
    {mode?<div>
       <label>{mode==='teach'?'Ayat umum untuk padanan seterusnya · '+card?.channels?.join(' dan '):'Balasan untuk chat ini sahaja'}
         <textarea autoFocus rows={3} maxLength={mode==='teach'?600:2000} disabled={busy}
@@ -135,9 +143,9 @@ function Desk({conversation,lastId,ready,occupied,expired,onPick}:Props&{lastId:
        <button className="ad-primary" disabled={blocked} onClick={()=>void act('approve')}><Check size={14}/>Lulus &amp; Hantar</button>
        <button disabled={blocked} onClick={()=>{edit(card.text!);setMode('edit');}}>Edit &amp; Hantar</button>
       </>}
-      {active&&<button disabled={busy} onClick={()=>void act('generate')}>Jana semula</button>}
+      {active&&!manual&&<button disabled={busy} onClick={()=>void act('generate')}>Jana semula</button>}
       {active&&card?.teachable&&card.canTeach&&card.text&&<button disabled={busy} onClick={()=>{edit(card.text!);setMode('teach');}}>Ajar AI</button>}
-      {active&&card?.canTeach&&!card.teachable&&<a href="/?admin=v2&view=ai-dashboard&ai_tab=knowledge" target="_blank" rel="noreferrer">Ajar AI di Knowledge ↗</a>}
+      {active&&card?.text&&card.canTeach&&!card.teachable&&<a href="/?admin=v2&view=ai-dashboard&ai_tab=knowledge" target="_blank" rel="noreferrer">Urus FAQ ↗</a>}
       {active&&<button disabled={busy} onClick={()=>void act('dismiss')}>Abaikan</button>}
       {(active||pending||card?.paused)&&!check&&<button disabled={busy} onClick={()=>void act(card?.paused?'resume':'takeover')}>{card?.paused?'Selesai & sambung agent':'Ambil alih'}</button>}
      </div>

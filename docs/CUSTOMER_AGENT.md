@@ -192,6 +192,12 @@ Buka [Draf AI](https://shop.decocake.my/inbox/?desk=draft) dan pilih nama pelang
 | Abaikan | Tutup cadangan ini tanpa membalas atau menandakan pelanggan sudah menerima mesej. |
 | Ambil alih | Jeda agent untuk chat ini dan balas sendiri. Tekan **Selesai & sambung agent** bila selesai untuk mesej baharu. |
 
+**Panduan draf** membantu staf apabila SOP tidak menghasilkan teks. Ia membaca mesej dan kapsyen dalam giliran semasa, termasuk apabila Vision dimatikan. Kad produk dan order Shopee hanya memberi konteks. Gambar tanpa penerangan boleh menghasilkan soalan ringkas tentang tujuan cetakan. Ukuran kek dan ukuran cetakan diperiksa berasingan. Staf masih perlu buka lampiran sendiri. Cadangan ini tidak memanggil model tambahan dan hanya tersedia dalam Draft.
+
+Contohnya, untuk edible pada kek 6 inci, tanya pelanggan sama ada hendak cetak bahagian atas, keliling atau kedua-duanya. Jika pelanggan beri ukuran gambar tanpa menyatakan tinggi atau lebar, semak ukuran yang dimaksudkan. Jangan sahkan rupa artwork, stok atau tarikh siap berdasarkan caption.
+
+**Ajar AI** pada Panduan draf menyimpan ayat untuk padanan draf yang sama pada saluran itu. Ia tidak mengubah ayat Auto. Kekalkan ukuran kek asal. Gunakan **Edit & Hantar** untuk perubahan sekali sahaja.
+
 **Perlu staf** boleh memaparkan sebab dalaman tanpa teks untuk dihantar. Semak fail, pembayaran, masa siap dan arahan pelanggan sendiri. Pengesahan teks tidak meluluskan order, bayaran atau artwork. Respons review yang jelas dipisahkan di **Review** dan notifikasi yang dikenali di **Notis**. Soalan lain dalam chat review kekal untuk staf.
 
 Jika mesej atau penerima berubah, draf lama tidak boleh diluluskan. Kosongkan teks dan lampiran sendiri sebelum meluluskan. Jika status resit tidak pasti, semak chat dan penyedia dahulu. Jangan ulang hantar. Gunakan templat diluluskan jika tetingkap WhatsApp tamat.
