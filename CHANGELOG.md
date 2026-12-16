@@ -1,3 +1,7 @@
+# 2026-12-16 — Keep open staff cases visible after settings changes
+
+- [VERIFIED] Staff can request a fresh text draft for unresolved, current messages after configuration changes. Previous wording, approvals and order actions stay unavailable. Tested with isolated Inbox fixtures covering settings races, mode changes and stale approval attempts. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-16 — Caption-aware staff drafts in Unified Inbox
 
 - [VERIFIED] Draft mode can suggest a follow-up from captions and grouped messages without reading attachments. Shopee item and order cards are distinguished from files. Owners can teach eligible staff prompts inline. Review and sensitive cases retain manual checks. Tested planner, replay, channel isolation and rendered controls with simulated senders. Signed-in delivery still requires provider checks. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

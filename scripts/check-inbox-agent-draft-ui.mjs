@@ -74,6 +74,9 @@ try{
  card={...card,message_id:'m6',reason:'Review design sedang dikendalikan oleh aliran review'};await show('m6');
  assert.match(document.body.textContent,/dua balasan/);assert.equal(find('Jana semula'),undefined);
  assert.equal(find('Lulus & Hantar'),undefined);assert.equal(document.querySelector('a'),null);
+ card={...card,message_id:'m8',refresh:true,reason:'Tetapan berubah.'};await show('m8');
+ assert.match(document.body.textContent,/Tiada caj GPT/);assert.ok(find('Jana semula'));
+ assert.equal(find('Ajar AI'),undefined);assert.equal(find('Lulus & Hantar'),undefined);
  card={...initial,state:'staff',message_id:'m7',source:'Panduan draf',reason:'Semak lampiran sebelum hantar.',text:'Nak edible atas atau keliling?'};
  await show('m7');assert.match(document.body.textContent,/Semak lampiran/);assert.ok(find('Ajar AI'));assert.ok(find('Lulus & Hantar'));
  await act(async()=>root.unmount());

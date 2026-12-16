@@ -6,7 +6,7 @@ import {ReplySuggestion} from './ReplySuggestion';
 import './AgentDraft.css';
 
 type Row={conversation_id:string;channel:string;display_name:string;kind:string;created_at:string};
-type Card={message_id:string;version:string;inactive?:boolean;paused?:boolean;state?:string;active?:boolean;
+type Card={message_id:string;version:string;inactive?:boolean;paused?:boolean;state?:string;active?:boolean;refresh?:boolean;
   text?:string;reason?:string;source?:string;teachable?:boolean;canTeach?:boolean;channels?:string[]};
 type Result={card?:Card;rows?:Row[];sent?:boolean;saved?:number;changed?:boolean;same?:boolean};
 const labels:Record<string,string>={draft:'Draf',staff:'Perlu staf',failed:'Gagal',uncertain:'Semak resit',
@@ -126,7 +126,9 @@ function Desk({conversation,lastId,ready,occupied,expired,onPick}:Props&{lastId:
    {check&&<p>Semak status penghantaran dahulu. Jangan hantar semula.</p>}
    {routed&&<p>{card?.reason==='REVIEW_FLOW'?'Semak di Review design.':'Notifikasi sistem. Tiada balasan diperlukan.'}</p>}
    {active&&card?.reason&&<small>{card.state==='failed'?'Sambungan terganggu. Cuba Jana semula.':card.reason}</small>}
-   {active&&!card?.text&&!mode&&card?.state!=='failed'&&<p>{manual||'Semak mesej dan lampiran terakhir. Jika perlu balas, pilih Ambil alih dan taip di ruang mesej.'}</p>}
+   {active&&!card?.text&&!mode&&card?.state!=='failed'&&<p>{manual||(card?.refresh?
+     'Semakan ini guna teks sahaja. Tiada caj GPT atau Vision dan tiada mesej dihantar.':
+     'Semak mesej dan lampiran terakhir. Jika perlu balas, pilih Ambil alih dan taip di ruang mesej.')}</p>}
    {mode?<div>
       <label>{mode==='teach'?'Ayat umum untuk padanan seterusnya · '+card?.channels?.join(' dan '):'Balasan untuk chat ini sahaja'}
         <textarea autoFocus rows={3} maxLength={mode==='teach'?600:2000} disabled={busy}

@@ -198,6 +198,8 @@ Contohnya, untuk edible pada kek 6 inci, tanya pelanggan sama ada hendak cetak b
 
 **Ajar AI** pada Panduan draf menyimpan ayat untuk padanan draf yang sama pada saluran itu. Ia tidak mengubah ayat Auto. Kekalkan ukuran kek asal. Gunakan **Edit & Hantar** untuk perubahan sekali sahaja.
 
+Selepas tetapan berubah, kes staf yang masih terbuka dan belum dijawab boleh kekal di **Untuk semak** selama 24 jam jika saluran dalam Draft. Tekan **Jana semula** untuk semak teks terkini. Ayat lama disembunyikan dan kelulusan lama tidak sah. Kes yang sudah dijawab, dijeda atau menunggu resit tidak diproses semula melalui laluan ini.
+
 **Perlu staf** boleh memaparkan sebab dalaman tanpa teks untuk dihantar. Semak fail, pembayaran, masa siap dan arahan pelanggan sendiri. Pengesahan teks tidak meluluskan order, bayaran atau artwork. Respons review yang jelas dipisahkan di **Review** dan notifikasi yang dikenali di **Notis**. Soalan lain dalam chat review kekal untuk staf.
 
 Jika mesej atau penerima berubah, draf lama tidak boleh diluluskan. Kosongkan teks dan lampiran sendiri sebelum meluluskan. Jika status resit tidak pasti, semak chat dan penyedia dahulu. Jangan ulang hantar. Gunakan templat diluluskan jika tetingkap WhatsApp tamat.

@@ -33,7 +33,7 @@ begin
  insert into ds_control(enabled,whatsapp,shopee) values(true,'draft','draft');
  insert into ds_customers values(th,'Test');
  insert into ds_conversations values(th,'whatsapp',th,null,false,'{}','QA',now()+interval '12 hours',now());
- foreach phase in array array['edit','dismiss','pause','setting','identity','send','unknown','reply'] loop
+ foreach phase in array array['edit','dismiss','pause','setting','refresh','identity','send','unknown','reply'] loop
    begin -- undo only this fixture before starting the next case
    mid:=gen_random_uuid();j:=gen_random_uuid();
    insert into ds_messages(id,conversation_id,channel,direction,sender_type,message_type,status,source,provider_message_id,text_content,created_at)
@@ -58,6 +58,28 @@ begin
     perform pg_temp.ds_icetak_agent_desk('resume',ref||jsonb_build_object('version',r->>'version'),'QA');
     if exists(select from ds_pauses) then raise exception 'still paused';end if;
    elsif phase='setting' then update ds_control set revision=1;
+   elsif phase='refresh' then
+    update ds_jobs set result=result||jsonb_build_object('messageRevision',mid::text||'@'||(select coalesce(updated_at,created_at)::text from ds_messages where id=mid),
+       'teachable',true);
+    update ds_control set revision=1;
+    if pg_temp.ds_icetak_agent_desk('reserve',ref,'QA') ? 'lease' then raise exception 'old approval';end if;
+    r:=pg_temp.ds_icetak_agent_desk('view',ref,'QA');
+    if r->>'active' is distinct from 'true' or r->>'refresh' is distinct from 'true' or r->>'text' is not null or r->>'teachable'='true'
+       or jsonb_array_length(pg_temp.ds_icetak_agent_desk('list','{}','QA')->'rows')<>1 then raise exception 'bad refresh card';end if;
+    ref:=ref||jsonb_build_object('version',r->>'version');
+    if pg_temp.ds_icetak_agent_desk('reserve',ref,'QA') ? 'lease' then raise exception 'refresh approval';end if;
+    if pg_temp.ds_icetak_agent_desk('replace',ref||'{"result":{"action":"staff","text":"old"}}','QA')->>'ok'='true'
+       then raise exception 'unplanned refresh';end if;
+    update ds_control set whatsapp='auto',revision=2;
+    if pg_temp.ds_icetak_agent_desk('view',ref,'QA')->>'inactive' is distinct from 'true' then raise exception 'auto refresh';end if;
+    update ds_control set whatsapp='draft',revision=3;
+    claim:='{"result":{"action":"staff","engine":"SOP","policy":"QA","text":"new"}}';
+    if pg_temp.ds_icetak_agent_desk('replace',ref||claim,'QA')->>'ok'='true' then raise exception 'second config';end if;
+    ref:=ref||jsonb_build_object('version',pg_temp.ds_icetak_agent_desk('view',ref,'QA')->>'version');
+    if pg_temp.ds_icetak_agent_desk('replace',ref||claim,'QA')->>'ok' is distinct from 'true' then raise exception 'no refresh';end if;
+    r:=pg_temp.ds_icetak_agent_desk('view',ref,'QA');
+    if r->>'text' is distinct from 'new' or r->>'refresh' is distinct from 'false' or r->>'version'=ref->>'version'
+       or not exists(select 1 from ds_jobs where state='staff' and receipt is null and revision=3) then raise exception 'no fresh card';end if;
    elsif phase='identity' then update ds_conversations set external_customer_id='other';
    elsif phase='reply' then
     insert into ds_messages(conversation_id,channel,direction,sender_type,message_type,status,source,provider_message_id,created_at)
