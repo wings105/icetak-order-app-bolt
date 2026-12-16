@@ -37,8 +37,9 @@ language plpgsql set search_path='' as $$
 declare k text;
 begin
  if p_scope is null or jsonb_typeof(p_scope)<>'array' or jsonb_array_length(p_scope) not between 1 and 100 then raise exception 'invalid agent resource scope' using errcode='22023'; end if;
+ if (select count(distinct v) from jsonb_array_elements_text(p_scope) as q(v))<>jsonb_array_length(p_scope) then raise exception 'duplicate or null resource scope' using errcode='22023'; end if;
  for k in select value from jsonb_array_elements_text(p_scope) loop
-  if k<>icetak_engineering.resource_key(k) or k like 'release:%' or not (k=any(p_allowed)) then raise exception 'resource outside agent grant' using errcode='42501'; end if;
+  if k is null or k<>icetak_engineering.resource_key(k) or k like 'release:%' or not (k=any(p_allowed)) then raise exception 'resource outside agent grant' using errcode='42501'; end if;
  end loop;
 end $$;
 revoke all on function icetak_engineering.agent_scope(jsonb,text[]) from public,anon,authenticated,service_role;
