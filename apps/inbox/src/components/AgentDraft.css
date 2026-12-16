@@ -19,3 +19,20 @@
 .ad-draft button:hover:not(:disabled),.ad-filters button:hover{border-color:#0b9982}
 .ad-queue p{margin:14px 0}
 @media(max-width:540px){.ad-draft{margin:4px 6px 0;padding:4px 8px 7px}.ad-actions button{min-height:36px}.ad-draft textarea{font-size:16px}}
+.ad-evidence{display:grid;gap:8px;padding:9px 0;overflow-wrap:anywhere}
+.ad-evidence .ad-title{justify-content:space-between;flex-wrap:wrap}
+.ad-evidence section,.ad-evidence dl,.ad-images>div{padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted);min-width:0}
+.ad-evidence dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px}
+.ad-evidence dt{color:var(--text-secondary)}
+.ad-evidence dd{margin:0}
+.ad-grid,.ad-images,.ad-choices{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+.ad-images img{height:96px;width:100%;object-fit:contain}
+.ad-evidence a,.ad-evidence button,.ad-toggle{color:var(--accent);font-weight:600}
+.ad-evidence button,.ad-toggle{font-size:12px;padding:5px 0;min-height:30px}
+.ad-choices button{border:1px solid var(--border);text-align:left;padding:7px;border-radius:8px}
+.ad-choices button[aria-pressed=true]{border-color:#0b9982}
+.ad-choices small{display:block}
+.ad-brief{border-top:1px solid var(--border);margin-top:6px;padding-top:6px}
+.ad-warn{background:#fffbeb;color:#854d0e;border-radius:7px;padding:6px 9px}
+.ad-warn ul{list-style:disc;margin-left:18px}
+.ad-draft:has(.ad-evidence){max-height:50dvh}

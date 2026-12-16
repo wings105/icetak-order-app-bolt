@@ -1,3 +1,4 @@
+import './check-order-references.mjs';
 import {assistDraft} from '../supabase/functions/customer-agent/draft-assist.ts';
 import {normalizeQuestion} from '../supabase/functions/customer-agent/questions.ts';
 import {simulate as simulateAnswer,previewCorrection} from '../supabase/functions/customer-agent/simulator.ts';

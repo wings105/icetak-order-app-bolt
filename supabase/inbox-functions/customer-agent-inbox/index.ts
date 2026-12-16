@@ -24,6 +24,26 @@ Deno.serve(async req=>{
    const handoff=['hold','hold_done','pause','alerts','waiting','models','set_models'];
    const rpc=(op:string,data:Data)=>db(handoff.includes(op)?'rpc/icetak_agent_handoff':['read','save','receipt','accept'].includes(op)?'rpc/icetak_agent_buttons':'rpc/icetak_customer_agent',{p_action:op,p_data:data,p_actor:actor||'worker'});
    const vision=(op:string,data:Data)=>db('rpc/icetak_agent_media',{p_action:op,p_data:data,p_actor:actor||'worker'});
+   if(action==='draft_links'){
+     // A link is a hint only. Order System independently checks ownership.
+     // Keep URLs, names, phone numbers, addresses and other chats out of this read.
+     const id=String(payload.conversation_id||'');
+     if(!/^[a-f0-9-]{36}$/i.test(id))return out({ok:false},400);
+     const links:Data[]=await db('conversation_order_links?conversation_id=eq.'+id+
+       '&source_project=eq.icetak-order-system&unlinked_at=is.null&select=order_no,order_system_order_id,is_primary,match_method,external_order_id&order=is_primary.desc,linked_at.desc&limit=24');
+     const refs=links.map(x=>x.order_no).filter(x=>/^(?:IC\d{6}-\d{4,8}|\d{6}[A-Z0-9]{8})$/i.test(x));
+     const rows:Data[]=refs.length?await db('external_order_summaries?source_project=eq.icetak-order-system&order_no=in.('+refs.join(',')+
+       ')&select=id,order_no,order_system_order_id,source_channel,external_order_id&limit=48'):[];
+     const data=links.flatMap(l=>{
+       const hit=rows.filter(r=>r.order_no===l.order_no&&r.external_order_id===l.external_order_id&&
+         (!l.order_system_order_id||r.order_system_order_id===l.order_system_order_id));
+       if(hit.length!==1||!hit[0].order_system_order_id)return [];
+       const h=hit[0];
+       return [{ref:h.order_no,id:h.order_system_order_id,summary:h.id,channel:h.source_channel,
+         primary:l.is_primary===true&&['manual','exact_order_id'].includes(l.match_method)}];
+     });
+     return out({ok:true,data});
+   }
    if(['snapshot','budget','lookup','begin','complete'].includes(action))return out({ok:true,data:await vision(action,payload)});
    if(['pause','save','accept','alerts','waiting','models','set_models'].includes(action))return out({ok:true,data:await rpc(action,payload)});
    if(action==='media'){

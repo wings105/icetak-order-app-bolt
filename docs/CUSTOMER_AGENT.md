@@ -1,6 +1,6 @@
 # Admin Pelanggan iCetak · Panduan AI dan staf
 
-Versi operasi 2026-12-16.3 • Disemak pada 16 Disember 2026 (MYT)
+Versi operasi 2026-12-16.4 • Disemak pada 16 Disember 2026 (MYT)
 
 [Admin Pelanggan](https://shop.decocake.my/?admin=v2&view=automation&automation_tab=customer) · [FAQ dalam AI Dashboard](https://shop.decocake.my/?admin=v2&view=ai-dashboard&ai_tab=knowledge) · [Draf order](https://shop.decocake.my/?admin=v2&view=draft-orders) · [OpenAI Control](https://shop.decocake.my/?admin=v2&view=openai)
 
@@ -203,6 +203,19 @@ Selepas tetapan berubah, kes staf yang masih terbuka dan belum dijawab boleh kek
 **Perlu staf** boleh memaparkan sebab dalaman tanpa teks untuk dihantar. Semak fail, pembayaran, masa siap dan arahan pelanggan sendiri. Pengesahan teks tidak meluluskan order, bayaran atau artwork. Respons review yang jelas dipisahkan di **Review** dan notifikasi yang dikenali di **Notis**. Soalan lain dalam chat review kekal untuk staf.
 
 Jika mesej atau penerima berubah, draf lama tidak boleh diluluskan. Kosongkan teks dan lampiran sendiri sebelum meluluskan. Jika status resit tidak pasti, semak chat dan penyedia dahulu. Jangan ulang hantar. Gunakan templat diluluskan jika tetingkap WhatsApp tamat.
+
+### Semak order, gambar dan kerja design dalam draf
+
+1. Buka **Unified Inbox → Draf AI → Untuk semak**. Baca mesej terakhir dan tekan **Lihat rujukan AI**. Semakan ini membaca rekod terkini. Tiada penghantaran, bacaan Vision baharu atau tindakan ClickUp.
+2. Semak saluran, nombor order, masa semakan MYT dan sebab padanan. WhatsApp memerlukan satu nombor yang sepadan dengan Customer Master aktif. Shopee memerlukan kedai dan ID pembeli yang sepadan. Pautan Inbox hanya membantu memilih antara order yang layak. Pesanan Shopee yang dirujuk melalui WhatsApp juga perlu ada dalam profil yang sah.
+3. Jika ada beberapa order yang mungkin, pilih order dalam panel atau tanya pelanggan nombor order. Memilih order menjana semula draf bagi mesej ini sahaja. Ia tidak mengubah pautan CRM. Selepas mesej baru, semak semula padanan. Jika tiada order dalam senarai, minta nombor order atau semak akaun di CRM.
+4. Bandingkan item, kuantiti, variasi, saiz, warna, wording, bayaran dan penghantaran. **Lihat dalam chat** membuka mesej asal yang tersedia. Bacaan Vision menggunakan hasil cache yang masih sah. Gambar chat yang baru diterima belum tentu fail cetakan yang betul.
+5. Untuk setiap task semak **AutoBrief**, arahan, unit, maklumat yang kurang, lampiran, peringkat production, masa sync dan status review. **Lihat lampiran ClickUp** membaca fail melalui akses staf pada pautan order yang sah. Jika pilihan itu tidak tersedia, gunakan **Buka task** dengan akaun ClickUp yang dibenarkan.
+6. Jika rujukan berubah, tekan **Jana semula**. Semak arahan pembetulan dan status pemotongan dengan staf. **Lulus & Hantar** menghantar teks sebenar. Ia tidak menukar warna, menutup review, mengesahkan pembayaran atau mengubah task.
+
+**Had semakan.** Sistem menyemak sehingga lapan rekod terkini setiap sumber dalam profil. Nombor order yang tepat membolehkan semakan tambahan pada saluran asal. Untuk padanan automatik, hanya satu order aktif dalam 90 hari dipertimbangkan. Bukti task yang tidak lengkap, bercanggah atau lebih 24 jam tidak digunakan untuk mendakwa semua kerja sedang dalam design. Masa sync ClickUp dan masa semakan draf berbeza. Sesetengah fail order hanya mempunyai bilangan atau status preview. Gambar chat dan lampiran ClickUp memerlukan akses yang sah.
+
+**Kos dan privasi.** Cadangan berasaskan order menggunakan fakta yang diperiksa di pelayan. Untuk ayat tertentu, GPT boleh memilih antara ayat yang dibenarkan dalam had penggunaan sedia ada. Butiran sebenar menggantikan ruang item selepas itu. Laluan ini tidak menghantar profil, butiran order atau fail kepada GPT untuk memilih ayat. Bacaan gambar pelanggan menggunakan tetapan Vision berasingan. **Jana semula** tidak menggunakan panggilan model baharu.
 
 ## Suis dan operasi harian
 

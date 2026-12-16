@@ -50,7 +50,7 @@ export function deskHandler(p:Ports){
        const result=await rpc(action,ref);
        return result.ok?out({ok:true}):fail(result.error==='IN_FLIGHT'?uncertain:stale);
      }
-     if(!['approve','edit','generate','teach'].includes(action))return out({ok:false},400);
+     if(!['approve','edit','generate','teach','references'].includes(action))return out({ok:false},400);
      if(action==='teach'&&!canTeach)return out({ok:false},403);
      if(['approve','edit'].includes(action)&&b.approved!==true)return fail('Kelulusan diperlukan.');
      const card=await rpc('context',ref);
@@ -58,7 +58,17 @@ export function deskHandler(p:Ports){
      if(!card.active||!c||c.id!==ref.conversation_id||c.channel!==card.channel||
        c.messages?.at(-1)?.id!==ref.message_id||!c.revision)return fail(stale);
      const conversation={...c,messages:c.messages.slice(-20).map((m:Data)=>({...m,media_url:null}))};
-     const body={action:'desk',conversation,shop:card.shop,flow:card.flow};
+     const pick=action==='generate'&&b.pick!==undefined?b.pick:card.original?.pick;
+     if(pick!==undefined&&(typeof pick!=='string'||!/^(?:IC\d{6}-\d{4,8}|\d{6}[A-Z0-9]{8})$/.test(pick)))return fail(stale);
+     const body={action:'desk',conversation,shop:card.shop,flow:card.flow,
+       ...(pick?{pick}:{}),...(action!=='generate'&&card.original?.phrasing===1?{phrasing:1}:{})};
+     if(action==='references'){
+       const plan=await p.plan({...body,references:true});
+       if(!plan.ok||!plan.evidence)return fail('Rujukan belum tersedia. Cuba semula.');
+       const current=await rpc('view',{conversation_id:ref.conversation_id});
+       if(!current.active||current.version!==ref.version||current.message_id!==ref.message_id)return fail(stale);
+       return out({ok:true,evidence:plan.evidence,changed:!!card.text&&plan.result.contextKey!==card.original?.contextKey});
+     }
      const edited=typeof b.text==='string'?b.text.trim():'';
      if(action==='teach'){
        if(!card.teachable||!card.text||!edited||b.publish!==true)return fail('Hanya ayat panduan dan FAQ boleh diajar.');
@@ -70,6 +80,7 @@ export function deskHandler(p:Ports){
      }
      if(action==='generate'){
        const answer=await p.plan(body);
+       if(pick&&answer.result?.pick!==pick)return fail('Pilihan order tidak lagi sepadan. Muat semula rujukan.');
        if(!answer.ok||!['reply','staff','ignore'].includes(answer.result?.action)||answer.result.buttons||answer.result.quote)return fail(manual);
        const updated=await rpc('replace',{...ref,result:answer.result});
        return updated.ok?out({ok:true,same:answer.result.text===card.text}):fail(stale);
@@ -80,6 +91,7 @@ export function deskHandler(p:Ports){
      // Recheck order, review and identity restrictions even if no message has arrived.
      const current=await p.plan(body);
      const fresh=current.result;
+     if(fresh?.contextKey!==card.original?.contextKey)return fail('Rujukan order berubah. Jana semula dan semak dahulu.');
      if(!current.ok||!fresh?.text||!['staff','reply'].includes(fresh.action)||fresh.buttons||fresh.quote)return fail(manual);
      if(fresh.text!==card.text&&card.original.engine!=='GPT + SOP'&&card.original.engine!=='Vision + SOP')return fail('Panduan berubah. Jana semula dahulu.');
      let send:Data;

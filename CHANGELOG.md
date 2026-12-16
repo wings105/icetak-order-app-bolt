@@ -1,3 +1,7 @@
+# 2026-12-16 — Review order evidence in Unified Inbox drafts
+
+- [VERIFIED] Staff can inspect verified Shopee and DecoCake order items, chat images, AutoBrief details, ClickUp stages and attachments. Multiple matches require clarification or a verified selection. A changed order blocks approval of an older draft. Tested the planner, rendered panel, isolated channels, model fallback and simulated approval. Signed-in staff and provider checks remain pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-16 — Keep open staff cases visible after settings changes
 
 - [VERIFIED] Staff can request a fresh text draft for unresolved, current messages after configuration changes. Previous wording, approvals and order actions stay unavailable. Tested with isolated Inbox fixtures covering settings races, mode changes and stale approval attempts. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

@@ -3,12 +3,13 @@ import {Check,ChevronRight,RefreshCw,Sparkles} from 'lucide-react';
 import {supabase} from '../lib/supabase';
 import type {Conversation} from '../types';
 import {ReplySuggestion} from './ReplySuggestion';
+import {AgentReferences,type Evidence} from './AgentReferences';
 import './AgentDraft.css';
 
 type Row={conversation_id:string;channel:string;display_name:string;kind:string;created_at:string};
 type Card={message_id:string;version:string;inactive?:boolean;paused?:boolean;state?:string;active?:boolean;refresh?:boolean;
   text?:string;reason?:string;source?:string;teachable?:boolean;canTeach?:boolean;channels?:string[]};
-type Result={card?:Card;rows?:Row[];sent?:boolean;saved?:number;changed?:boolean;same?:boolean};
+type Result={card?:Card;rows?:Row[];sent?:boolean;saved?:number;changed?:boolean;same?:boolean;evidence?:Evidence};
 const labels:Record<string,string>={draft:'Draf',staff:'Perlu staf',failed:'Gagal',uncertain:'Semak resit',
  REVIEW_FLOW:'Review design',SYSTEM_NOTICE:'Notifikasi'};
 const signal=()=>window.dispatchEvent(new Event('agent-desk'));
@@ -61,14 +62,15 @@ export function AgentQueue({onSelect,selectedId}:{onSelect:(id:string)=>void;sel
  </section>;
 }
 
-type Props={conversation:Conversation;ready:boolean;occupied:boolean;expired:boolean;onPick:(text:string)=>void};
+type Props={conversation:Conversation;ready:boolean;occupied:boolean;expired:boolean;onPick:(text:string)=>void;jump?:(id:string)=>void};
 export function AgentDraft(props:Props){
  const messages=props.conversation.messages;
  const last=messages[messages.length-1];
  if(!props.ready||!last||['pending','unknown','failed'].includes(last.status||''))return null;
  return <Desk key={props.conversation.id+':'+last.id+':'+last.content} {...props} lastId={last.id}/>;
 }
-function Desk({conversation,lastId,ready,occupied,expired,onPick}:Props&{lastId:string}){
+function Desk({conversation,lastId,ready,occupied,expired,onPick,jump}:Props&{lastId:string}){
+ const [evidence,show]=useState<Evidence>(),[stale,setStale]=useState(false);
  const [card,setCard]=useState<Card>(),[mode,setMode]=useState(''),[text,edit]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState('');
  const [refresh,reload]=useState(0);
@@ -88,15 +90,19 @@ function Desk({conversation,lastId,ready,occupied,expired,onPick}:Props&{lastId:
    void read();
    return()=>{live=false;window.clearTimeout(timer);};
  },[id,lastId,refresh]);
- function update(){setMode('');setCard(undefined);reload(n=>n+1);}
- async function act(action:string){
+ function update(){setMode('');show(undefined);setStale(false);setCard(undefined);reload(n=>n+1);}
+ async function act(action:string,pick?:string){
    if(lock.current||!card)return;
    if(action==='teach'&&!window.confirm('Simpan ayat ini untuk semua padanan yang sama di '+(card.channels||[conversation.channel]).join(' dan ')+'? Tiada mesej dihantar.'))return;
    lock.current=true;setBusy(true);setNote('');setError('');
    try{
-     const response=await request(action,{conversation_id:id,message_id:lastId,version:card.version,
+     const response=await request(action,{conversation_id:id,message_id:lastId,version:card.version,pick,
        before:card.text,text:['edit','teach'].includes(action)?text.trim():undefined,
        approved:action==='approve'||action==='edit',publish:action==='teach'});
+     if(action==='references'){
+       show(response.evidence);setStale(!!response.changed);
+       return;
+     }
      setNote(response.sent?'Diterima penyedia. Semak status di chat.':response.saved?
        (response.changed?'Ayat disimpan. Chat dah berubah.':'Ayat disimpan untuk padanan seterusnya. Tiada mesej dihantar.'):
        action==='generate'?(response.same&&!card.text?'':response.same?'Tiada perubahan pada draf.':'Panduan dan konteks disemak semula.'):
@@ -115,7 +121,7 @@ function Desk({conversation,lastId,ready,occupied,expired,onPick}:Props&{lastId:
  const active=card?.active;
  const manual=active&&!card?.text&&manualStep(card?.reason);
  if(!active&&!pending&&!check&&!card?.paused&&!routed&&!note&&!error)return null;
- const blocked=busy||occupied||expired;
+ const blocked=busy||occupied||expired||stale;
  return <section className="ad-draft" aria-label="Cadangan Admin Pelanggan">
    <div className="ad-title"><Sparkles size={14}/><strong>{routed?labels[card!.reason!]:card?.paused?'Agent dijeda':
      pending?'Mengumpul mesej…':check?'Semak resit':active&&card?.text?'Cadangan AI':active?'Perlu staf':'Draf AI'}</strong>
@@ -129,6 +135,11 @@ function Desk({conversation,lastId,ready,occupied,expired,onPick}:Props&{lastId:
    {active&&!card?.text&&!mode&&card?.state!=='failed'&&<p>{manual||(card?.refresh?
      'Semakan ini guna teks sahaja. Tiada caj GPT atau Vision dan tiada mesej dihantar.':
      'Semak mesej dan lampiran terakhir. Jika perlu balas, pilih Ambil alih dan taip di ruang mesej.')}</p>}
+   {active&&!mode&&<div><button className="ad-toggle" disabled={busy} aria-expanded={!!evidence}
+    onClick={()=>evidence?show(undefined):void act('references')}>{evidence?'Tutup rujukan AI':'Lihat rujukan AI'}</button>
+    {stale&&<p className="ad-warn">Rujukan berubah. Jana semula sebelum hantar.</p>}
+    {evidence&&<AgentReferences e={evidence} conversation={conversation} busy={busy} jump={jump} pick={ref=>void act('generate',ref)}/>}
+   </div>}
    {mode?<div>
       <label>{mode==='teach'?'Ayat umum untuk padanan seterusnya · '+card?.channels?.join(' dan '):'Balasan untuk chat ini sahaja'}
         <textarea autoFocus rows={3} maxLength={mode==='teach'?600:2000} disabled={busy}

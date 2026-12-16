@@ -16,10 +16,19 @@ const actions=[];
 const initial={state:'draft',message_id:'m1',version:'v1',active:true,text:'Nak saiz berapa ya?',canTeach:true,teachable:true,channels:['whatsapp']};
 let card={...initial};
 globalThis.__draft=async(name,{body})=>{
+ if(name==='inbox-task-clickup'){
+   assert.equal(body.action,'options');assert.equal(body.task_id,'qa1234');assert.equal(body.conversation_id,'thread');
+   return {data:{ok:true,attachments:[{id:'preview',url:'https://fixture.invalid/preview',name:'Artwork contoh'}]}};
+ }
  assert.equal(name,'inbox-agent-draft');
  let res={ok:true};
  if(body.action==='list')res.rows=['draft','REVIEW_FLOW','SYSTEM_NOTICE'].map(kind=>({kind,display_name:kind,channel:'whatsapp',conversation_id:kind,created_at:new Date().toISOString()}));
  else if(body.action==='view')res.card=card;
+ else if(body.action==='references')res={ok:true,changed:true,evidence:{match:'single',reason:'Padanan sah',decision:'Semak artwork',
+   choices:[{kind:'shopee',ref:'260301ABCD1234'},{kind:'shopee',ref:'260302ABCD1234'}],missing:['Sahkan ejaan'],
+   media:[{kind:'image',id:'previous',linked:true}],order:{kind:'shopee',ref:'260301ABCD1234',status:'PROCESSED',payment:'paid',summaryId:'summary',
+   items:[{id:'item',title:'Acrylic Gold',style:'Gold',size:'A6',quantity:2}],tasks:[{id:'qa1234',itemId:'item',status:'Design Editing',
+   brief:{ready:true,wording:'Contoh nama',images:1,missing:[],units:[]}}]}}};
  else{
    actions.push(body);
    if(body.action==='takeover')card={...initial,active:false,paused:true};
@@ -79,6 +88,12 @@ try{
  assert.equal(find('Ajar AI'),undefined);assert.equal(find('Lulus & Hantar'),undefined);
  card={...initial,state:'staff',message_id:'m7',source:'Panduan draf',reason:'Semak lampiran sebelum hantar.',text:'Nak edible atas atau keliling?'};
  await show('m7');assert.match(document.body.textContent,/Semak lampiran/);assert.ok(find('Ajar AI'));assert.ok(find('Lulus & Hantar'));
+ await click('Lihat rujukan AI');
+ for(const s of ['Acrylic Gold','A6','AutoBrief','Contoh nama','Sahkan ejaan','Design Editing','Dipadankan'])assert.ok(document.body.textContent.includes(s),s);
+ assert.ok(find('Lulus & Hantar').disabled);await click('Lihat lampiran ClickUp');assert.match(document.body.textContent,/Artwork contoh/);
+ await act(async()=>document.querySelectorAll('.ad-choices button')[1].click());
+ assert.equal(actions.at(-1).pick,'260302ABCD1234');assert.equal(actions.at(-1).approved,false);
+ assert.equal(document.querySelector('.ad-evidence'),null);
  await act(async()=>root.unmount());
  console.log('PASS rendered queue filters, original draft, editing, teaching confirmation, takeover, resume, stale messages, double click, occupied composer and dismissal.');
 }finally{dom.window.close();await rm(path,{force:true});}

@@ -1,3 +1,7 @@
+## 2026-12-16 — Keep order evidence separate from approval in Inbox Draft
+
+Use the existing staff gateway and private service bridge. Order System checks ownership and reads order lines, ClickUp projections, customer review and task-specific AutoBrief evidence. Inbox verifies links and serves its own chat media. A link or an operator-selected reference cannot grant access. The agent saves a digest for approval and a validated selection for one message. It loads current evidence again for the panel and before sending. A changed digest requires regeneration. Only staff can submit an approved message. Existing automation, review and order processing retain their own switches and permissions.
+
 ## 2026-10-30 — Standalone AWB actions use the native ClickUp API
 
 Owner explicitly replaces the three external webhook actions with fixed Review customer AWB/Finished and task Complete operations. Retain the standalone exact-order signed capability and private receipt boundary; share provider field parsing and verified snapshot projections with the designer API. Read current provider membership/options and verify resulting state; block overlapping AWB/Inbox/designer actions. Historical external webhook settings remain dormant for rollback and are never a fallback. See AWB_PREVIEW.md.

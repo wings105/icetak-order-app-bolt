@@ -532,7 +532,7 @@ export function ChatArea({
           </div>
         )}
 
-        {!orderOnly && <AgentDraft occupied={hasContent} expired={isExpired} conversation={conversation} ready={!messagesLoading} onPick={(text) => {
+        {!orderOnly && <AgentDraft jump={scrollToMessage} occupied={hasContent} expired={isExpired} conversation={conversation} ready={!messagesLoading} onPick={(text) => {
           setDraftText(current => current.includes(text) ? current : current.trim() ? `${current}\n\n${text}` : text);
           window.requestAnimationFrame(() => { textareaRef.current?.focus(); });
         }} />}
