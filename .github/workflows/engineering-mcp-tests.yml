@@ -1,0 +1,55 @@
+name: Engineering MCP Tests
+on:
+  pull_request:
+    branches: [production]
+    paths:
+      - 'ops/engineering-hub-phase6/**'
+      - 'supabase/functions/icetak-mcp/**'
+      - 'supabase/migrations/*icetak_engineering*.sql'
+      - '.github/workflows/engineering-mcp-tests.yml'
+      - 'AGENTS.md'
+  push:
+    branches: [feat/engineering-mcp-phase6-20261216]
+permissions:
+  contents: read
+jobs:
+  agent-sql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: engineering_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d engineering_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Distinct credential and actual simultaneous connection tests
+        env:
+          PGPASSWORD: isolated-fixture-only
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGDATABASE: engineering_test
+        run: |
+          set -euo pipefail
+          cmp ops/engineering-hub-phase5/monitor.sql supabase/migrations/20261216141824_icetak_engineering_monitor_phase5.sql
+          for f in ops/engineering-hub-phase2/fixture.sql ops/engineering-hub-phase2/registry.sql ops/engineering-hub-phase3/leases.sql ops/engineering-hub-phase4/release.sql ops/engineering-hub-phase5/monitor.sql ops/engineering-hub-phase6/agent_access.sql; do psql -X -v ON_ERROR_STOP=1 -f "$f"; done
+          python3 ops/engineering-hub-phase6/test_agents.py
+  mcp-transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
+      - name: Typecheck and controlled MCP transport tests
+        run: |
+          deno check --config supabase/functions/icetak-mcp/deno.json supabase/functions/icetak-mcp/engineering.ts ops/engineering-hub-phase6/engineering_test.ts
+          deno test --config supabase/functions/icetak-mcp/deno.json ops/engineering-hub-phase6/engineering_test.ts
