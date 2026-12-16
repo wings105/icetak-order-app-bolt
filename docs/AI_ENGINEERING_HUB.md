@@ -1,6 +1,6 @@
 # iCetak AI Engineering Hub
 
-Status: Phase 1 governance candidate (ATTEMPTED until policy is accepted on the canonical branch). The owner requested phased implementation on 16 December 2026. This is a design and work handoff, not a release claim.
+Status: Phases 1–7 implemented; PR #305 Manager merged and deployed, scoped MCP backend live. Client enrollment, independently authenticated hosted agent acceptance and mandatory provider enforcement remain incomplete. For current agent lifecycle see [Shared engineering memory](engineering/SHARED_MEMORY_PROTOCOL.md). The phase table below is the original acceptance plan, not a claim that all acceptance criteria are met.
 
 ## Source and boundaries
 
@@ -41,4 +41,4 @@ Test cases include two independent tasks, two simultaneous claims on the same re
 
 ## Current limits / continuation
 
-Phase 1 is documentation and read-only audit of existing release configuration. The existing default branch, branch protection, release credentials, all secondary Workers and direct backend deployment routes must be assessed before enforcement. No new tables, locks, CI gates, scheduler, MCP tools, hosted dashboard or autonomous delegation are enabled by this documentation. No production application release is required to review the proposed policy. Begin Phase 2 by checking current production, the Phase 1 PR and Roadmap work item; inspect existing owner ACL and use migrations with isolated regression tests before live rollout.
+Registry, resource leases, advisory release ledger, Engineering Monitor, scoped MCP and owner Manager are deployed (PRs #298–#305). PR #305 production commit 7d2377d and applied migration 20261216154512 were confirmed. Owner dashboard was observed in the hosted UI; engineering credential/client acceptance and independent AI dispatch are not yet proven. No mandatory provider gate is established. GitHub branch protection/default branch and direct deployment credential controls remain separate release-enforcement work. Use the shared-memory lifecycle; report blocked access honestly, and do not replay applied migrations.
