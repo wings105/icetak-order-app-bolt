@@ -1,3 +1,7 @@
+# 2026-12-16 — Review AI drafts in Unified Inbox
+
+- [VERIFIED] Staff can open the original chat, approve or edit one text, regenerate, dismiss and take over. Owners can publish eligible wording separately. Recognised design responses and Shopee notices have their own lists. Fixed false failures after successful empty database responses. Tested rendered controls, isolated SQL claims, simulated senders and receipt protection. Signed-in live delivery remains pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-16 — Admin Pelanggan settings save
 
 - [VERIFIED] Fixed settings and model updates rejected by the Inbox API database guard. The panel checks saved values before showing success and explains how to recover from an interrupted save. Tested through the deployed Inbox API with rollback and the rendered admin component. Signed-in staff verification remains pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

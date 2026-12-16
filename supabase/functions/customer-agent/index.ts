@@ -22,6 +22,8 @@ async function request(url:string,headers:Record<string,string>,data?:Data) {
  const res=await fetch(url,{headers:{...headers,'content-type':'application/json'},method:data?'POST':'GET',
    body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(14000),redirect:'error'});
  if(!res.ok)throw Error('UPSTREAM_'+res.status);
+ // Void PostgREST RPCs (including reply_suggestion_remember) return HTTP 204.
+ if(res.status===204)return null;
  return res.json();
 }
 const db=(path:string,data?:Data)=>request(base+'/rest/v1/'+path,{apikey:key,authorization:'Bearer '+key},data);
@@ -171,9 +173,29 @@ async function plan(b:Data,token:string) {
    const pending=await db('qrpay_order_drafts?conversation_id=eq.'+c.id+'&status=in.(pending_admin,ready_customer,change_requested,awaiting_payment)&select=id&limit=1');
    if(pending.length)result=staff('Draf aktif ditemui');
  }
+ // Inbox staff can replay the current SOP without reserving GPT, sending,
+ // changing an order or writing a new learning snapshot.
+ if(b.action==='desk'){
+   const w=result.action==='reply'&&result.text===display.text?display.wording:undefined;
+   if(b.lesson){
+     if(!w||!b.actor||w.answer!==b.lesson.before||w.version!==b.lesson.version)
+       return output({ok:false,error:'Cadangan berubah. Jana semula dahulu.'});
+     const change=correction({transcript:[{role:'assistant',index:0,result:display}]},
+       {...w,index:0,before:w.answer,answer:b.lesson.answer},c.channel);
+     if(!change.data)return output({ok:false,error:change.error});
+     const saved=await db('rpc/icetak_agent_wording_save',{p_actor:b.actor,p_data:change.data});
+     if(!saved?.version)return output({ok:false,error:'Versi, draf FAQ atau padanan berubah. Semak Knowledge.'});
+     return output({ok:true,saved:saved.version,answer:change.data.answer});
+   }
+   if(!result.text&&needsHelp(facts,result)){
+     result={...result,text:'Boleh bagi sikit lagi detail supaya kita boleh semak ya?'};
+   }
+   return output({ok:true,result:{...result,engine,policy:revision,teachable:!!w,
+     channels:w?.channels,wordingVersion:w?.version}});
+ }
  if(result.action==='reply'&&!result.cart&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
    conversation_id:c.id,inbound_revision:c.inbound_revision,text:result.text,article_id:result.faq?.id??null,article_version:result.faq?.version??null}});
- return output({ok:true,result:{...result,visual,engine,policy:revision,wordingVersion:display.wording?.version}});
+ return output({ok:true,result:{...result,visual,engine,policy:revision,teachable:!!display.wording&&result.action==='reply',channels:display.wording?.channels,wordingVersion:display.wording?.version}});
 }
 
 async function conversationTest(payload:Data,token:string,tester:string,save?:{actor:string;edit:Data}) {
@@ -227,6 +249,7 @@ Deno.serve(async req=>{
      const raw=await boundedBody(req,maxRequest);
      if(!raw)return output({ok:false},413);
      const body=JSON.parse(raw);
+     if(body.action==='desk')return await plan({...body,job:undefined},token);
      if(body.action==='save_wording')return output({ok:false},403);
      if(body.action==='analyse_media')return await uploadTest(body.payload,token,qa);
      if(body.action==='conversation'){

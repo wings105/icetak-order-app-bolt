@@ -141,7 +141,7 @@ export default function CustomerAgent(){
   {info.manage&&<CustomerHabits/>}
   <CustomerConversationTest manage={info.manage} canUpload={info.takeover} available={info.ai&&settings.daily_limit>0&&settings.vision_limit>0} onRead={()=>void load()}/>
   <section><CustomerConcept/></section>
-  <section><div className="ca-row"><h3>Aktiviti hari ini</h3><small>MYT · kemas kini setiap 30 saat</small></div>
+  <section><div className="ca-row"><h3>Aktiviti hari ini</h3><a href="/inbox/?desk=draft" target="_blank" rel="noreferrer">Buka Draf AI di Inbox ↗</a><small>MYT · kemas kini setiap 30 saat</small></div>
    <div className="ca-row">{['draft','staff','created','sent','failed','uncertain'].map(s=><button key={s} aria-pressed={state===s} onClick={()=>{setState(state===s?'':s);setOffset(0);}}>{states[s]} <b>{counts[s]||0}</b></button>)}</div>
    <div className="ca-row"><h3>Rekod semua tarikh</h3><select aria-label="Tapis rekod" value={state} onChange={e=>{setState(e.target.value);setOffset(0);}}><option value="">Semua status</option>{Object.entries(states).map(([s,name])=><option key={s} value={s}>{name}</option>)}</select></div>
    {!jobs.length&&<p>Belum ada rekod untuk paparan ini.</p>}
@@ -153,8 +153,8 @@ export default function CustomerAgent(){
     {['staff','draft','created'].includes(j.state)&&/wording|nama|design|topper|acrylic|akrilik|draft/i.test(j.question)&&<CustomerConcept question={j.question}/>}
     {describe(j.result)&&<div className="ca-reply">{describe(j.result)}<small>{[j.result.source,j.result.engine,j.result.policy].filter(Boolean).join(' · ')}</small></div>}
     {j.reason&&j.reason!==describe(j.result)&&<p>{j.reason}</p>}{j.receipt&&<small>Resit {j.receipt}</small>}
-    <div className="ca-row"><a href={chat(j.conversation_id)} target="_blank" rel="noreferrer">Buka chat</a>
-     {j.result.text&&['staff','draft'].includes(j.state)&&<button onClick={()=>void navigator.clipboard.writeText(j.result.text!).then(()=>setNotice('Draf disalin. Semak chat terkini sebelum hantar.')).catch(()=>setError('Salin teks secara manual.'))}>Salin draf</button>}
+    <div className="ca-row"><a href={chat(j.conversation_id)+"&desk=draft"} target="_blank" rel="noreferrer">{j.state==='draft'||j.result.ackStatus==='draft'?'Semak di Inbox ↗':'Buka chat'}</a>
+     {j.result.text&&j.state==='staff'&&j.result.ackStatus!=='draft'&&<button onClick={()=>void navigator.clipboard.writeText(j.result.text!).then(()=>setNotice('Draf disalin. Semak chat terkini sebelum hantar.')).catch(()=>setError('Salin teks secara manual.'))}>Salin draf</button>}
      <button disabled={busy||!info.takeover} onClick={()=>pause(j.conversation_id,!j.paused)}>{j.paused?'Sambung agent':'Ambil alih'}</button>
      {j.draft_id&&<a href="/?admin=v2&view=draft-orders">Semak draf order</a>}
     </div>

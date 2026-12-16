@@ -803,7 +803,8 @@ test('real planner handler gates GPT, accepts only fixed intents and preserves s
        const content=JSON.stringify({intent:provider==='ok'?'custom_name':'approve',language:'ms'});
        return Response.json({choices:[{finish_reason:'stop',message:{content}}]});
      }
-     if(/\/(icetak_openai_record|reply_suggestion_remember)$/.test(u.pathname))return Response.json(null);
+     if(u.pathname.endsWith('/reply_suggestion_remember'))return new Response(null,{status:204});
+     if(u.pathname.endsWith('/icetak_openai_record'))return Response.json(null);
      unexpected.push(u.pathname);throw Error(u.pathname);
    };
    await import('../supabase/functions/customer-agent/index.ts?handoff');
@@ -827,6 +828,12 @@ test('real planner handler gates GPT, accepts only fixed intents and preserves s
      const blocked=await plan(q);assert.equal(blocked.action,'staff');assert.ok(blocked.ack&&blocked.pause);
    }
    assert.equal(calls.length,3);
+   const desk={action:'desk',conversation:{id,channel:'whatsapp',identities:[],last_inbound_at:now,messages:[{...incoming('salam'),created_at:now}]}};
+   const advice=await (await post(desk)).json();
+   assert.ok(advice.result.text);assert.equal(advice.result.teachable,true);
+   assert.equal((await post(desk,false)).status,400);
+   const stale=await (await post({...desk,actor:'QA',lesson:{before:'old',version:0,answer:'New'}})).json();
+   assert.equal(stale.ok,false);assert.equal(calls.length,3);
    const alerts=await (await post({action:'alerts'},false)).json();assert.equal(alerts.takeover,false);assert.equal(alerts.data.total,1);
    for(const action of ['set_models','pause','models'])assert.equal((await post({action},false)).status,403);
    assert.deepEqual(unexpected,[]);

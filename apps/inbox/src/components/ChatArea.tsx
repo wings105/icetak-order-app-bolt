@@ -12,7 +12,7 @@ import {
 import { getMatchingMessageIds } from '../lib/hooks';
 import { ShopeeStickerPicker } from './ShopeeStickerPicker';
 import { ShopeeSticker } from '../lib/shopeeStickers';
-import { ReplySuggestion } from './ReplySuggestion';
+import { AgentDraft } from './AgentDraft';
 
 interface ChatAreaProps {
   conversation: Conversation | null;
@@ -532,7 +532,7 @@ export function ChatArea({
           </div>
         )}
 
-        {!orderOnly && <ReplySuggestion conversation={conversation} ready={!messagesLoading} onPick={(text) => {
+        {!orderOnly && <AgentDraft occupied={hasContent} expired={isExpired} conversation={conversation} ready={!messagesLoading} onPick={(text) => {
           setDraftText(current => current.includes(text) ? current : current.trim() ? `${current}\n\n${text}` : text);
           window.requestAnimationFrame(() => { textareaRef.current?.focus(); });
         }} />}

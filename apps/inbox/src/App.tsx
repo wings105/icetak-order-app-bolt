@@ -307,6 +307,12 @@ function InboxApp() {
     }
   }
 
+  useEffect(()=>{
+    const sent=()=>{reload();setMsgReloadKey(k=>k+1);};
+    window.addEventListener('agent-desk-sent',sent);
+    return()=>window.removeEventListener('agent-desk-sent',sent);
+  },[reload]);
+
   const handleRealtimeMessageChange = useCallback((conversationId: string | null) => {
     if (!conversationId || conversationId === selectedId) setMsgReloadKey((key) => key + 1);
   }, [selectedId]);
