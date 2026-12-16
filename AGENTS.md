@@ -59,6 +59,32 @@ Owner instruction (25 October 2026): after upgrading any iCetak feature, check t
 7. `docs/DECISIONS.md` before changing architecture
 8. `docs/DEPLOYMENT_RUNBOOK.md` before deployment/backend changes
 
+## Multi-agent engineering governance (KB-ENG-001)
+
+Applies to every coding agent, whether assigned directly by the owner or through Roi. This policy is a required operating procedure, not a claim that automated enforcement already exists. See [Engineering Hub phase plan and interim handoff](docs/AI_ENGINEERING_HUB.md).
+
+### Mandatory preflight — before changes
+- Explicitly fetch and record the latest `production` commit SHA. GitHub's default branch may still be `main`; never use it as a fallback or target a new production PR to it.
+- Read this guide, the required engineering documents above, and the current private Google Drive document titled **iCetak Master SOP** plus **04 • Sistem, Scheduler & Audit Automasi** and any affected operating modules, using the owner's existing access. Record the actual versions, rules and MYT read time; no fabricated receipts. If required SOP or source access is unavailable, log the blocker and do not make dependent mutations.
+- Inspect current open/draft PRs, recent production commits, relevant live backend state (read-only), and the work registry when available. Identify overlapping files, modules, shared API/data contracts, Edge Functions, migrations, triggers and deployments. Git mergeability alone does not establish behavioral compatibility.
+- Before edits, create a private engineering work record via the Hub when available. Until then use an owner-visible, appropriately sanitized draft PR/handoff (or owner-only roadmap note) as the work record; never repurpose operational audit rows. Record task ID, agent, owner objective, base SHA, planned resource scope, status, dependency/blocker and next action. Do not put customer data, credentials, private settings or private SOP links in this public repository.
+- Create a unique task branch and separate worktree/checkout from the verified production SHA. Do not push directly to production/main, overwrite shared branches, force-push or modify unrelated work. Never resolve a conflict by blindly choosing ours/theirs.
+- If overlapping or uncertain, coordinate with the other agent using the shared record and stop only the affected writes. Safe independent work can continue. Until the atomic claim service is implemented, manual scope declarations are advisory, not locks; absence of a PR is not proof that no agent is active.
+
+### Work and handoff
+- Keep changes within the claimed scope. Re-check and record any expanded scope before editing it. Save durable checkpoints after implementation, tests, blocking issues, before release, and before ending/interruption. Include changed files/resource names, commit/PR, test evidence and what was not tested, next action, and any actual live release/rollback state.
+- Use workflow states queued, working, blocked, testing, ready_for_review, releasing, finished, interrupted. Keep them distinct from evidence states ATTEMPTED, VERIFIED and PRODUCTION. Progress is evidence-based, not a guessed completion claim.
+- On resume, read the latest checkpoint and open PR, re-fetch production and live runtime versions, inspect other relevant work, and revalidate the resource scope. Do not restart from memory or silently take over another agent's work. Future leases must be atomic, expire safely, support heartbeats and fencing; until tested and enabled, do not claim an enforceable lock exists.
+- Roi may plan and coordinate multiple work items using the same records as directly assigned agents. Delegate only where the tool actually supports it; never claim independent agent sessions are running without evidence.
+
+### Review, approval and release
+- Continue authorized low-risk coding, local/isolated tests, documentation and PR preparation without asking the owner to approve routine technical steps again. Approval to code or a platform tool approval is not blanket authorization to change production.
+- Open PRs against `production`, using the latest compatible baseline; report intended effects, risks, overlapping PRs/resources, changes, test evidence, rollback and deployment target. Recheck the current production head and deployed versions before merge; if the baseline changed, integrate carefully and rerun affected tests including cross-module workflows. Preserve all intervening changes.
+- Perform work in parallel but serialize production releases. Until an enforced deployment gate is verified, coordinate one release at a time through the owner-approved release path. Do not deploy Supabase live or apply migrations from a stale or unmerged patch. For an explicitly authorized emergency exception, record exact live/source baselines, approved scope, checks, rollback and immediately reconcile the canonical source; do not reapply a migration already live.
+- Never bypass existing authentication, provider safeguards or mandatory platform approvals. Use isolated/synthetic test data and mock outbound integrations. No real customer messages, orders, payment/shipping mutations or historical backfills from testing.
+- Ask Zaim only for decisions requiring authorization or material business/risk judgment (pricing, payments, destructive/irreversible data changes, access/security, changes to live business rules, unresolved risky conflicts). Explain in Malay/plain language what will change, affected system/customer impact, options, recommendation, test evidence and rollback. Do not ask the owner to resolve technical merge conflicts that can safely be resolved within scope.
+- Do not claim auto-merge, locks, required checks, default-branch changes or automatic delegation are enabled until readback and actual tests confirm them. In the interim, preserve existing release access controls and use documented approvals. After release, verify actual affected production behavior and record result; do not mark blocked or untested work as finished.
+
 ## High-level system boundaries
 
 - Customer storefront/order portal: root `src/`, `public/`
