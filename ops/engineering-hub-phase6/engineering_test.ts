@@ -45,3 +45,14 @@ Deno.test('readiness is advisory, errors sanitized and request limit enforced',a
  const big=await handleEngineering(req('tools/list',{huge:'x'.repeat(66000)}),db);assert(big.status===413,'oversized accepted');
  console.log('PASS: advisory-only deploy check, sanitized failure and body bound');
 });
+
+Deno.test('live operational handler still routes health, auth and engineering isolation',async()=>{
+ const {handle}=await import('../../supabase/functions/icetak-mcp/index.ts');
+ const health=await handle(new Request('https://icetak-mcp.msg-ebye.workers.dev/health'));
+ const v=await health.json();assert(health.status===200&&v.version==='1.2.4'&&v.event==='autobrief.confirmed','legacy health changed');
+ const md=await handle(new Request('https://icetak-mcp.msg-ebye.workers.dev/.well-known/oauth-authorization-server'));
+ const meta=await md.json();assert(meta.scopes_supported.includes('roi:subscribe')&&meta.scopes_supported.includes('whatsapp:image:send')&&!meta.scopes_supported.includes('engineering:manage'),'legacy scope boundary changed');
+ const anon=await handle(new Request('https://icetak-mcp.msg-ebye.workers.dev/mcp',{method:'POST',body:'{}'}));assert(anon.status===401,'legacy anonymous accepted');
+ const invalid=await handle(req('tools/list',{},'eng_bad'));assert(invalid.status===401,'malformed engineering bearer fell through');
+ console.log('PASS: actual handler legacy discovery and anonymous/engineering rejection');
+});
