@@ -39,7 +39,7 @@ jobs:
           cmp ops/engineering-hub-phase4/release.sql supabase/migrations/20261216141019_icetak_engineering_release_ledger_phase4.sql
           for f in ops/engineering-hub-phase2/fixture.sql ops/engineering-hub-phase2/registry.sql ops/engineering-hub-phase3/leases.sql ops/engineering-hub-phase4/release.sql ops/engineering-hub-phase5/monitor.sql ops/engineering-hub-phase5/test_monitor.sql; do psql -X -v ON_ERROR_STOP=1 -f "$f"; done
   monitor-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
