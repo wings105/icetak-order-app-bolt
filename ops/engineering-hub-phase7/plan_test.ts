@@ -1,0 +1,12 @@
+import {planEngineeringBatches,validateResources} from '../../src/engineering-manager-plan.ts';
+const agent=(id:string,resources:string[],enabled=true,busy=false)=>({id,label:id,resources,enabled,busy});
+const job=(id:string,resources:string[],depends_on:string[]=[])=>({id,title:id,resources,depends_on});
+function assert(v:unknown){if(!v)throw Error('assertion failed')}
+function rejects(fn:()=>unknown){let failed=false;try{fn()}catch{failed=true}assert(failed)}
+Deno.test('independent tasks in parallel',()=>{const r=planEngineeringBatches([job('a',['module:a']),job('b',['module:b'])],[agent('A',['module:a']),agent('B',['module:b'])],[],true);assert(r.batches.length===1&&r.batches[0].length===2&&!r.dispatch_available)});
+Deno.test('shared resources serialize',()=>{const r=planEngineeringBatches([job('a',['module:a']),job('b',['module:a'])],[agent('A',['module:a']),agent('B',['module:a'])],[],true);assert(r.batches.length===2)});
+Deno.test('dependency ordered even reversed input',()=>{const r=planEngineeringBatches([job('b',['module:b'],['a']),job('a',['module:a'])],[agent('A',['module:a','module:b'])],[],true);assert(r.batches[0][0].job_id==='a'&&r.batches[1][0].job_id==='b')});
+Deno.test('held resource blocks dependents',()=>{const r=planEngineeringBatches([job('a',['module:a']),job('b',['module:b'],['a'])],[agent('A',['module:a','module:b'])],['module:a'],true);assert(!r.batches.length&&r.blockers.length===2)});
+Deno.test('busy disabled and wrong scope excluded',()=>{const r=planEngineeringBatches([job('a',['module:a'])],[agent('A',['module:a'],false),agent('B',['module:a'],true,true),agent('C',['module:b'])],[],true);assert(!r.batches.length&&r.blockers.length===1)});
+Deno.test('cycle, unknown dependency, duplicate and incomplete snapshot rejected',()=>{const a=[agent('A',['module:a'])];rejects(()=>planEngineeringBatches([job('a',['module:a'],['b']),job('b',['module:a'],['a'])],a,[],true));rejects(()=>planEngineeringBatches([job('a',['module:a'],['missing'])],a,[],true));rejects(()=>planEngineeringBatches([job('a',['module:a']),job('a',['module:a'])],a,[],true));rejects(()=>planEngineeringBatches([job('a',['module:a'])],a,[],false))});
+Deno.test('resource scope canonical and unique',()=>{for(const v of [['release:production'],['module:a','module:a'],['file:a/../b'],['Module:a'],[]])rejects(()=>validateResources(v));assert(validateResources(['file:src/a.ts']).length===1)});

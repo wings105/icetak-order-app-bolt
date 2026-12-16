@@ -1,5 +1,6 @@
 import { supabase } from './appdeploy-client';
 import './engineering-monitor.css';
+import {mountEngineeringManager} from './engineering-manager';
 type Row=Record<string,any>;
 type Snapshot={counts:Row;tasks:Row[];locks:Row[];conflicts:Row[];releases:Row[];server_time:string;limit:number;offset:number};
 const escape=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -24,7 +25,8 @@ export function renderEngineeringSnapshot(data:Snapshot):string{
 }
 export function mountEngineeringMonitor(host:HTMLElement, allowed:boolean){
  if(!allowed){host.textContent='Engineering Monitor — owner sahaja.';return;}
- host.innerHTML='<section class="eng-monitor"><div class="eng-head"><div><h2>AI Engineering Monitor</h2><p>Private · Status kerja AI, resource lock, konflik dan release.</p></div><button class="rm-btn" type="button" data-eng-refresh>Refresh</button></div><div class="eng-controls"><label>Carian<input type="search" maxlength="200" data-eng-search placeholder="Agent, modul, branch, task"></label><label>Status<select data-eng-status><option value="">Semua status</option>'+Object.entries(states).map(([v,n])=>'<option value="'+v+'">'+escape(n)+'</option>').join('')+'</select></label><button class="rm-cancel" type="button" data-eng-prev disabled>Sebelum</button><button class="rm-cancel" type="button" data-eng-next disabled>Seterusnya</button></div><p role="status" data-eng-message></p><div data-eng-content></div><section data-eng-history></section></section>';
+ host.innerHTML='<section class="eng-monitor"><div class="eng-head"><div><h2>AI Engineering Monitor</h2><p>Private · Status kerja AI, resource lock, konflik dan release.</p></div><button class="rm-btn" type="button" data-eng-refresh>Refresh</button></div><div class="eng-controls"><label>Carian<input type="search" maxlength="200" data-eng-search placeholder="Agent, modul, branch, task"></label><label>Status<select data-eng-status><option value="">Semua status</option>'+Object.entries(states).map(([v,n])=>'<option value="'+v+'">'+escape(n)+'</option>').join('')+'</select></label><button class="rm-cancel" type="button" data-eng-prev disabled>Sebelum</button><button class="rm-cancel" type="button" data-eng-next disabled>Seterusnya</button></div><div data-eng-manager></div><p role="status" data-eng-message></p><div data-eng-content></div><section data-eng-history></section></section>';
+ const manager=host.querySelector<HTMLElement>('[data-eng-manager]');if(manager)mountEngineeringManager(manager);
  let offset=0,seq=0,detailSeq=0, selected=''; const page=40;
  const find=<T extends HTMLElement>(q:string)=>host.querySelector<T>(q)!;
  const content=find<HTMLElement>('[data-eng-content]'),msg=find<HTMLElement>('[data-eng-message]'),hist=find<HTMLElement>('[data-eng-history]'),search=find<HTMLInputElement>('[data-eng-search]'),status=find<HTMLSelectElement>('[data-eng-status]');
