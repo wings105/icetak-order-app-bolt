@@ -45,7 +45,7 @@ with sync_playwright() as pw:
   page.get_by_text('Tiada task berdaftar untuk filter ini.').wait_for()
   assert calls[-1]['p_search']=='not-found'
   page.get_by_role('button',name='Buka Manager').click()
-  page.get_by_text('Fixture A',exact=True).wait_for()
+  page.locator('[data-mgr-body] .eng-line strong').filter(has_text='Fixture A').wait_for()
   page.locator('[data-mgr-jobs]').fill(json.dumps([{'id':'ui','title':'UI','resources':['module:ui'],'depends_on':[]}]))
   page.get_by_role('button',name='Susun pelan').click()
   page.wait_for_function("document.querySelector('[data-mgr-result]').textContent.includes('Fixture A')")
