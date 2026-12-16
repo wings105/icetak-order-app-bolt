@@ -76,7 +76,9 @@ begin
   elsif p_action='step' then
    if r.state<>'applying' then raise exception 'release not applying' using errcode='55000'; end if;
    idx:=jsonb_array_length(completed); expected:=r.plan->'steps'->idx;
-   if expected is null or r.detail->'pending' is distinct from expected or p_data->>'id' is distinct from expected->>'id' or p_data->>'kind' is distinct from expected->>'kind' or p_data->>'target' is distinct from expected->>'target' or p_data->>'digest' is distinct from expected->>'digest' or coalesce(p_data->>'evidence','')='' or jsonb_typeof(p_data->'observed_runtime') is distinct from 'object' or coalesce(p_data->>'observed_production_sha','') !~ '^[0-9a-f]{40}
+   if expected is null or r.detail->'pending' is distinct from expected or p_data->>'id' is distinct from expected->>'id' or p_data->>'kind' is distinct from expected->>'kind' or p_data->>'target' is distinct from expected->>'target' or p_data->>'digest' is distinct from expected->>'digest' or coalesce(p_data->>'evidence','')='' or jsonb_typeof(p_data->'observed_runtime') is distinct from 'object' or coalesce(p_data->>'observed_production_sha','') !~ '^[0-9a-f]{40}$' then raise exception 'step unauthorized, out of order, wrong target/digest or missing evidence' using errcode='55000'; end if;
+   if (expected->>'kind'='merge' and p_data->>'observed_production_sha' is distinct from r.plan->>'target_sha') or (expected->>'kind'<>'merge' and p_data->>'observed_production_sha' is distinct from r.detail->>'last_sha') then raise exception 'unexpected source change' using errcode='55000'; end if;
+   r.detail:=(r.detail-'pending')||jsonb_build_object('completed',completed||jsonb_build_array(p_data),'last_runtime',p_data->'observed_runtime','last_sha',p_data->>'observed_production_sha');
   elsif p_action='uncertain' then
    if r.state not in ('reserved','applying') or coalesce(p_data->>'reason','')='' then raise exception 'uncertainty reason required' using errcode='55000'; end if;
    r.state:='needs_recovery'; r.detail:=r.detail||jsonb_build_object('uncertainty',p_data);
@@ -93,45 +95,6 @@ begin
   elsif p_action='rollback_check' then
    -- An owner records actual readback; no external command is executed here.
    if r.state not in ('applying','needs_recovery') or p_data->>'observed_production_sha' is distinct from r.plan->>'target_sha' or jsonb_typeof(p_data->'observed_runtime') is distinct from 'object' or p_data->'observed_runtime' is distinct from r.detail->'last_runtime' or p_data->'restore_runtime' is distinct from r.plan->'previous_runtime' or coalesce(p_data->>'evidence','')='' then raise exception 'rollback drift or missing readback' using errcode='55000'; end if;
-   r.state:='needs_recovery'; r.detail:=r.detail||jsonb_build_object('rollback_check',p_data);
-  elsif p_action='rollback_done' then
-   if r.state<>'needs_recovery' or not (r.detail?'rollback_check') or p_data->'observed_runtime' is distinct from r.plan->'previous_runtime' or coalesce(p_data->>'smoke_evidence','')='' or coalesce(p_data->>'source_reconciliation','')='' then raise exception 'rollback verification required' using errcode='55000'; end if;
-   r.state:='rolled_back'; r.detail:=r.detail||jsonb_build_object('rollback_verification',p_data);
-  end if;
-  update icetak_engineering.releases set state=r.state,session_id=r.session_id,detail=r.detail,version=version+1,updated_at=clock_timestamp() where id=p_id returning * into r;
- end if;
- s:=to_jsonb(r);
- insert into icetak_engineering.release_events(release_id,request_id,version,actor_uid,request,snapshot) values(p_id,p_request,r.version,u,req,s);
- return s||jsonb_build_object('replayed',false);
-end $$;
-revoke all on function icetak_engineering.release_change(text,uuid,uuid,uuid,uuid,bigint,jsonb,jsonb) from public,anon,authenticated,service_role;
-grant execute on function icetak_engineering.release_change(text,uuid,uuid,uuid,uuid,bigint,jsonb,jsonb) to authenticated;
-create function public.icetak_engineering_release(p_action text,p_id uuid,p_task uuid,p_session uuid,p_request uuid,p_version bigint,p_tokens jsonb,p_data jsonb)
-returns jsonb language sql security invoker set search_path='' as $$
-select icetak_engineering.release_change(p_action,p_id,p_task,p_session,p_request,p_version,p_tokens,p_data);
-$$;
-revoke all on function public.icetak_engineering_release(text,uuid,uuid,uuid,uuid,bigint,jsonb,jsonb) from public,anon,authenticated,service_role;
-grant execute on function public.icetak_engineering_release(text,uuid,uuid,uuid,uuid,bigint,jsonb,jsonb) to authenticated;
-commit;
- then raise exception 'step unauthorized, out of order, wrong target/digest or missing evidence' using errcode='55000'; end if;
-   if (expected->>'kind'='merge' and p_data->>'observed_production_sha' is distinct from r.plan->>'target_sha') or (expected->>'kind'<>'merge' and p_data->>'observed_production_sha' is distinct from r.detail->>'last_sha') then raise exception 'unexpected source change' using errcode='55000'; end if;
-   r.detail:=(r.detail-'pending')||jsonb_build_object('completed',completed||jsonb_build_array(p_data),'last_runtime',p_data->'observed_runtime','last_sha',p_data->>'observed_production_sha');
-  elsif p_action='uncertain' then
-   if r.state not in ('reserved','applying') or coalesce(p_data->>'reason','')='' then raise exception 'uncertainty reason required' using errcode='55000'; end if;
-   r.state:='needs_recovery'; r.detail:=r.detail||jsonb_build_object('uncertainty',p_data);
-  elsif p_action='recover' then
-   if r.state not in ('applying','needs_recovery','reserved') or coalesce(p_data->>'evidence','')='' or jsonb_typeof(p_data->'observed_runtime') is distinct from 'object' then raise exception 'recovery readback required' using errcode='55000'; end if;
-   -- Recovery never authorizes blind retry. Keep slot sticky, record observed state.
-   r.session_id:=p_session; r.state:='needs_recovery'; r.detail:=r.detail||jsonb_build_object('recovery',p_data);
-  elsif p_action='verify' then
-   if r.state not in ('applying','needs_recovery') or jsonb_array_length(completed)<>jsonb_array_length(r.plan->'steps') or p_data->>'observed_production_sha' is distinct from r.plan->>'target_sha' or coalesce(p_data->>'smoke_evidence','')='' or jsonb_typeof(p_data->'observed_runtime') is distinct from 'object' then raise exception 'incomplete release verification' using errcode='55000'; end if;
-   r.state:='verified'; r.detail:=r.detail||jsonb_build_object('verification',p_data);
-  elsif p_action='cancel' then
-   if r.state<>'reserved' or p_data->'observed_runtime' is distinct from r.plan->'previous_runtime' or p_data->>'observed_production_sha' is distinct from r.plan->>'base_sha' then raise exception 'cannot cancel after uncertain effects' using errcode='55000'; end if;
-   r.state:='cancelled';
-  elsif p_action='rollback_check' then
-   -- An owner records actual readback; no external command is executed here.
-   if r.state not in ('applying','needs_recovery') or p_data->>'observed_production_sha' is distinct from r.plan->>'target_sha' or jsonb_typeof(p_data->'observed_runtime') is distinct from 'object' or p_data->'observed_runtime' is distinct from p_data->'expected_failed_runtime' or p_data->'restore_runtime' is distinct from r.plan->'previous_runtime' or coalesce(p_data->>'evidence','')='' then raise exception 'rollback drift or missing readback' using errcode='55000'; end if;
    r.state:='needs_recovery'; r.detail:=r.detail||jsonb_build_object('rollback_check',p_data);
   elsif p_action='rollback_done' then
    if r.state<>'needs_recovery' or not (r.detail?'rollback_check') or p_data->'observed_runtime' is distinct from r.plan->'previous_runtime' or coalesce(p_data->>'smoke_evidence','')='' or coalesce(p_data->>'source_reconciliation','')='' then raise exception 'rollback verification required' using errcode='55000'; end if;
