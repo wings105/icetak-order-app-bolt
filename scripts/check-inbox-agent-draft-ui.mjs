@@ -24,6 +24,9 @@ globalThis.__draft=async(name,{body})=>{
  let res={ok:true};
  if(body.action==='list')res.rows=['draft','REVIEW_FLOW','SYSTEM_NOTICE'].map(kind=>({kind,display_name:kind,channel:'whatsapp',conversation_id:kind,created_at:new Date().toISOString()}));
  else if(body.action==='view')res.card=card;
+ else if(body.action==='references'&&card.message_id==='m9')res={ok:true,evidence:{
+   match:'none',reason:'Belum ada order yang disahkan.',decision:'Semak slot',choices:[],missing:[],media:[],
+   product:{id:'45678',label:'topper acrylic',messageId:'product',at:'2026-01-01T00:00:00Z'}}};
  else if(body.action==='references')res={ok:true,changed:true,evidence:{match:'single',reason:'Padanan sah',decision:'Semak artwork',
    choices:[{kind:'shopee',ref:'260301ABCD1234'},{kind:'shopee',ref:'260302ABCD1234'}],missing:['Sahkan ejaan'],
    media:[{kind:'image',id:'previous',linked:true}],order:{kind:'shopee',ref:'260301ABCD1234',status:'PROCESSED',payment:'paid',summaryId:'summary',
@@ -94,6 +97,14 @@ try{
  await act(async()=>document.querySelectorAll('.ad-choices button')[1].click());
  assert.equal(actions.at(-1).pick,'260302ABCD1234');assert.equal(actions.at(-1).approved,false);
  assert.equal(document.querySelector('.ad-evidence'),null);
+ card={...initial,state:'staff',message_id:'m9',source:'Rujukan produk',teachable:false};
+ let jumped;
+ await act(async()=>root.render(h(AgentDraft,{conversation:{id:'inquiry',channel:'shopee',messages:[
+    {id:'product',direction:'inbound'},{id:'m9',direction:'inbound'}]},ready:true,occupied:false,expired:false,jump:id=>jumped=id})));
+ await click('Lihat rujukan AI');
+ assert.match(document.body.textContent,/Produk Shopee.*Belum ada order.*topper acrylic.*45678/);
+ const count=actions.length;
+ await click('Lihat kad produk');assert.equal(jumped,'product');assert.equal(actions.length,count);
  await act(async()=>root.unmount());
  console.log('PASS rendered queue filters, original draft, editing, teaching confirmation, takeover, resume, stale messages, double click, occupied composer and dismissal.');
 }finally{dom.window.close();await rm(path,{force:true});}

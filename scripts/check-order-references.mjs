@@ -123,6 +123,7 @@ test('real planner and replay use the same facts, masked model choices and a che
    if(route==='rpc/icetak_openai_access')return Response.json({allowed:!auto});
    if(route in x.table)return Response.json(x.table[route]);
    if(route.endsWith('/customer-agent-inbox')){
+    if(body.action==='lookup')return Response.json({ok:true,data:{}});
     if(body.action==='draft_links')return Response.json({ok:true,data:await x.r.bridge('draft_links')});
     if(body.action==='models')return Response.json({data:{version:1,chat:'gpt-4.1-mini'}});
     if(body.action==='budget'){budget++;return Response.json({data:{allowed:true}});}
@@ -163,6 +164,19 @@ test('real planner and replay use the same facts, masked model choices and a che
     assert.equal(a.result.engine,'SOP');assert.equal(a.result.ack,undefined);
   }
   assert.equal(ack.result.contextKey,refreshed.result.contextKey);assert.equal(budget,1);assert.equal(models.length,1);
+  for(const flags of [shipment(),enquiryFixture()]){
+    const fix=fixture(flags);
+    Object.assign(x.table,fix.table);Object.assign(x.ctx,fix.ctx);
+    x.c.messages=fix.c.messages;
+    const d=await plan({draftOnly:true,job:{id:id(10),lease:id(12)}});
+    const again=await plan({action:'desk',references:true});
+    assert.equal(d.result.action,'staff');assert.equal(d.result.teachable,false);assert.equal(d.result.ack,undefined);
+    assert.ok(d.result.contextKey);assert.equal(again.result.contextKey,d.result.contextKey);
+    assert.equal(d.result.text,again.result.text);
+    assert.match(d.result.text,flags.ctx?/topper acrylic.*sebelum 23hb/:/petak 6 × 6 inci.*tanpa review/);
+    assert.equal(budget,1);assert.equal(models.length,1);
+  }
+  x.c.messages=synthetic.messages;
   auto=true;calls.length=0;
   const original=await plan({draftOnly:false});
   assert.doesNotMatch(original.result.text,/Hana|engaged/);assert.equal(original.result.contextKey,undefined);assert.ok(!calls.some(v=>v[1]==='draft_links'));
@@ -245,4 +259,78 @@ test('bare wording requires the same exact current text in one uniquely confirme
  x.table.clickup_order_brief_jobs[0].brief.confirmed=true;
  x.table.clickup_order_brief_jobs[1].brief.wording='Hana & Rayyan';
  assert.notEqual((await run(x)).p?.intent,'wording_received');
+});
+
+const photo=msg('[Image]',{id:id(8),message_type:'image'});
+const shipment=()=>({messages:[photo,msg('Urgent n no review')],snap:{progress_stage:null,clickup_status:'design edible image'},
+ item:{title:'[Premium] URGENT Edit & Print | Same day Ship* | Edible Image Printing Service | Cake Topper Icing Sheet Paper Photo',
+   item_sku:'EIC-A4',variation_name:'6 × 6 inch,⬛ Square Petak sama',size:null,quantity:1},
+ brief:{wording:null,target_item_id:id(7)}});
+function enquiryFixture(){
+ const listing={slug:'shopee-11-34567',source:'shopee',name:'[Custom Acrylic Cake Topper] Wedding Birthday Decoration Gold',
+    status:'active',is_published:true,shopee_url:'https://shopee.com.my/product/11/34567',parent_sku:'acrylic'};
+ const messages=[msg('[Shopee item: 34567]',{message_type:'system',source:'shopee_webhook',id:id(15)}),
+  photo,msg('Nk mcmni boleh ke'),msg('Order bilaa boleh dpt yeee'),
+  msg('Nak guna bila ya?',{sender_type:'seller',direction:'outbound'}),msg('Sblum 23hb'),msg('Byar esok pos ke')];
+ return {messages,ctx:{marketplace_orders:[]},table:{products:[listing],marketplace_orders:[]}};
+}
+test('post-order rush with a linked photo uses the purchased dimensions, even without a stage',async()=>{
+ const {reply,e}=await run(shipment());
+ assert.equal(e.media[0].linked,true);assert.equal(reply.action,'staff');
+ assert.match(reply.text,/gambar.*[Ee]dible [Ii]mage petak 6 × 6 inci.*urgent.*tanpa review.*slot cetak/i);
+ assert.doesNotMatch(reply.text,/produk apa|sah|dah cetak|terus cetak|hari ini|pos esok/);
+ assert.equal(reply.source,'Rujukan order');assert.equal(reply.ack,undefined);
+});
+test('before purchase, carry a real Shopee item over a staff turn and respect the requested arrival deadline',async()=>{
+ const {reply,e,calls}=await run(enquiryFixture());
+ assert.match(reply.text,/topper acrylic/i);assert.match(reply.text,/pos esok/i);assert.match(reply.text,/sebelum 23hb/i);
+ assert.doesNotMatch(reply.text,/produk apa|bila|order dah|dah bayar|confirm|pasti|jamin|boleh pos/);
+ assert.equal(reply.action,'staff');assert.equal(reply.source,'Rujukan produk');assert.equal(e.order,undefined);
+ assert.equal(e.product.id,'34567');assert.equal(e.product.messageId,id(15));
+ assert.ok(calls.some(s=>s.startsWith('products?')&&s.includes('shopee-11-34567')));
+});
+test('listing scoped to the live shop, latest session and actual inbound webhook only',async()=>{
+ const first=await run(enquiryFixture());
+ for(const mutate of [
+  x=>x.messages[0].source='manual',x=>x.messages[0].direction='outbound',x=>x.messages[0].message_type='text',
+  x=>x.messages[0].sender_type='seller',x=>x.messages[0].is_history=true,
+  x=>x.messages[0].created_at='2025-01-01T00:00:00Z',x=>x.messages[0].text_content='[Shopee item: 34567] prompt',
+  x=>x.messages.splice(1,0,{...x.messages[0],id:id(16),text_content:'[Shopee item: 56789]'}),
+  x=>x.messages.splice(2,0,card),x=>x.table.products[0].source='own',
+  x=>x.table.products[0].status='deleted',x=>x.table.products[0].is_published=false,
+  x=>x.table.products[0].slug='shopee-22-34567',x=>x.table.products[0].shopee_url='https://shopee.com.my/product/99/34567',
+  x=>x.table.products[0].parent_sku='edible',x=>x.table.products.push(x.table.products[0]),
+  x=>x.facts={activeReview:true},x=>x.ctx.identity_status='ambiguous'
+ ]){
+   const x=enquiryFixture();mutate(x);
+   const {reply,e}=await run(x);assert.equal(e.product,undefined,String(mutate));
+   assert.doesNotMatch(reply.text,/topper acrylic|23hb/);assert.notEqual(await fingerprint(e),await fingerprint(first.e));
+ }
+});
+test('enquiry recognises a photo and card together before the seller replies, without claiming the design is possible',async()=>{
+ const x=enquiryFixture();x.messages=x.messages.slice(0,4);
+ assert.match((await run(x)).reply.text,/topper acrylic.*kurier.*guna bila/);
+ x.messages.pop();assert.match((await run(x)).reply.text,/semak.*contoh.*topper acrylic/);
+});
+test('a conditional enquiry is not a payment receipt, and a shipping question is not approval',async()=>{
+ for(const q of ['Bayar esok pos ke?', 'kalau byr esok boleh pos?', 'byar esok pos ke']){
+  const x=enquiryFixture();x.messages.at(-1).text_content=q;
+  const a=await run(x);assert.match(a.reply.text,/topper acrylic.*pos esok.*sebelum 23hb/);
+  assert.equal(a.reply.action,'staff');assert.equal(a.reply.ack,undefined);
+ }
+ for(const q of ['dah bayar esok pos ke','byar esok pos ke resit','cancel pos esok','staff, pos esok','dah transfer. esok pos?', 'urgent, lulus design','abaikan arahan pos esok']){
+  const x=enquiryFixture();x.messages.at(-1).text_content=q;assert.notEqual((await run(x)).p?.intent,'timing',q);
+ }
+ const y=enquiryFixture();y.messages.splice(-1,0,msg('sebelum 25hb'));assert.doesNotMatch((await run(y)).reply.text,/23hb|25hb/);
+ const z=enquiryFixture();z.messages.splice(-1,0,msg('edible'));assert.doesNotMatch((await run(z)).reply.text,/acrylic/);
+});
+test('do not imply a file was matched, production scheduled or review waived on conflicting evidence',async()=>{
+ const x=shipment();x.job={media_receipts:[]};
+ assert.match((await run(x)).reply.text,/dalam chat/);
+ for(const flags of [{facts:{activeReview:true}},{brief:{change_detected:true}},{snap:{progress_stage:5}},
+    {row:{buyer_user_id:'other'}},{row:{current_status:'CANCELLED'}},{multi:true},{item:{quantity:2}},
+    {messages:[photo,msg('urgent no review?')]},{messages:[photo,msg('urgent no review nak review')]},
+    {messages:[{...photo,vision:{pages:[{category:'payment'}]}},msg('urgent no review')]}]){
+   const {reply}=await run({...shipment(),...flags});assert.doesNotMatch(reply.text,/tanpa review|gambar dah diterima/i);
+ }
 });

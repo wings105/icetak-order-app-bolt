@@ -13,7 +13,7 @@ type Choice={ref:string;kind:string;at:string;status:string};
 type Order=Choice&{summaryId?:string;payment:string;delivery:string;fulfillment:string;shipping:string;courier:string;
  tracking:string;due:string;items:Item[];tasks:Task[]};
 type Media={id:string;kind:string;reading?:string;linked:boolean;at:string};
-export type Evidence={match:string;order?:Order;choices:Choice[];reason:string;missing:string[];decision:string;
+export type Evidence={match:string;order?:Order;product?:{id:string;messageId:string;label:string;at:string};choices:Choice[];reason:string;missing:string[];decision:string;
  drafts?:{state:string;payment:string;at:string}[];history?:{pickups:number;total:number;last:{product:string;size:string;style:string}[]};
  media:Media[];checkedAt:string;review:boolean;privateMedia?:boolean};
 const stamp=(s:string)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleString('ms-MY',{timeZone:'Asia/Kuala_Lumpur',
@@ -42,10 +42,16 @@ function Artwork({conversationId,summary,task}:{conversationId:string;summary:st
 
 export function AgentReferences({e,conversation,busy,pick,jump}:{e:Evidence;conversation:Conversation;busy:boolean;
  pick:(reference:string)=>void;jump?:(id:string)=>void}){
- const o=e.order;
+ const o=e.order,p=e.product;
  return <div className="ad-evidence" aria-label="Rujukan draf">
-   <div className="ad-title"><b>{o?shop(o)+' · '+o.ref:'Padanan order'}</b><small>Semakan {stamp(e.checkedAt)} MYT</small></div>
+   <div className="ad-title"><b>{o?shop(o)+' · '+o.ref:p?'Produk Shopee':'Padanan order'}</b><small>Semakan {stamp(e.checkedAt)} MYT</small></div>
    <p>{e.reason}</p>
+   {p&&<section>
+     <b>Kad pelanggan · {p.label}</b>
+     <small>ID produk {p.id} · {stamp(p.at)} MYT</small>
+     {jump&&conversation.messages.some(m=>m.id===p.messageId&&m.direction==='inbound')&&
+       <button onClick={()=>jump(p.messageId)}>Lihat kad produk</button>}
+   </section>}
    {e.review&&<p className="ad-warn">Review design aktif. Semak jawapan pelanggan di aliran review.</p>}
    {e.drafts?.map((d,n)=><p key={n}>Draf order · {join(d.state,d.payment,stamp(d.at))}</p>)}
    {e.history&&<details><summary>Sejarah · Pickup {e.history.pickups} daripada {e.history.total} order siap dalam 90 hari</summary>

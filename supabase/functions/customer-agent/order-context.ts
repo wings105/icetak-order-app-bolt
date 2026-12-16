@@ -1,5 +1,6 @@
 // Read-only evidence for a staff draft. The Inbox link, a quoted reference and
 // the operator's selection can rank eligible orders, never grant access.
+import {attachProduct} from './draft-timing.ts';
 import {confirmedOrder} from '../admin-ai-dashboard/case.ts';
 import {caption,eligible} from './media.ts';
 import {manualBuyer,type Data,type Facts} from './policy.ts';
@@ -139,6 +140,11 @@ async function loadOrder(r:Reader,o:Data,e:Data,links:Data[],now:number){
 }
 
 export async function orderContext(f:Facts,r:Reader){
+ const e=await orderEvidence(f,r);
+ await attachProduct(e,f,r);
+ return e;
+}
+async function orderEvidence(f:Facts,r:Reader){
  const x=f.context,c=f.conversation,ms=f.messages,now=r.now??Date.now();
  const e:Data={choices:[],missing:[],media:ms.filter(eligible).map(m=>({id:m.id,kind:m.message_type,at:date(m.created_at),linked:false})),
    review:f.activeReview,match:'none',reason:'Tiada order yang dapat disahkan untuk sesi ini.'};

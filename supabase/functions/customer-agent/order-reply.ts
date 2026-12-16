@@ -1,6 +1,7 @@
 // Facts stay in the ERP. The model can phrase a short, validated reply
 // from a closed set using placeholders. It cannot add a status or an action.
 import {caption,eligible,summary} from './media.ts';
+import {timingProposal} from './draft-timing.ts';
 import {wordingReceived} from './order-wording.ts';
 import {noContact} from './help.ts';
 import {staff,type Answer,type Data,type Facts} from './policy.ts';
@@ -39,7 +40,7 @@ export async function fingerprint(e:Data){
    ['seen','summaryId','reading','reason','checkedAt'].includes(key)?undefined:v)));
  return Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
 }
-export type Proposal={reason:string;intent:string;language:string;choices:string[];detail:string};
+export type Proposal={source?:string;reason:string;intent:string;language:string;choices:string[];detail:string};
 export function propose(f:Facts,a:Answer,e:Data):Proposal|undefined{
  const rows=f.messages.slice(f.messages.findLastIndex(m=>m.direction==='outbound')+1);
  const incoming=rows.filter(m=>m.message_type!=='system');
@@ -49,7 +50,10 @@ export function propose(f:Facts,a:Answer,e:Data):Proposal|undefined{
     /Akaun manual|Profil untuk|Padanan pelanggan|Semak sesi|Pelanggan minta|Semak saluran|rekod bayaran|Dokumen sensitif|kandungan fail/i.test(a.reason))return;
  const q=incoming.map(caption).join(' ').trim();
  const raw=incoming.map(m=>[m.text_content,m.caption].join(' ')).join(' ');
- if(q.length>700||newOrder.test(q)||noContact.test(raw)||protectedText.test(raw))return;
+ if(q.length>700||noContact.test(raw))return;
+ const timed=!protectedText.test(raw.replace(/\bbayar\b/ig,''))&&timingProposal(f,a,e,incoming,q,raw);
+ if(timed)return timed;
+ if(newOrder.test(q)||protectedText.test(raw))return;
  const wording=wordingReceived(f,e,rows);
  if(wording)return wording;
  const en=/\b(?:did|do you|can you|have you|i sent|received|what|which|when|is it|my|any|how|already|could|please|i want|change|can i)\b/i.test(q);
@@ -125,5 +129,5 @@ export function propose(f:Facts,a:Answer,e:Data):Proposal|undefined{
 }
 export function orderAnswer(p:Proposal,choice:number):Answer{
  const template=p.choices[choice]||p.choices[0]||'';
- return {...staff(p.reason,template.replace('{item}',()=>p.detail)),source:'Rujukan order'};
+ return {...staff(p.reason,template.replace('{item}',()=>p.detail)),source:p.source||'Rujukan order'};
 }

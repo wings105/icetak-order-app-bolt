@@ -222,7 +222,7 @@ async function plan(b:Data,token:string) {
  // Inbox staff can replay the current SOP without reserving GPT, sending,
  // changing an order or writing a new learning snapshot.
  const w=(result.action==='reply'||result.source==='Panduan draf')&&result.text===display.text?display.wording:undefined;
- const scope=evidence&&(grounded||evidence.order||evidence.choices.length||evidence.review)?
+ const scope=evidence&&(grounded||evidence.order||'product' in evidence||evidence.choices.length||evidence.review)?
    {contextKey:await fingerprint(evidence),phrasing,...(evidence.match==='staff'?{pick:b.pick}:{})}:{};
  if(b.action==='desk'){
    if(b.lesson){
