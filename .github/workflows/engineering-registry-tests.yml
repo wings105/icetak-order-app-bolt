@@ -1,0 +1,45 @@
+name: Engineering Registry SQL Tests
+on:
+  pull_request:
+    branches: [production]
+    paths:
+      - 'ops/engineering-hub-phase2/**'
+      - '.github/workflows/engineering-registry-tests.yml'
+  push:
+    branches: [feat/engineering-hub-registry-phase2-20261216]
+    paths:
+      - 'ops/engineering-hub-phase2/**'
+      - '.github/workflows/engineering-registry-tests.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: engineering_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d engineering_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Execute registry and ACL regressions
+        env:
+          PGPASSWORD: isolated-fixture-only
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGDATABASE: engineering_test
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase2/fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase2/registry.sql
+          psql -X -v ON_ERROR_STOP=1 -f ops/engineering-hub-phase2/test_registry.sql
