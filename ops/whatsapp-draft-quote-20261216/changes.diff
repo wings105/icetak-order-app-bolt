@@ -1,0 +1,164 @@
+diff --git a/inbox/order-draft-trigger/ai-learning-engine.ts b/inbox/order-draft-trigger/ai-learning-engine.ts
+index 27a1378..ce68ed1 100644
+--- a/inbox/order-draft-trigger/ai-learning-engine.ts
++++ b/inbox/order-draft-trigger/ai-learning-engine.ts
+@@ -1,3 +1,4 @@
++import { productPrice, layoutLine, reconcileQuote, recentSegment, role } from "./seller-quote.mjs";
+ type JsonMap = Record<string, any>;
+ 
+ export type LearningExample = {
+@@ -121,6 +122,8 @@ export function sellerMessageFilterReason(message: JsonMap, snippets: SellerSnip
+   if (/\b(?:price\s*list|senarai\s*harga|harga\s*panduan|rujukan\s+saiz)\b/i.test(value)) {
+     return "seller_price_list";
+   }
++  // A complete itemized invoice can mention the selected service without being a menu.
++  if (value.split(/\n/).some(l=>role(l)==="total") && /\d\s*(?:helai|sheets?|pcs?|unit)\s*[×x]\s*rm\s*\d/i.test(value) && !/\b(?:pilihan|options?)\b/i.test(value))return "";
+   if (/^\s*harga\s+(?:acrylic|akrilik|edible|wafer|cake\s+topper)\b/im.test(value) && prices >= 2) {
+     return "seller_price_list";
+   }
+@@ -271,15 +274,6 @@ function isMenu(line: string) {
+     || (line.length > 340 && productKinds(line).length >= 3);
+ }
+ 
+-function sellerPrice(line: string) {
+-  const multiplied = line.match(/\brm\s*(\d+(?:\.\d{1,2})?)\s*[x×]\s*(\d{1,2})\b/i) || line.match(/\b(\d+(?:\.\d{1,2})?)\s*[x×]\s*(\d{1,2})\s*(?:pcs?|keping|set|unit)\b/i);
+-  if (multiplied) {
+-    return { price: amount(multiplied[1]), qty: Number(multiplied[2]) };
+-  }
+-  const explicit = [...line.matchAll(/\brm\s*(\d+(?:\.\d{1,2})?)/gi)].at(-1);
+-  return explicit ? { price: amount(explicit[1]), qty: 0 } : null;
+-}
+-
+ function quoteMap(lines: ChatLine[], existingKinds: string[]) {
+   const found = new Map<string, { price: number; qty: number; message_id: string; index: number }>();
+   for (const message of lines) {
+@@ -288,7 +282,7 @@ function quoteMap(lines: ChatLine[], existingKinds: string[]) {
+       const line = text(raw);
+       if (!line || /^\s*(?:total|jumlah|subtotal|baki|balance|payment|bayaran)\b/i.test(line) || /\?/.test(line)) continue;
+       if (/\b(?:spx|j\s*&?\s*t|jnt|ninja(?:van)?|courier|shipping|postage|delivery|pos)\b/i.test(line)) continue;
+-      const quote = sellerPrice(line);
++      const quote = productPrice(line);
+       if (!quote || quote.price <= 0 || quote.price > 500) continue;
+       let kinds = productKinds(line);
+       if (!kinds.length && existingKinds.length === 1) kinds = existingKinds;
+@@ -334,6 +328,12 @@ function nearbySize(kind: string, lines: ChatLine[], current: string, multiple:
+     const mentioned = productKinds(line.text);
+     if (mentioned.length && !mentioned.includes(kind)) continue;
+     if (!mentioned.length && multiple) continue;
++    if (line.direction==="outbound" && role(line.text)!=="product") continue;
++    if (kind==="edible" && layoutLine(line.text)) {
++      const finished=line.text.match(/(\d+(?:\.\d+)?)\s*(?:inch|inches|inci|in|")/i);
++      if(finished)return {size:normalSize(kind,finished[0]), message_id:line.id};
++      if (/inch/i.test(current) || lines.some(row=>/\d\s*(?:inch|inci|")/i.test(row.text)))continue;
++    }
+     const half = kind === "edible" && line.text.match(/(?:separuh|half|1\/2|½)\s*(?:of\s*)?A4\b/i);
+     const match = half || line.text.match(/\b(A[4-7])\b/i)
+       || line.text.match(/(\d+(?:\.\d+)?)\s*(?:inch|inches|inci|in|\")/i);
+@@ -375,7 +375,8 @@ function itemQuantity(kind: string, lines: ChatLine[], quoteQty: number, multipl
+     if (isMenu(line.text)) continue;
+     const mentioned = productKinds(line.text);
+     if ((mentioned.length && !mentioned.includes(kind)) || (!mentioned.length && multiple)) continue;
+-    const match = line.text.match(/\b(\d{1,2})\s*(?:pcs?|pc|keping|set|unit|design)\b/i);
++    if (line.direction==="outbound" && role(line.text)!=="product") continue;
++    const match = line.text.match(/\b(\d{1,4})\s*(?:pcs?|pc|keping|set|unit|design)\b/i);
+     if (match) return { qty: Math.max(1, Number(match[1])), message_id: line.id };
+   }
+   return { qty: 0, message_id: "" };
+@@ -498,7 +499,10 @@ export function quickOrderPrice(kind: string, process: string, size: string, sty
+ export function applyLearningRules(draft: JsonMap, messages: JsonMap[], rules: LearningRule[], options: LearningOptions) {
+   const active = normalizedRules(rules);
+   const result = copy(draft || {});
+-  const lines = linesFrom(messages);
++  const current=["chat_trigger","pickup_trigger"].includes(options.flow) ? recentSegment(messages) : messages;
++  const lines = linesFrom(current);
++  // Only the seller quote parser may authorize a new deal.
++  if(Array.isArray(result.items))for(const item of result.items)delete item.seller_deal_price;
+   const strategies = new Map(active.map((rule) => [rule.strategy_key, rule]));
+   const applied = new Map<string, Change[]>();
+ 
+@@ -690,5 +694,11 @@ export function applyLearningRules(draft: JsonMap, messages: JsonMap[], rules: L
+       changes,
+     },
+   };
++  reconcileQuote(result,current,options.flow);
++  const finished=result.evidence.seller_quote?.finished;
++  if(finished){
++    const item=result.items[0];
++    item.price=item.catalog_price=quickOrderPrice("edible",item.process,item.size,item.style,item.review);
++  }
+   return result;
+ }
+diff --git a/inbox/order-draft-trigger/index.ts b/inbox/order-draft-trigger/index.ts
+index 3a8f859..6479a07 100644
+--- a/inbox/order-draft-trigger/index.ts
++++ b/inbox/order-draft-trigger/index.ts
+@@ -1,3 +1,4 @@
++import { QUOTE_PROMPT, productPrice, recentSegment } from './seller-quote.mjs';
+ import { installOpenAiTelemetry, openAiPauseResponse } from '../_shared/openai-telemetry.mjs';
+ // @ts-nocheck
+ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
+@@ -23,7 +24,7 @@ async function resolve(body:any){
+   return{...conversation,phone:phone(identity.normalized_phone)||inputPhone||null,bsuid:bsuid||null,username:t(identity.username||body.username)||null,customer_master_id:conversation.customers?.order_system_master_customer_id||null,name:conversation.customers?.display_name||'WhatsApp Customer'}
+ }
+ async function bridge(body:any){const url=await setting('qrpay_ai_order_bridge_url'),token=await setting('qrpay_ai_worker_token');if(!url||!token)throw Error('Order bridge config missing');const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json','x-qrpay-ai-token':token},body:JSON.stringify(body)}),j=await r.json().catch(()=>({}));if(!r.ok||j.ok===false)throw Error(j.error||j.reason||`Bridge ${r.status}`);return j}
+-async function history(id:string,opened:string,cutoff:string){const q=await db.from('messages').select('id,direction,text_content,caption,message_type,media_url,provider_message_id,created_at,sent_at').eq('conversation_id',id).gt('created_at',opened).lte('created_at',cutoff).order('created_at').limit(220);if(q.error)throw q.error;return q.data||[]}
++async function history(id:string,opened:string,cutoff:string){const q=await db.from('messages').select('id,direction,text_content,caption,message_type,media_url,provider_message_id,created_at,sent_at').eq('conversation_id',id).gt('created_at',opened).lte('created_at',cutoff).order('created_at',{ascending:false}).limit(220);if(q.error)throw q.error;return (q.data||[]).reverse()}
+ async function activeSellerSnippets(){const q=await db.from('quick_snippets').select('id,shortcut,title,message').eq('active',true);if(q.error){console.error('seller snippet filter',q.error);return[]}return q.data||[]}
+ const msgText=(m:any)=>t(m.text_content||m.caption);
+ function refs(ms:any[]){return ms.filter(m=>m.media_url||['image','document'].includes(m.message_type)).slice(-12).map(m=>({message_id:m.id,provider_message_id:m.provider_message_id,type:m.message_type,media_url:m.media_url||null,caption:msgText(m)||null,created_at:m.created_at}))}
+@@ -38,7 +39,7 @@ function heuristic(ms:any[],conv:any){
+   const sellerQuotes=readable.filter(m=>m.direction==='outbound'&&m.text.length<=240&&!/price\s*list|harga\s*panduan/i.test(m.text))
+     .flatMap(m=>m.text.split(/\n+/))
+     .filter(line=>!/\b(spx|j\s*&?\s*t|jnt|ninja(?:van)?|courier|shipping|postage|delivery|pos)\b/i.test(line));
+-  let price=0;for(const line of sellerQuotes){const match=line.match(/\brm\s*(\d+(?:\.\d{1,2})?)/i);if(match&&!/total/i.test(line))price=Number(match[1])}
++  let price=0;for(const line of sellerQuotes){const quote=productPrice(line);if(quote)price=quote.price}
+   const customerText=readable.filter(m=>m.direction==='inbound').map(m=>m.text).join('\n');
+   const qty=Number([...customerText.matchAll(/\b(\d{1,2})\s*(?:pcs?|set|unit)\b/gi)].at(-1)?.[1]||1);
+   const dimension=[...customerText.matchAll(/\b(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\b/gi)].at(0);
+@@ -51,15 +52,15 @@ function heuristic(ms:any[],conv:any){
+   if(!addr.state&&/\bkl\b/i.test(addr.address_line1))addr.state='Kuala Lumpur';
+   return{customer:{name:conv.name,phone:conv.phone,address_line1:addr.address_line1,postcode:addr.postcode,city:addr.city,state:addr.state},items:[{k,product_type:k,title,qty:Math.max(1,qty),price,size,style:dimension&&dimension[1]===dimension[2]?'Square / Petak':k==='printed'?'Editing / Existing Design — Glossy':'',wording,custom_text:wording,review:'Need Review',review_required:true,customization:{source:'chat_trigger'}}],delivery,delivery_fee,date_need:null,admin_remark:addr.address_line1?'Draft extracted from current WhatsApp order session. Address found in current session.':'Draft extracted from current WhatsApp order session. Address not found; customer can fill later.',address_evidence:addr.source}
+ }
+-async function llm(base:any,ms:any[],opened:string,cutoff:string,rules:any[],prior:any=null){const key=await setting('openai_api_key')||Deno.env.get('OPENAI_API_KEY')||'';const model='gpt-6.1-terra';const transcript=ms.slice(-120).map(m=>`${m.direction==='inbound'?'CUSTOMER':'SELLER'} [${m.created_at}]: ${msgText(m)||`[${m.message_type}]`}`).join('\n');const learned=buildLearningPrompt(rules);const sys=`You reconstruct ONE current cake-decor order session from WhatsApp for iCetak/DecoCake Malaysia. Session starts ${opened} and freezes at ${cutoff}. Return JSON only: customer{name,phone,address_line1,postcode,city,state}, items[{k,product_type,title,qty,price,size,style,process (Urgent|Pre-order|empty string unless explicitly selected),wording,custom_text,review,review_required,customization}], delivery(pickup|spx|jnt|ninja|unknown), delivery_fee, date_need YYYY-MM-DD|null, admin_remark. Rules: never invent. Preserve distinct products. Extract process only from accepted customer choice; if absent leave process empty. Do not calculate date_need, return null if no customer date; backend calculates dates in Malaysia time. Acrylic gold/emas or silver with A7/A6/A5 normally means acrylic unless a different product is explicit. Acrylic A7 Mini/A6 Standard/A5 Large; edible A4 full, half A4/separuh A4=A5, A6 and inch sizes with Round / Bulat or Square / Petak. A4 without contrary product evidence is edible image. Paper size with no orientation defaults Full Landscape in backend; preserve explicit Portrait/Landscape/Custom. Do not mistake cake size for print size. Seller explicit latest quote is authoritative for unit price/qty/shipping. Never estimate or invent a price; return 0 when seller did not explicitly quote the item. Backend will calculate current Quick Order price. Use exact Quick Order style label. A line like 'edible 24x2pcs 48' means unit price 24 qty 2. Do not use price-list/template messages unless seller applies them to this deal. Latest correction wins. Extract explicit wording/name. Extract delivery address ONLY when explicitly present inside THIS current session. Never reuse an address from a previous/closed order. If address is absent leave address_line1/postcode/city/state empty. If information missing use empty string/0/unknown/null. Do not pull any previous order outside this supplied session. If the backend supplies VERIFIED PRIOR PRODUCT VARIANT for an explicit continuation, use it only for product type, size and color when the current session has no conflicting product evidence. Never copy previous quantity, wording, price, date or address. If the customer says a combined total, retain the current customer-stated total and flag possible overlap for admin.${learned?`\n\n${learned}`:''}`;const user=`Known customer: ${JSON.stringify(base.customer)}\n${prior?.variant?`VERIFIED PRIOR PRODUCT VARIANT (product context only): ${JSON.stringify(prior.variant)}\n`:''}\n${transcript}`;if(!key){try{const j=await bridge({action:'draft_openai_extract',origin_module:'inbox-order-draft-trigger',system_prompt:sys,order_transcript:user});if(j.extraction&&Array.isArray(j.extraction.items)&&j.extraction.items.length){console.info('draft_llm_bridge_ok',j.model);return j.extraction}console.warn('draft_llm_bridge_invalid_items')}catch(e){console.warn('draft_llm_bridge_failed',e instanceof Error?e.message:'error')}return null}const r=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{authorization:`Bearer ${key}`,'content-type':'application/json'},signal:AbortSignal.timeout(25000),body:JSON.stringify({model,reasoning_effort:'low',store:false,max_completion_tokens:6000,response_format:{type:'json_object'},messages:[{role:'system',content:sys},{role:'user',content:user}]})});if(!r.ok){console.warn('draft_llm_unavailable: http_status',r.status,'model',model);return null}const j=await r.json();try{const parsed=JSON.parse(j?.choices?.[0]?.message?.content||'');console.info('draft_llm_ok',model);return parsed}catch{console.warn('draft_llm_unavailable: invalid_json','model',model);return null}}
+-function normalize(base:any,ai:any,conv:any,ms:any[],opened:string,cutoff:string){const p={...base,...(ai||{}),customer:{...base.customer,...(ai?.customer||{})}};p.customer.phone=phone(p.customer.phone)||conv.phone;p.customer.name=t(p.customer.name)||conv.name;p.whatsapp_identity={phone:conv.phone||null,bsuid:conv.bsuid||null,username:conv.username||null,customer_master_id:conv.customer_master_id||null};p.customer.address_line1=t(p.customer.address_line1);p.customer.postcode=t(p.customer.postcode);p.customer.city=t(p.customer.city);p.customer.state=t(p.customer.state);p.items=(Array.isArray(p.items)&&p.items.length?p.items:base.items).map((x:any,i:number)=>{let k=t(x.k||x.product_type).toLowerCase();if(k==='topper')k='printed';if(!['printed','edible','acrylic','wafer','burnaway','mirror'].includes(k))k='printed';const w=t(x.wording||x.custom_text);return{...x,k,product_type:k,title:t(x.title)||({printed:'Cake Topper',edible:'Edible Image',acrylic:'Acrylic Cake Topper',wafer:'Wafer Paper'} as any)[k]||'Item',qty:Math.max(1,Number(x.qty||1)),price:Math.max(0,Number(x.price||0)),size:t(x.size),style:t(x.style),wording:w,custom_text:w,review:'Need Review',review_required:true,customization:{...(x.customization||{}),source:'chat_trigger',set_hint:i+1}}});p.delivery=t(p.delivery||'unknown').toLowerCase();p.delivery_fee=Math.max(0,Number(p.delivery_fee||0));p.evidence={conversation_id:conv.id,session_opened_at:opened,cutoff_at:cutoff,message_ids:ms.map(m=>m.id),messages:ms.slice(-80).map(m=>({id:m.id,direction:m.direction,type:m.message_type,at:m.created_at,text:msgText(m).slice(0,600)})),reference_media:refs(ms),address_from_current_session:Boolean(p.customer.address_line1),extractor:ai?'openai+heuristic':'heuristic',worker_version:'order-draft-trigger-v15-continuation'};return p}
++async function llm(base:any,ms:any[],opened:string,cutoff:string,rules:any[],prior:any=null){const key=await setting('openai_api_key')||Deno.env.get('OPENAI_API_KEY')||'';const model='gpt-6.1-terra';const transcript=ms.slice(-120).map(m=>`${m.direction==='inbound'?'CUSTOMER':'SELLER'} [${m.created_at}]: ${msgText(m)||`[${m.message_type}]`}`).join('\n');const learned=buildLearningPrompt(rules);const sys=`You reconstruct ONE current cake-decor order session from WhatsApp for iCetak/DecoCake Malaysia. Session starts ${opened} and freezes at ${cutoff}. Return JSON only: customer{name,phone,address_line1,postcode,city,state}, items[{k,product_type,title,qty,price,size,style,process (Urgent|Pre-order|empty string unless explicitly selected),wording,custom_text,review,review_required,customization}], delivery(pickup|spx|jnt|ninja|unknown), delivery_fee, date_need YYYY-MM-DD|null, admin_remark. Rules: never invent. Preserve distinct products. Extract process only from accepted customer choice; if absent leave process empty. Do not calculate date_need, return null if no customer date; backend calculates dates in Malaysia time. Acrylic gold/emas or silver with A7/A6/A5 normally means acrylic unless a different product is explicit. Acrylic A7 Mini/A6 Standard/A5 Large; edible A4 full, half A4/separuh A4=A5, A6 and inch sizes with Round / Bulat or Square / Petak. A4 without contrary product evidence is edible image. Paper size with no orientation defaults Full Landscape in backend; preserve explicit Portrait/Landscape/Custom. Do not mistake cake size for print size. Use the latest seller statement only for the commercial field it explicitly describes. Never estimate or invent a price; return 0 when seller did not explicitly quote the item. Backend will calculate current Quick Order price. Use exact Quick Order style label. A line like 'edible 24x2pcs 48' means unit price 24 qty 2. Do not use price-list/template messages unless seller applies them to this deal. Latest correction wins. Extract explicit wording/name. Extract delivery address ONLY when explicitly present inside THIS current session. Never reuse an address from a previous/closed order. If address is absent leave address_line1/postcode/city/state empty. If information missing use empty string/0/unknown/null. Do not pull any previous order outside this supplied session. If the backend supplies VERIFIED PRIOR PRODUCT VARIANT for an explicit continuation, use it only for product type, size and color when the current session has no conflicting product evidence. Never copy previous quantity, wording, price, date or address. If the customer says a combined total, retain the current customer-stated total and flag possible overlap for admin.${learned?`\n\n${learned}`:''}\n\n${QUOTE_PROMPT}`;const user=`Known customer: ${JSON.stringify(base.customer)}\n${prior?.variant?`VERIFIED PRIOR PRODUCT VARIANT (product context only): ${JSON.stringify(prior.variant)}\n`:''}\n${transcript}`;if(!key){try{const j=await bridge({action:'draft_openai_extract',origin_module:'inbox-order-draft-trigger',system_prompt:sys,order_transcript:user});if(j.extraction&&Array.isArray(j.extraction.items)&&j.extraction.items.length){console.info('draft_llm_bridge_ok',j.model);return j.extraction}console.warn('draft_llm_bridge_invalid_items')}catch(e){console.warn('draft_llm_bridge_failed',e instanceof Error?e.message:'error')}return null}const r=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{authorization:`Bearer ${key}`,'content-type':'application/json'},signal:AbortSignal.timeout(25000),body:JSON.stringify({model,reasoning_effort:'low',store:false,max_completion_tokens:6000,response_format:{type:'json_object'},messages:[{role:'system',content:sys},{role:'user',content:user}]})});if(!r.ok){console.warn('draft_llm_unavailable: http_status',r.status,'model',model);return null}const j=await r.json();try{const parsed=JSON.parse(j?.choices?.[0]?.message?.content||'');console.info('draft_llm_ok',model);return parsed}catch{console.warn('draft_llm_unavailable: invalid_json','model',model);return null}}
++function normalize(base:any,ai:any,conv:any,ms:any[],opened:string,cutoff:string){const p={...base,...(ai||{}),customer:{...base.customer,...(ai?.customer||{})}};p.customer.phone=phone(p.customer.phone)||conv.phone;p.customer.name=t(p.customer.name)||conv.name;p.whatsapp_identity={phone:conv.phone||null,bsuid:conv.bsuid||null,username:conv.username||null,customer_master_id:conv.customer_master_id||null};p.customer.address_line1=t(p.customer.address_line1);p.customer.postcode=t(p.customer.postcode);p.customer.city=t(p.customer.city);p.customer.state=t(p.customer.state);p.items=(Array.isArray(p.items)&&p.items.length?p.items:base.items).map((x:any,i:number)=>{let k=t(x.k||x.product_type).toLowerCase();if(k==='topper')k='printed';if(!['printed','edible','acrylic','wafer','burnaway','mirror'].includes(k))k='printed';const w=t(x.wording||x.custom_text);return{...x,k,product_type:k,title:t(x.title)||({printed:'Cake Topper',edible:'Edible Image',acrylic:'Acrylic Cake Topper',wafer:'Wafer Paper'} as any)[k]||'Item',qty:Math.max(1,Number(x.qty||1)),price:Math.max(0,Number(x.price||0)),size:t(x.size),style:t(x.style),wording:w,custom_text:w,review:'Need Review',review_required:true,customization:{...(x.customization||{}),source:'chat_trigger',set_hint:i+1}}});p.delivery=t(p.delivery||'unknown').toLowerCase();p.delivery_fee=Math.max(0,Number(p.delivery_fee||0));p.evidence={conversation_id:conv.id,session_opened_at:opened,cutoff_at:cutoff,message_ids:ms.map(m=>m.id),messages:ms.slice(-80).map(m=>({id:m.id,direction:m.direction,type:m.message_type,at:m.created_at,text:msgText(m).slice(0,600)})),reference_media:refs(ms),address_from_current_session:Boolean(p.customer.address_line1),extractor:ai?'openai+heuristic':'heuristic',worker_version:'order-draft-trigger-quote-v1',prompt_version:'seller-quote-v1',extraction_model:ai?'gpt-6.1-terra':null};return p}
+ installOpenAiTelemetry('inbox-order-draft-trigger', { record: data => bridge({action:'openai_record',data}), access: async () => (await bridge({action:'openai_access'})).access });
+ Deno.serve(async req=>{if(req.method==='OPTIONS')return new Response('ok',{headers:H});if(req.method!=='POST')return out({ok:false,error:'POST required'},405);if(!await auth(req))return out({ok:false,error:'Unauthorized'},401);try{const paused=await openAiPauseResponse('inbox-order-draft-trigger',{status:503});if(paused)return paused;
+   const b=await req.json().catch(()=>({}));if(b.action==='provider_health'){const key=await setting('openai_api_key')||Deno.env.get('OPENAI_API_KEY')||'';const model='gpt-6.1-terra';if(!key){try{return out({...await bridge({action:'draft_openai_health',origin_module:'inbox-order-draft-trigger'}),via:'order-system-bridge'})}catch(e){return out({ok:false,provider:'openai',model,via:'order-system-bridge',reason:e instanceof Error?e.message:'bridge_failed'})}}try{const r=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{authorization:`Bearer ${key}`,'content-type':'application/json'},body:JSON.stringify({model,reasoning_effort:'none',store:false,messages:[{role:'user',content:'Return only OK'}],max_completion_tokens:128})});return out({ok:r.ok,provider:'openai',model,http_status:r.status,reason:r.ok?'connected':(await r.json().catch(()=>({})))?.error?.code||'api_error'})}catch{return out({ok:false,provider:'openai',model,reason:'request_exception'})}}if(b.action==='synthetic_draft_test'){
+   const rules=(await bridge({action:'learning_context'})).rules||[];
+   const testCases=[{name:'urgent_gold_a6',input:'Gold A6 urgent',cutoff:'2026-12-03T03:30:00Z'},{name:'urgent_after_noon',input:'Gold A7 urgent',cutoff:'2026-12-03T04:30:00Z'},{name:'preorder_friday',input:'Gold A5 pre order',cutoff:'2026-12-01T01:30:00Z'},{name:'edible_half_a4',input:'separuh A4',cutoff:'2026-12-03T01:30:00Z'},{name:'edible_round',input:'5 inch bulat',cutoff:'2026-12-03T01:30:00Z'},{name:'edible_square',input:'7 inch petak',cutoff:'2026-12-03T01:30:00Z'}];
+   const results=[];for(const tc of testCases.filter(x=>!b.case_name||x.name===b.case_name)){const ms=[{id:'synthetic',direction:'inbound',text_content:tc.input,created_at:tc.cutoff}],conv={id:'synthetic',name:'Synthetic Test',phone:''},base=heuristic(ms,conv);const ai=b.test_openai===true?await llm(base,ms,tc.cutoff,tc.cutoff,rules).catch(()=>null):null;const draft=applyLearningRules(normalize(base,ai,conv,ms,tc.cutoff,tc.cutoff),ms,rules,{flow:'chat_trigger',referenceTime:tc.cutoff,promptInjected:Boolean(ai)});results.push({name:tc.name,extractor:draft.evidence?.extractor,items:draft.items.map(x=>({kind:x.k,size:x.size,style:x.style,process:x.process,price:x.price})),date_need:draft.date_need,reason:draft.evidence?.date_need_reason});}return out({ok:true,results});
+-}const conv=await resolve(b),cutoff=t(b.cutoff_at)||new Date().toISOString(),providerMessageId=t(b.provider_message_id||b.message_id),ctx=await bridge({action:'order_session_context',conversation_id:conv.id,phone:conv.phone,bsuid:conv.bsuid}),opened=t(ctx.opened_at)||new Date(Date.now()-45*86400000).toISOString(),[sessionMessages,snippets]=await Promise.all([history(conv.id,opened,cutoff),activeSellerSnippets()]),filtered=filterOrderEvidenceMessages(sessionMessages,snippets),ms=filtered.messages;
++}const conv=await resolve(b),cutoff=t(b.cutoff_at)||new Date().toISOString(),providerMessageId=t(b.provider_message_id||b.message_id),ctx=await bridge({action:'order_session_context',conversation_id:conv.id,phone:conv.phone,bsuid:conv.bsuid}),opened=t(ctx.opened_at)||new Date(Date.now()-45*86400000).toISOString(),[sessionMessages,snippets]=await Promise.all([history(conv.id,opened,cutoff),activeSellerSnippets()]),filtered=filterOrderEvidenceMessages(sessionMessages,snippets),ms=recentSegment(filtered.messages);
+   if(!ms.length)throw Error('No order messages in current order session');
+   const localTrigger=t(b.trigger_message_id),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,triggerMessageId=uuid.test(localTrigger)?localTrigger:(ms.find((m:any)=>m.provider_message_id===providerMessageId)?.id||null);
+   const source=t(b.source_type)||'chat_trigger',paymentMode=t(b.payment_mode)||'prepaid',base=heuristic(ms,conv);
+@@ -69,7 +70,7 @@ Deno.serve(async req=>{if(req.method==='OPTIONS')return new Response('ok',{heade
+   const explicitVariant=/\bA[567]\b|\b(?:gold|emas|silver|perak|black|hitam|bronze|rose\s*gold|dark\s*blue)\b/i.test(currentText);
+   const prior=continuation&&!otherProduct&&!explicitVariant?await bridge({action:'prior_product_context',conversation_id:conv.id,opened_at:opened,cutoff_at:cutoff}).catch(()=>null):null;
+   if(prior?.variant&&base.items.length===1&&base.items[0].k==='printed')Object.assign(base.items[0],prior.variant,{product_type:prior.variant.k,price:0});if(source==='pickup_trigger'&&base.delivery==='unknown')base.delivery='pickup';const context=await bridge({action:'learning_context'}).catch(()=>({rules:[]})),rules=Array.isArray(context.rules)?context.rules:[],ai=await llm(base,ms,opened,cutoff,rules,prior).catch(()=>{console.warn('draft_llm_unavailable: request_exception');return null}),payload=applyLearningRules((()=>{const p=normalize(base,ai,conv,ms,opened,cutoff);if(prior?.variant&&p.items.length===1&&["printed","acrylic"].includes(p.items[0].k)){const item=p.items[0];Object.assign(item,prior.variant,{product_type:prior.variant.k,price:0});item.customization={...item.customization,product_context_source:"verified_recent_order_continuation"};}return p})(),ms,rules,{flow:source,referenceTime:cutoff,promptInjected:Boolean(ai),customerIdentity:{name:conv.name,phone:conv.phone,bsuid:conv.bsuid}}),requestKey=t(b.request_key)||t(b.request_id)||`${source}:${conv.id}:${providerMessageId||triggerMessageId||cutoff}`;
+-  payload.evidence={...payload.evidence,order_session_id:ctx.session_id||null,session_boundary_at:ctx.boundary_at||opened,session_boundary_enforced:true,prior_product_context:prior?.variant?{...prior.variant,previous_draft_id:prior.previous_draft_id,previous_order_id:prior.previous_order_id,quantity_overlap_requires_admin_review:true}:null,seller_template_filter:{total_messages:sessionMessages.length,included_messages:ms.length,excluded_count:filtered.excluded.length,excluded:filtered.excluded},whatsapp_identity:payload.whatsapp_identity,provider_message_id:providerMessageId||null,event_timestamp:b.event_timestamp||b.timestamp||null};
++  payload.evidence={...payload.evidence,order_session_id:ctx.session_id||null,session_boundary_at:ctx.boundary_at||opened,session_boundary_enforced:true,prior_product_context:prior?.variant?{...prior.variant,previous_draft_id:prior.previous_draft_id,previous_order_id:prior.previous_order_id,quantity_overlap_requires_admin_review:true}:null,seller_template_filter:{total_messages:sessionMessages.length,included_messages:ms.length,older_segment_count:filtered.messages.length-ms.length,excluded_count:filtered.excluded.length,excluded:filtered.excluded},whatsapp_identity:payload.whatsapp_identity,provider_message_id:providerMessageId||null,event_timestamp:b.event_timestamp||b.timestamp||null};
+   if(prior?.variant){payload.admin_remark=[payload.admin_remark,'Additional-order context: prior acrylic variant reused only; verify whether stated quantity is combined total or additional units.'].filter(Boolean).join(' ')}
+   if(b.dry_run)return out({ok:true,dry_run:true,request_key:requestKey,order_session_id:ctx.session_id||null,session_opened_at:opened,cutoff_at:cutoff,conversation_id:conv.id,phone:conv.phone,bsuid:conv.bsuid,username:conv.username,excluded_seller_messages:filtered.excluded.length,extraction:payload});
+   const created=await bridge({action:'create_generic_draft',source_type:source,payment_mode:paymentMode,request_key:requestKey,conversation_id:conv.id,phone:conv.phone,bsuid:conv.bsuid,username:conv.username,customer_master_id:conv.customer_master_id,customer_name:conv.name,cutoff_at:cutoff,trigger_message_id:triggerMessageId,provider_message_id:providerMessageId||null,payload,actor:'order-draft-trigger'});
+diff --git a/orders/qrpay-draft-review/review-message.mjs b/orders/qrpay-draft-review/review-message.mjs
+index c87fb22..55009f7 100644
+--- a/orders/qrpay-draft-review/review-message.mjs
++++ b/orders/qrpay-draft-review/review-message.mjs
+@@ -26,8 +26,13 @@ export async function prepaidReviewMessage(d,link,smart,rpc){
+    const price=prices?range(prices[k][0]*qty(i),prices[k][1]*qty(i)):'Harga dalam checkout';
+    return ['*'+(k+1)+'. '+title+' ×'+qty(i)+'*',detail,wording&&wording!==detail?wording:'',price].filter(Boolean).join('\n');
+  }).join('\n\n');
++ const adjustment=w.price_adjustments||{};
++ const addon=Number(adjustment.custom_addon);
++ const detail=Number.isFinite(addon)&&addon>0
++   ? [(text(adjustment.custom_addon_reason).startsWith('Caj potong')?'Caj potong':'Caj tambahan')+' '+amount(cents(addon),true)]
++   : [];
+  const shipping='🚚 Postage '+courierLabel(w.delivery)+': '+(w.free_shipping===true?'PERCUMA':amount(fee,true));
+  const total=totals?'💰 *'+(smart?'Anggaran total':'Total')+' ('+courierLabel(w.delivery)+'): '+range(totals[0],totals[1],true)+'*':'💰 *Total: Semak harga dalam checkout*';
+  const footer=unknown?'Harga akhir dipaparkan dalam checkout.':smart?'Harga akhir mengikut pilihan proses dan courier.':'Harga akhir mengikut pilihan courier.';
+- return ['🧾 *DecoCake.my — Semak Order*','Hi '+(text(d.customer_name)||'Customer')+' 👋','',lines,'',shipping,total,'','👇 *Semak alamat & buat bayaran QR di sini:*',link,'',footer].join('\n');
++ return ['🧾 *DecoCake.my — Semak Order*','Hi '+(text(d.customer_name)||'Customer')+' 👋','',lines,'',...detail,shipping,total,'','👇 *Semak alamat & buat bayaran QR di sini:*',link,'',footer].join('\n');
+ }
