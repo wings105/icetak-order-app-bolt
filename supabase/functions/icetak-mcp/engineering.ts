@@ -57,7 +57,7 @@ export async function handleEngineering(req:Request,db:DB):Promise<Response>{
  if(!def||!a||typeof a!=='object'||Array.isArray(a))return err('UNKNOWN_TOOL_OR_INVALID_ARGUMENTS');
  const props=def.inputSchema.properties as Obj;
  if(Object.keys(a).some(k=>!Object.hasOwn(props,k))||def.inputSchema.required.some(k=>!Object.hasOwn(a,k)))return err('INVALID_ARGUMENTS');
- for(const [k,v] of Object.entries(a)){const s=props[k];if(s.type==='string'&&(typeof v!=='string'||!/^[-0-9a-f]{36}$/i.test(v)))return err('INVALID_UUID');if(s.type==='integer'&&(!Number.isSafeInteger(v)||Number(v)<s.minimum||Number(v)>s.maximum))return err('INVALID_INTEGER');if(s.type==='object'&&(!v||typeof v!=='object'||Array.isArray(v)))return err('INVALID_OBJECT');}
+ for(const [k,v] of Object.entries(a)){const s=props[k];if(s.type==='string'&&(typeof v!=='string'||!/^[-0-9a-f]{36}$/i.test(v)))return err('INVALID_UUID');if(s.type==='integer'&&(typeof v!=='number'||!Number.isSafeInteger(v)||Number(v)<s.minimum||Number(v)>s.maximum))return err('INVALID_INTEGER');if(s.type==='object'&&(!v||typeof v!=='object'||Array.isArray(v)))return err('INVALID_OBJECT');}
  try{return reply({content:[{type:'text',text:JSON.stringify(await call(def.name.slice(12),a))}]});}
  catch(e){const code=(e as any)?.provider_code;return err(code==='42501'?'ENGINEERING_FORBIDDEN':code==='40001'?'STALE_VERSION_READ_CONTEXT':code==='55000'?'INVALID_STATE_READ_CONTEXT':code==='22023'?'INVALID_ENGINEERING_ARGUMENTS':'ENGINEERING_CALL_FAILED_READ_CONTEXT');}
 }
