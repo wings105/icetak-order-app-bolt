@@ -87,7 +87,7 @@ Deno.serve(async req=>{
     return out({ok:false,error:'INVALID_ORDER_PROOF_INPUT'},400);
    const wa=await loadExactWhatsAppBsuid(call,{order_no:order,buyer_user_id:buyer,placed_at:placed});
    if(wa.matched)return out({ok:true,...wa});
-   if(['MULTIPLE_EXACT_WHATSAPP_ORDER_LINKS','MULTIPLE_LINKED_ORDERS','EXACT_WHATSAPP_CONTEXT_TRUNCATED'].includes(wa.reason))
+   if(['MULTIPLE_EXACT_WHATSAPP_ORDER_LINKS','MULTIPLE_LINKED_ORDERS','EXACT_WHATSAPP_CONTEXT_TRUNCATED','WHATSAPP_BSUID_CONVERSATION_MISMATCH','WHATSAPP_BSUID_IDENTITY_UNVERIFIED'].includes(wa.reason))
     return out({ok:true,...wa});
    const linked=await call('/rest/v1/conversation_order_links?order_no=eq.'+encodeURIComponent(order)+
      '&unlinked_at=is.null&select=conversation_id,match_method,match_confidence&limit=3');
