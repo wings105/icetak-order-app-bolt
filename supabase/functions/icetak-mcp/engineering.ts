@@ -34,7 +34,7 @@ export async function handleEngineering(req:Request,db:DB,oauthHash?:string):Pro
  const token=req.headers.get('authorization')?.match(/^Bearer (eng_[0-9a-f]{64})$/)?.[1];
  if(!token&&!oauthHash)return response({error:'unauthorized'},401);
  const origin=req.headers.get('origin');
- if(origin&&!['https://icetak-mcp.msg-ebye.workers.dev','https://chatgpt.com','https://chat.openai.com'].includes(origin))return response({error:'invalid_origin'},403);
+ if(origin&&!(oauthHash&&origin==='https://claude.ai')&&!['https://icetak-mcp.msg-ebye.workers.dev','https://chatgpt.com','https://chat.openai.com'].includes(origin))return response({error:'invalid_origin'},403);
  const hash=oauthHash??await sha(token!);
  const call=(action:string,args:Obj)=>db('rpc/icetak_engineering_agent_call',{p_hash:hash,p_action:action,p_args:args});
  // Authenticate before returning discovery or handling any method. No raw token or hash in replies.
@@ -55,6 +55,7 @@ export async function handleEngineering(req:Request,db:DB,oauthHash?:string):Pro
  const reply=(result:unknown)=>response({jsonrpc:'2.0',id:rpc.id,result});
  const err=(message:string)=>reply({isError:true,content:[{type:'text',text:message}]});
  if(rpc.method==='initialize')return reply({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(rpc.params?.protocolVersion)?rpc.params.protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'icetak-engineering',version:developer?'0.2.0':'0.1.0'},instructions:developer?'Start with dev_bootstrap. Read current SOP before dev_checkin. Renew leases, checkpoint, verify, then dev_checkout. Owner must assign stopped tasks and authorize releases.':'Engineering-only credential. SOP FIRST; read AGENTS.md and private SOP, context, start, claim, checkpoint and finish. Deploy check is advisory. No order or deployment permissions.'});
+ if(developer&&rpc.method==='server/discover')return reply({resultType:'complete',supportedVersions:['2026-07-28'],capabilities:{tools:{}},serverInfo:{name:'icetak-engineering',version:'0.2.0'}});
  if(rpc.method==='ping')return reply({});
  if(rpc.method==='tools/list')return reply({tools:developer?[...developerTools,...legacy]:legacy});
  if(rpc.method!=='tools/call')return response({jsonrpc:'2.0',id:rpc.id,error:{code:-32601,message:'Method not found'}});

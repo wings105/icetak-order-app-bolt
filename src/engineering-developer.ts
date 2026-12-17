@@ -50,7 +50,7 @@ export function showActivity(host: HTMLElement, rows: RecordValue[]) {
     card.append(summary);
     const time = new Date(value(r.created_at)).toLocaleString('ms-MY', {timeZone:'Asia/Kuala_Lumpur'});
     const fields: [string,unknown][] = [
-      ['Masa MYT', time], ['Status task sekarang', r.status], ['Task', r.task_id], ['Permintaan', r.request_id],
+      ['Masa MYT', time], ['Status task sekarang', r.status], ['Task', r.task_id], ['ID agent',r.agent_id], ['Diambil operator',r.claimed_at], ['Permintaan', r.request_id],
       ['Tindakan', r.operation], ['Skop', r.resource], ['Branch',r.branch], ['SHA-256',r.digest],
       ['Commit', r.commit_sha], ['PR',r.pr], ['Semakan CI',r.ci], ['Ringkasan', r.summary],
       ['Bukti',r.evidence], ['Pemulihan',r.rollback], ['Penerima dicadang',r.recipient],

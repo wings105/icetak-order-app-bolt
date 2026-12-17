@@ -153,7 +153,13 @@ export const developerTools = [
         type: "array",
         minItems: 1,
         maxItems: 20,
-        items: schema({ name: text(100), passed: { type: "boolean" }, evidence: text() }, [
+        items: schema({
+          name: text(100),
+          passed: { type: "boolean" },
+          evidence: text(),
+          measured_ms: { type: "integer", minimum: 0, maximum: 86400000 },
+          budget_ms: { type: "integer", minimum: 1, maximum: 86400000 },
+        }, [
           "name",
           "passed",
           "evidence",

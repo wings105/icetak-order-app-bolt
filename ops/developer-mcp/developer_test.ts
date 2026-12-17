@@ -92,7 +92,8 @@ function provider(options: Dict = {}) {
       return new Response(
         (master
           ? "iCetak Master SOP\nv1.1\nSOP FIRST POLICY KB-GOV-001\nReview before acting\nNo keys\nRecord time\n"
-          : "Sistem, Scheduler & Audit Automasi\nv1.2\n") + "KB-ENG-001 | policy\nprivate customer line",
+          : "Sistem, Scheduler & Audit Automasi\nv1.2\n") +
+          "KB-ENG-001 | policy\nprivate customer line" + (options.revision ?? ""),
       );
     }
     if (u.hostname === "api.supabase.com") {
@@ -123,7 +124,12 @@ function provider(options: Dict = {}) {
     if (p.endsWith("/files")) return Response.json([{ filename: options.file ?? file }]);
     if (p.endsWith("/reviews")) {
       return Response.json(
-        options.noReview ? [] : [{ state: "APPROVED", author_association: "OWNER", commit_id: head }],
+        options.noReview ? [] : [{
+          state: "APPROVED",
+          user: { id: options.selfReview ? 5 : 6 },
+          author_association: "OWNER",
+          commit_id: head,
+        }],
       );
     }
     if (p.endsWith("/status")) return Response.json({ total_count: 0, statuses: [] });
@@ -131,7 +137,10 @@ function provider(options: Dict = {}) {
     if (p.endsWith("/check-runs")) {
       return Response.json({
         total_count: 2,
-        check_runs: ["preflight", "agent-sql"].map((name, i) => ({
+        check_runs: ["preflight", options.docsOnly ? "documentation-reminder" : "agent-sql"].map((
+          name,
+          i,
+        ) => ({
           id: i,
           name,
           status: "completed",
@@ -145,6 +154,7 @@ function provider(options: Dict = {}) {
       const repo = { full_name: "wings105/icetak-order-app-bolt" };
       return Response.json({
         head: { sha: head, ref: branch, repo },
+        user: { id: 5 },
         base: { sha: base, ref: "production", repo },
         state: "open",
         draft: false,
@@ -400,7 +410,7 @@ Deno.test("lessons, private roadmap notes, provider requests, regression gate, i
     const plan = await rpc(
       token,
       "dev_prepare_change",
-      current(r, { operation: "commit", resource: key, digest: "f".repeat(64) }),
+      current(r, { operation: "rollback", resource: key, digest: "f".repeat(64) }),
     );
     assert(!plan.executed && !plan.authorized, "provider privilege");
     await rpc(
@@ -417,10 +427,34 @@ Deno.test("lessons, private roadmap notes, provider requests, regression gate, i
       true,
     );
     await rpc(token, "dev_release", current(r, { pr: 77 }), true);
-    const v = await rpc(token, "dev_verify", current(r, tests));
+    await rpc(
+      token,
+      "dev_verify",
+      current(r, { ...tests, checks: [{ ...tests.checks[0], measured_ms: 205, budget_ms: 200 }] }),
+      true,
+    );
+    await rpc(
+      token,
+      "dev_verify",
+      current(r, { ...tests, payload: { ...tests.payload, files: ["not-claimed"] } }),
+      true,
+    );
+    const v = await rpc(
+      token,
+      "dev_verify",
+      current(r, { ...tests, checks: [{ ...tests.checks[0], measured_ms: 150, budget_ms: 200 }] }),
+    );
     const ready = { ...v, tokens: r.tokens };
     for (
-      const bad of [{ ci: "failure" }, { noReview: true }, { file: "unclaimed" }, { base: "c".repeat(40) }]
+      const bad of [
+        { revision: "edited without version bump" },
+        { docsOnly: true },
+        { selfReview: true },
+        { ci: "failure" },
+        { noReview: true },
+        { file: "unclaimed" },
+        { base: "c".repeat(40) },
+      ]
     ) {
       globalThis.fetch = provider(bad);
       await rpc(token, "dev_release", current(ready, { pr: 77 }), true);
@@ -594,4 +628,283 @@ Deno.test("Revoking an agent disables discovery, sessions and in-flight retry au
   await admin("'revoke'," + quote(a.agent));
   await rejected(session("resolve", { hash: access_hash }), "inactive grant");
   assert((await handleEngineering(request(a.token, "tools/list", {}), db)).status === 401, "revoked access");
+});
+
+import { withDeveloperTask } from "./agent.ts";
+Deno.test("Cooperating client checks in, serializes checkpoints, verifies or blocks, and releases leases", () =>
+  controlled(async () => {
+    const a = await enroll();
+    const call = (name: string, args: Dict) => rpc(a.token, name, args);
+    const brief = { title: "Fixture", objective: "Prove closure", module: "UI", branch, resources: [key] };
+    const confirm = async () => receipt();
+    const finished = await withDeveloperTask(call, brief, confirm, async (job) => {
+      await Promise.all([job.checkpoint(summary), job.checkpoint(summary)]);
+      return { ...tests.payload, checks: tests.checks, review_pr: 77 };
+    });
+    assert(finished.status === "finished" && finished.version === 6, "lifecycle version");
+    await rejected(
+      withDeveloperTask(call, brief, confirm, async () => {
+        throw Error("intentional failure");
+      }),
+      "intentional failure",
+    );
+    const pending = await call("dev_get_pending_tasks", {});
+    assert(
+      pending.tasks.length === 1 && pending.tasks[0].status === "blocked",
+      "missing interrupted checkpoint",
+    );
+    assert(
+      await sql(
+        "select count(*) from icetak_engineering.resource_leases where resource_key=" + quote(key),
+      ) === "0",
+      "runner leaked lease",
+    );
+  }));
+
+import {
+  applyAuthorizedStep,
+  applyReviewedSource,
+  type Claim,
+  describe,
+  type GitHub,
+  type Providers,
+} from "./operator.ts";
+
+async function asOwner(q: string) {
+  return JSON.parse(
+    await sql(
+      "begin;set local role authenticated;set local request.jwt.claim.sub=" + quote(owner) +
+        ";select public." + q + ";commit;",
+    ),
+  );
+}
+const claim: Claim = async (args) =>
+  await asOwner(
+    "icetak_engineering_claim_provider(" +
+      [args.p_agent, args.p_request, args.p_digest, args.p_release, args.p_step].map((v) =>
+        v === null ? "null" : quote(v)
+      ) + ")",
+  );
+
+Deno.test("Owner source connector consumes each reviewed digest once on one isolated branch", () =>
+  controlled(async () => {
+    const a = await enroll(), s = start([key, "api:github"]);
+    s.payload.branch = "dev/" + s.task_id;
+    const r = await rpc(a.token, "dev_checkin", s);
+    let shaNow = base;
+    const calls: string[] = [];
+    const host: GitHub = {
+      head: async (ref) => ({ sha: ref === "production" ? base : shaNow, tree: "c".repeat(40) }),
+      github_create_branch: async (args) => {
+        calls.push("branch");
+        return { branch: String(args.branch_name) };
+      },
+      github_create_tree: async (args) => {
+        assert(Array.isArray(args.tree_elements) && args.tree_elements.length === 1, "unexpected files");
+        return { sha: "d".repeat(40) };
+      },
+      github_create_commit: async (args) => {
+        assert(args.parent_sha === base, "wrong parent");
+        return { sha: head };
+      },
+      github_update_ref: async (args) => {
+        assert(
+          !args.force && args.expected_sha === base && args.branch_name === s.payload.branch,
+          "unsafe ref",
+        );
+        calls.push("commit");
+        shaNow = head;
+        return { success: true };
+      },
+      github_create_pull_request: async (args) => {
+        assert(args.base === "production" && args.draft === true, "unsafe PR");
+        calls.push("pr");
+        return { draft: true, head_sha: head, number: 77 };
+      },
+    };
+    for (
+      const change of [{ operation: "branch" as const, base }, {
+        operation: "commit" as const,
+        path: file,
+        parent: base,
+        content: "synthetic",
+        message: "fixture",
+      }, { operation: "pull_request" as const, title: "Fixture", body: "Synthetic test", head }]
+    ) {
+      const d = await describe(s.task_id, change), args = current(r, d);
+      await rpc(a.token, "dev_prepare_change", args);
+      const intent = { agent: a.agent, request: args.request_id, task: s.task_id };
+      await rejected(
+        claim({
+          p_agent: a.agent,
+          p_request: args.request_id,
+          p_digest: "e".repeat(64),
+          p_release: null,
+          p_step: null,
+        }),
+        "invalid",
+      );
+      await applyReviewedSource(host, claim, intent, change);
+      await rejected(applyReviewedSource(host, claim, intent, change), "duplicate");
+    }
+    assert(calls.join(",") === "branch,commit,pr", "unexpected provider replay");
+    await rpc(
+      a.token,
+      "dev_checkout",
+      current(r, { tokens: {}, outcome: "blocked", payload: { ...summary, blocker: "await tests" } }),
+    );
+  }));
+
+Deno.test("Only the active Phase 4 owner step may consume an exact reviewed runtime change", () =>
+  controlled(async () => {
+    const a = await enroll(), s = start([key, "edge:icetak-mcp"]);
+    const r = await rpc(a.token, "dev_checkin", s);
+    const change = {
+      operation: "edge_deploy" as const,
+      name: "icetak-mcp",
+      verify_jwt: true,
+      files: [{ name: "index.ts", content: "synthetic" }],
+    };
+    const d = await describe(s.task_id, change), args = current(r, d);
+    await rpc(a.token, "dev_prepare_change", args);
+    const intent = { agent: a.agent, request: args.request_id, task: s.task_id }, release = id();
+    const events: string[] = [];
+    const host: Providers = {
+      baseline: async () => ({ production: head, matchesPlan: true }),
+      supabase_apply_migration: async () => {
+        throw Error("unexpected migration");
+      },
+      supabase_deploy_edge_function: async (data) => {
+        assert(data.verify_jwt && data.name === "icetak-mcp", "wrong bundle");
+        events.push("edge");
+      },
+      deployReviewedWorker: async () => {
+        throw Error("unexpected worker");
+      },
+      reconcile: async (_r, event) => {
+        events.push(event);
+      },
+    };
+    await rejected(applyAuthorizedStep(host, claim, intent, release, "edge", change), "owner release step");
+    const v = await rpc(a.token, "dev_verify", current(r, tests));
+    const reviewed = await rpc(a.token, "dev_release", current({ ...v, tokens: r.tokens }, { pr: 77 }));
+    await rpc(
+      a.token,
+      "dev_checkout",
+      current({ ...reviewed, tokens: r.tokens }, { outcome: "finished", payload: summary }),
+    );
+    const t = id(), session = id();
+    const mutate = (action: string, version: number, payload: Dict) =>
+      asOwner(
+        "icetak_engineering_mutate(" +
+          [quote(action), quote(t), quote(id()), quote(session), version, obj(payload)] + ")",
+      );
+    await mutate("start", 0, { ...start().payload, resources: ["release:production"], agent: "Owner QA" });
+    await mutate("testing", 1, summary);
+    await mutate("ready_for_review", 2, summary);
+    await mutate("releasing", 3, summary);
+    const lock = await asOwner(
+      "icetak_engineering_lease('claim'," +
+        [quote(t), quote(session), quote(id()), obj({ "release:production": null }), 300] + ")",
+    );
+    const fences = { "release:production": lock.leases["release:production"].fence };
+    const ledger = (action: string, version: number, data: Dict) =>
+      asOwner(
+        "icetak_engineering_release(" +
+          [
+            quote(action),
+            quote(release),
+            quote(t),
+            quote(session),
+            quote(id()),
+            version,
+            obj(fences),
+            obj(data),
+          ] + ")",
+      );
+    const merge = { id: "merge", kind: "merge", target: "production", digest: "c".repeat(64) },
+      edge = { id: "edge", kind: "edge", target: d.resource, digest: d.digest };
+    const runtime = { fixture: 1 },
+      before = { observed_production_sha: base, observed_runtime: runtime, evidence: "Fixture" },
+      after = { ...before, observed_production_sha: head };
+    await ledger("reserve", 0, {
+      base_sha: base,
+      target_sha: head,
+      reviewed_head: head,
+      observed_production_sha: base,
+      pr: "77",
+      checks: ["fixture"],
+      steps: [merge, edge],
+      previous_runtime: runtime,
+      rollback_plan: "revert fixture",
+      scope: [key],
+    });
+    await ledger("begin", 1, before);
+    await ledger("authorize_step", 2, { ...merge, ...before });
+    await ledger("step", 3, { ...merge, ...after });
+    await rejected(applyAuthorizedStep(host, claim, intent, release, "edge", change), "owner release step");
+    await ledger("authorize_step", 4, { ...edge, ...after });
+    await rejected(
+      applyAuthorizedStep(host, claim, intent, release, "edge", { ...change, verify_jwt: false }),
+      "invalid",
+    );
+    await applyAuthorizedStep(host, claim, intent, release, "edge", change);
+    await rejected(applyAuthorizedStep(host, claim, intent, release, "edge", change), "duplicate");
+    assert(events.join(",") === "edge,step", "duplicate provider dispatch");
+    await ledger("step", 5, { ...edge, ...after });
+    const end = await ledger("verify", 6, { ...after, smoke_evidence: "fixture exact target" });
+    assert(end.state === "verified", "fixture ledger");
+  }));
+
+Deno.test("Operator checks migration absence and quarantines uncertain Worker results", async () => {
+  const intent = { agent: id(), request: id(), task: id() }, release = id();
+  const events: string[] = [];
+  let absent = false;
+  const host: Providers = {
+    baseline: async () => ({ production: head, matchesPlan: true, migrationAbsent: absent }),
+    supabase_apply_migration: async (data) => {
+      assert(data.name === "reviewed_20261217131119", "wrong migration");
+      events.push("migration");
+    },
+    supabase_deploy_edge_function: async () => {
+      throw Error("unexpected edge");
+    },
+    deployReviewedWorker: async (name) => {
+      assert(name === "icetak-mcp", "wrong worker");
+      events.push("worker");
+      throw Error("ambiguous");
+    },
+    reconcile: async (_ticket, event) => {
+      events.push(event);
+    },
+  };
+  const migration = { operation: "migration" as const, version: "20261217131119", sql: "synthetic only" };
+  const worker = { operation: "worker_deploy" as const, name: "icetak-mcp", bundle: "synthetic only" };
+  const mock = async (change: typeof migration | typeof worker): Promise<Claim> => {
+    const d = await describe(intent.task, change);
+    return async (args) => ({
+      ...d,
+      task_id: intent.task,
+      release_id: args.p_release,
+      step_id: args.p_step,
+      claimed: true,
+      branch,
+      base_sha: base,
+      target_sha: head,
+    });
+  };
+  await rejected(
+    applyAuthorizedStep(host, await mock(migration), intent, release, "existing", migration),
+    "readback",
+  );
+  absent = true;
+  await applyAuthorizedStep(host, await mock(migration), intent, release, "fresh", migration);
+  await rejected(
+    applyAuthorizedStep(host, await mock(worker), intent, release, "worker", worker),
+    "readback",
+  );
+  assert(
+    events.join(",") === "uncertain,migration,step,worker,uncertain",
+    "unsafe retry or duplicate migration",
+  );
 });

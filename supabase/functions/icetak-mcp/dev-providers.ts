@@ -118,8 +118,8 @@ export const sources = (fetcher: Reader = fetch, env = (key: string) => Deno.env
       fail("SOP_GRANT_REQUIRED");
     }
     try {
-      const { sop: source, master, system } = await sop();
-      return { base_sha, sop: source, master, system };
+      const { sop: source, master, system, docs } = await sop();
+      return { base_sha, sop: source, master, system, revisions: docs.map((d) => d.sha256) };
     } catch (e) {
       if (
         attest && grants.includes("module:sop-attest") && e instanceof SourceError &&
@@ -141,6 +141,7 @@ export const sources = (fetcher: Reader = fetch, env = (key: string) => Deno.env
       pr,
       head: p.head.sha,
       branch: p.head.ref,
+      author: p.user?.id,
       base_sha: p.base.sha,
       open: p.state === "open",
       draft: p.draft,
@@ -175,16 +176,28 @@ export const sources = (fetcher: Reader = fetch, env = (key: string) => Deno.env
     const runs = checks.check_runs;
     const passed = (r: Dict) =>
       r.status === "completed" && r.conclusion === "success" && r.head_sha === p.head;
+    const technical = new Set([
+      "agent-sql",
+      "mcp-transport",
+      "release-regression",
+      "concurrent-postgres",
+      "isolated-postgres",
+      "monitor-browser",
+      "monitor-sql",
+      "deno-check",
+      "sql-hardening-test",
+    ]);
     const trusted = (r: Dict) => r.app?.slug === "github-actions" && passed(r);
     if (
       !runs.length || runs.length !== checks.total_count || runs.length >= 100 ||
       runs.some((r: Dict) => !passed(r)) ||
       !runs.some((r: Dict) => trusted(r) && r.name === "preflight") ||
-      !runs.some((r: Dict) => trusted(r) && r.name !== "preflight") ||
+      !runs.some((r: Dict) => trusted(r) && technical.has(r.name)) ||
       status.total_count !== status.statuses?.length || (status.total_count && status.state !== "success") ||
       reviews.length >= 100 || reviews.some((r: Dict) => r.state === "CHANGES_REQUESTED") ||
       !reviews.some((r: Dict) =>
-        r.state === "APPROVED" && r.commit_id === p.head &&
+        r.state === "APPROVED" && Number.isSafeInteger(p.author) && Number.isSafeInteger(r.user?.id) &&
+        r.user.id !== p.author && r.commit_id === p.head &&
         ["MEMBER", "OWNER", "COLLABORATOR"].includes(r.author_association)
       )
     ) {

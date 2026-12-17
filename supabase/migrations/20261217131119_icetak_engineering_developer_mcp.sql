@@ -97,7 +97,7 @@ declare
  ctx jsonb; a icetak_engineering.agents%rowtype; t icetak_engineering.tasks%rowtype;
  prev icetak_engineering.agent_receipts%rowtype; oldsub text; result jsonb; payload jsonb; claims jsonb;
  tid uuid; sid uuid; rid uuid; ver bigint; tokens jsonb; k text; action text; held boolean;
- v_check jsonb; report jsonb; proof jsonb; requested jsonb; target uuid; tr jsonb; scope_key text;
+ report jsonb; proof jsonb; requested jsonb; target uuid; tr jsonb; check_version bigint;
 begin
  if p_action is null or p_args is null or jsonb_typeof(p_args)<>'object' or octet_length(p_args::text)>32768
   or p_observed is null or jsonb_typeof(p_observed)<>'object' or octet_length(p_observed::text)>16384
@@ -154,7 +154,7 @@ begin
      if action='start' then insert into icetak_engineering.agent_tasks(task_id,agent_id) values(tid,a.id); end if;
      result:=icetak_engineering.lease_change('claim',tid,sid,rid,claims,coalesce((p_args->>'ttl')::int,300));
      if result->>'ok'<>'true' then raise exception 'conflict' using errcode='P1001'; end if;
-     result:=result||jsonb_build_object('task',tr,'sop_source',p_observed->>'sop');
+     result:=result||jsonb_build_object('task',tr,'sop_source',p_observed->>'sop','revisions',p_observed->'revisions');
    exception when sqlstate 'P1001' then
      -- All writes inside this block, including start/resume, have rolled back.
      select jsonb_build_object('ok',false,'conflicts',jsonb_agg(x-'task_id'),'retry_with_new_id',true)
@@ -188,9 +188,11 @@ begin
    when 'verify' then
      report:=p_args->'checks';
      if t.status not in ('working','testing') or jsonb_typeof(report) is distinct from 'array' or jsonb_array_length(report) not between 1 and 20
+       or exists(select from jsonb_array_elements_text(payload->'files') x(path) where not (t.detail->'resources' ? ('file:'||lower(x.path))))
        or not(payload ?& array['commit_sha','evidence','files','rollback']) or jsonb_array_length(payload->'evidence')<1
        or jsonb_array_length(payload->'files')<1 or exists(select from jsonb_array_elements(report) q(x)
         where jsonb_typeof(x)<>'object' or coalesce(length(btrim(x->>'name')),0) not between 1 and 100
+         or (x?'measured_ms')<>(x?'budget_ms') or (x->>'measured_ms')::bigint>(x->>'budget_ms')::bigint
          or x->'passed' is distinct from 'true'::jsonb or coalesce(length(btrim(x->>'evidence')),0) not between 1 and 500)
        then raise exception 'passing tests required' using errcode='22023'; end if;
      tr:=icetak_engineering.mutate('testing',tid,rid,sid,ver,payload);
@@ -200,19 +202,21 @@ begin
        tr:=icetak_engineering.mutate('block',tid,rid,sid,ver,payload);
        result:=jsonb_build_object('task',tr);
      else
-       select r.request->'payload' into proof from icetak_engineering.agent_receipts r
+       select r.request->'payload',(r.result->'task'->>'version')::bigint into proof,check_version from icetak_engineering.agent_receipts r
        where r.agent_id=a.id and r.task_id=tid and r.action='dev_verify' and r.request->>'session_id'=sid::text
          and (r.result->'task'->>'version')::bigint<=ver order by r.created_at desc limit 1;
        if t.status not in ('testing','ready_for_review') or proof is null or proof->>'commit_sha' is distinct from t.detail->>'commit_sha'
-        or exists(select from icetak_engineering.events e where e.task_id=tid and e.version>
-          (select max(v.version) from icetak_engineering.events v where v.task_id=tid and v.action='testing')
+        or exists(select from icetak_engineering.events e where e.task_id=tid and e.version>check_version
           and e.action not in ('heartbeat','ready_for_review')) then raise exception 'verification required' using errcode='55000'; end if;
        if p_action='release' then
          if t.status<>'testing' or p_observed->'passed' is distinct from 'true'::jsonb or
             p_observed->>'head' is distinct from proof->>'commit_sha' or p_observed->>'branch' is distinct from t.detail->>'branch'
             or p_observed->>'base_sha' is distinct from coalesce(t.detail->>'current_base_sha',t.detail->>'base_sha')
             or p_observed->>'master' is distinct from t.detail->>'sop_version' or p_observed->>'system' is distinct from t.detail->>'module_version'
-            or p_observed->>'sop' is distinct from 'drive' or p_observed->'files' is distinct from proof->'files'
+            or p_observed->>'sop' is distinct from 'drive' or jsonb_typeof(p_observed->'revisions') is distinct from 'array'
+            or not exists(select from icetak_engineering.agent_receipts h where h.task_id=tid and h.agent_id=a.id
+              and h.action='dev_checkin' and h.request->>'session_id'=sid::text and h.result->'revisions'=p_observed->'revisions')
+            or p_observed->'files' is distinct from proof->'files'
             or exists(select from jsonb_array_elements_text(proof->'files') x(path) where not (t.detail->'resources' ? ('file:'||lower(x.path)))) then
            raise exception 'release checks failed' using errcode='55000'; end if;
          perform pg_advisory_xact_lock(1836934951,4);
@@ -246,7 +250,7 @@ begin
      result:=jsonb_build_object('recorded',true,'public',false,'status_changed',false);
    when 'prepare_change' then
      k:=p_args->>'resource'; action:=p_args->>'operation';
-     if k is null or not (t.detail->'resources'?k) or coalesce(p_args->>'digest','') !~ '^[a-f0-9]{64}$' or
+     if k is null or not (t.detail->'resources'?k) or (action in ('branch','commit','pull_request') and t.detail->>'branch' is distinct from 'dev/'||tid::text) or coalesce(p_args->>'digest','') !~ '^[a-f0-9]{64}$' or
         (case action when 'branch' then k<>'api:github' when 'commit' then k not like 'file:%'
          when 'pull_request' then k<>'api:github' when 'migration' then k not like 'db:migration:%'
          when 'edge_deploy' then k not like 'edge:%' when 'worker_deploy' then k not like 'worker:%'
@@ -348,6 +352,85 @@ $$;
 revoke all on function public.icetak_engineering_session(text,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.icetak_engineering_session(text,jsonb) to service_role;
 
+-- Optional owner connector bridge. A prepared intent is never an approval.
+-- One receipt may be consumed once, even if the provider response is lost.
+create table icetak_engineering.provider_consumptions (
+ agent_id uuid not null, request_id uuid not null, actor_uid uuid not null,
+ release_id uuid references icetak_engineering.releases, step_id text,
+ claimed_at timestamptz not null default clock_timestamp(),
+ primary key(agent_id,request_id), foreign key(agent_id,request_id)
+  references icetak_engineering.agent_receipts(agent_id,request_id),
+ unique(release_id,step_id)
+);
+alter table icetak_engineering.provider_consumptions enable row level security;
+revoke all on icetak_engineering.provider_consumptions from public,anon,authenticated,service_role;
+create trigger immutable_provider_consumption before update or delete on icetak_engineering.provider_consumptions
+ for each row execute function icetak_engineering.immutable_event();
+create trigger preserve_provider_consumption before truncate on icetak_engineering.provider_consumptions
+ for each statement execute function icetak_engineering.immutable_event();
+
+create function icetak_engineering.claim_provider(p_agent uuid,p_request uuid,p_digest text,p_release uuid,p_step text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare u uuid:=icetak_engineering.require_owner(); receipt icetak_engineering.agent_receipts%rowtype;
+ t icetak_engineering.tasks%rowtype; rel icetak_engineering.releases%rowtype;
+ op text; pending jsonb; k text; confirmed jsonb;
+begin
+ select * into receipt from icetak_engineering.agent_receipts where agent_id=p_agent and request_id=p_request and action='dev_prepare_change';
+ if not found or receipt.request->>'digest' is distinct from p_digest or not exists(
+  select from icetak_engineering.agents a where a.id=p_agent and a.owner_uid=u and a.revoked_at is null and a.expires_at>clock_timestamp())
+ then raise exception 'provider request invalid' using errcode='42501'; end if;
+ perform pg_advisory_xact_lock(hashtextextended(receipt.task_id::text,0));
+ select * into t from icetak_engineering.tasks where id=receipt.task_id and owner_uid=u for update;
+ if not found or t.session_id::text is distinct from receipt.request->>'session_id'
+  or not exists(select from icetak_engineering.agent_tasks b where b.task_id=t.id and b.agent_id=p_agent)
+  then raise exception 'stale provider request' using errcode='42501'; end if;
+ op:=receipt.request->>'operation'; k:=receipt.request->>'resource';
+ if op in ('branch','commit','pull_request') then
+  if p_release is not null or p_step is not null or t.status not in ('working','testing')
+   or t.version::text is distinct from receipt.request->>'version'
+   or not icetak_engineering.lease_guard(t.id,t.session_id,receipt.request->'tokens')
+   or t.detail->>'branch' is distinct from 'dev/'||t.id::text then
+    raise exception 'isolated provider branch and live leases required' using errcode='55000'; end if;
+ elsif op in ('migration','edge_deploy','worker_deploy') then
+  -- A separate owner release task holds the production fence, never the agent.
+  perform pg_advisory_xact_lock(1836934951,3);
+  perform pg_advisory_xact_lock(1836934951,4);
+  select * into rel from icetak_engineering.releases where id=p_release and actor_uid=u for update;
+  pending:=rel.detail->'pending';
+  if rel.id is null or rel.state<>'applying' or p_step is null or pending->>'id' is distinct from p_step
+    or pending->>'target' is distinct from k or pending->>'digest' is distinct from p_digest
+    or pending->>'kind' is distinct from replace(op,'_deploy','')
+    or not exists(select from icetak_engineering.resource_leases l join icetak_engineering.release_events e
+      on e.release_id=rel.id and e.version=rel.version and e.request->>'action'='authorize_step'
+      where l.resource_key='release:production' and l.task_id=rel.task_id and l.session_id=rel.session_id
+       and l.fence::text=e.request->'tokens'->>'release:production' and l.expires_at>clock_timestamp())
+    then raise exception 'owner release step required' using errcode='55000'; end if;
+  select r.result->'review' into confirmed from icetak_engineering.agent_receipts r
+   where r.agent_id=p_agent and r.task_id=t.id and r.action='dev_release' and r.request->>'session_id'=t.session_id::text
+    and r.created_at>=receipt.created_at and r.created_at>clock_timestamp()-interval '30 minutes'
+   order by r.created_at desc limit 1;
+  if t.status not in ('ready_for_review','finished') or confirmed is null or confirmed->>'head' is distinct from t.detail->>'commit_sha'
+   or confirmed->>'pr' is distinct from rel.plan->>'pr' or confirmed->>'base_sha' is distinct from rel.plan->>'base_sha'
+   or confirmed->>'head' is distinct from rel.plan->>'reviewed_head'
+   or rel.detail->>'last_sha' is distinct from rel.plan->>'target_sha'
+   then raise exception 'reviewed source and completed merge required' using errcode='55000'; end if;
+ else
+  raise exception 'rollback uses owner recovery workflow' using errcode='42501';
+ end if;
+ insert into icetak_engineering.provider_consumptions(agent_id,request_id,actor_uid,release_id,step_id)
+ values (p_agent,p_request,u,p_release,p_step);
+ return jsonb_build_object('claimed',true,'operation',op,'resource',k,'digest',p_digest,
+   'task_id',t.id,'branch',t.detail->>'branch','base_sha',coalesce(t.detail->>'current_base_sha',t.detail->>'base_sha'),
+   'release_id',p_release,'step_id',p_step,'target_sha',rel.plan->>'target_sha');
+end $$;
+revoke all on function icetak_engineering.claim_provider(uuid,uuid,text,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function icetak_engineering.claim_provider(uuid,uuid,text,uuid,text) to authenticated;
+create function public.icetak_engineering_claim_provider(p_agent uuid,p_request uuid,p_digest text,p_release uuid default null,p_step text default null)
+returns jsonb language sql security invoker set search_path='' as $$
+ select icetak_engineering.claim_provider(p_agent,p_request,p_digest,p_release,p_step);
+$$;
+revoke all on function public.icetak_engineering_claim_provider(uuid,uuid,text,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.icetak_engineering_claim_provider(uuid,uuid,text,uuid,text) to authenticated;
 -- Owner readback is deliberately a projection, not an export of requests,
 -- OAuth grants, session IDs, lease tokens or arbitrary private payloads.
 create function icetak_engineering.developer_activity()
@@ -355,7 +438,7 @@ returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare u uuid:=icetak_engineering.require_owner(); activity jsonb;
 begin
  select coalesce(jsonb_agg(q),'[]') into activity from (
-   select r.created_at,r.task_id,r.request_id,r.action,a.label,t.status,t.detail->>'title' as title,
+   select r.created_at,r.task_id,r.request_id,r.agent_id,r.action,a.label,t.status,pc.claimed_at,t.detail->>'title' as title,
      r.result->'task'->'detail'->>'summary' as summary,r.result->'task'->'detail'->>'next_action' as next_action,
      r.result->'task'->'detail'->>'commit_sha' as commit_sha,r.result->'task'->'detail'->>'rollback' as rollback,
      r.result->'task'->'detail'->'evidence' as evidence,r.result->'review'->'check_ids' as ci,r.result->'review'->'pr' as pr,
@@ -365,6 +448,7 @@ begin
    from icetak_engineering.agent_receipts r
    join icetak_engineering.tasks t on t.id=r.task_id
    join icetak_engineering.agents a on a.id=r.agent_id
+   left join icetak_engineering.provider_consumptions pc on pc.agent_id=r.agent_id and pc.request_id=r.request_id
    where t.owner_uid=u and a.owner_uid=u and r.action in
     ('dev_verify','dev_release','dev_checkout','dev_handoff','dev_prepare_change','dev_record_lesson')
    order by r.created_at desc,r.request_id limit 50) q;
@@ -378,4 +462,5 @@ returns jsonb language sql stable security invoker set search_path='' as $$
 $$;
 revoke all on function public.icetak_engineering_dev_activity() from public,anon,authenticated,service_role;
 grant execute on function public.icetak_engineering_dev_activity() to authenticated;
+
 commit;
