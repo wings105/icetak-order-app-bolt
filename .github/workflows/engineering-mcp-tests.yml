@@ -3,6 +3,9 @@ on:
   pull_request:
     branches: [production]
     paths:
+      - 'ops/developer-mcp/**'
+      - 'workers/icetak-mcp/**'
+      - 'tests/mcp/**'
       - 'ops/engineering-hub-phase6/**'
       - 'supabase/functions/icetak-mcp/**'
       - 'supabase/migrations/*icetak_engineering*.sql'
@@ -29,6 +32,9 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
       - name: Distinct credential and actual simultaneous connection tests
         env:
           PGPASSWORD: isolated-fixture-only
@@ -39,8 +45,9 @@ jobs:
         run: |
           set -euo pipefail
           cmp ops/engineering-hub-phase5/monitor.sql supabase/migrations/20261216141824_icetak_engineering_monitor_phase5.sql
-          for f in ops/engineering-hub-phase2/fixture.sql ops/engineering-hub-phase2/registry.sql ops/engineering-hub-phase3/leases.sql ops/engineering-hub-phase4/release.sql ops/engineering-hub-phase5/monitor.sql ops/engineering-hub-phase6/agent_access.sql; do psql -X -v ON_ERROR_STOP=1 -f "$f"; done
+          bash ops/developer-mcp/bootstrap-test.sh
           python3 ops/engineering-hub-phase6/test_agents.py
+          deno test --allow-run=psql --allow-env=PGHOST,PGDATABASE,DEV_* --config supabase/functions/icetak-mcp/deno.json ops/developer-mcp/developer_test.ts
   mcp-transport:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -49,6 +56,10 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.5.6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/mcp/*.test.mjs
       - name: Typecheck and controlled MCP transport tests
         run: |
           deno check --config supabase/functions/icetak-mcp/deno.json supabase/functions/icetak-mcp/index.ts supabase/functions/icetak-mcp/engineering.ts ops/engineering-hub-phase6/engineering_test.ts

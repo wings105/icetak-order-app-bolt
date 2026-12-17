@@ -1,5 +1,5 @@
 """Render actual Roadmap route using mocked transport, never production credentials."""
-import base64,json,time
+import base64,json,time,os
 from playwright.sync_api import sync_playwright
 def b64(v): return base64.urlsafe_b64encode(json.dumps(v).encode()).decode().rstrip('=')
 now=int(time.time()); token=b64({'alg':'HS256','typ':'JWT'})+'.'+b64({'sub':'11111111-1111-4111-8111-111111111111','exp':now+7200,'role':'authenticated','aud':'authenticated'})+'.fixture'
@@ -7,7 +7,7 @@ session={'access_token':token,'refresh_token':'fixture','token_type':'bearer','e
 task={'id':'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','agent':'Synthetic Agent','status':'blocked','version':3,'blocker':'Shared API dependency','detail':{'title':'Synthetic UI task <img src=x onerror=alert(1)>','branch':'feat/synthetic','module':'UI','summary':'Checkpoint A','next_action':'Resolve shared dependency','pr_url':'https://github.com/wings105/icetak-order-app-bolt/pull/1'},'last_heartbeat_at':'2026-12-16T14:00:00Z'}
 snap={'counts':{'active_sessions':1,'active_tasks':1,'blocked':1,'stale':0,'active_locks':1,'unresolved_releases':1,'finished':0},'tasks':[task],'locks':[{'resource_key':'api:shared','agent':'Synthetic Agent','fence':'9','expires_at':'2026-12-16T14:30:00Z'}],'conflicts':[{'agent':'Synthetic Agent','created_at':'2026-12-16T14:00:00Z','conflicts':[{'resource':'api:shared'}]}],'releases':[{'id':'synthetic','state':'needs_recovery','plan':{'pr':'1'},'detail':{},'updated_at':'2026-12-16T14:00:00Z'}],'server_time':'2026-12-16T14:00:00Z','limit':40,'offset':0}
 with sync_playwright() as pw:
- browser=pw.chromium.launch()
+ browser=pw.chromium.launch(executable_path=os.environ.get('TEST_CHROMIUM') or None)
  for width,height in [(1440,1000),(390,844)]:
   ctx=browser.new_context(viewport={'width':width,'height':height})
   ctx.add_init_script("localStorage.setItem('sb-fixture-auth-token',"+json.dumps(json.dumps(session))+")")
@@ -17,6 +17,8 @@ with sync_playwright() as pw:
    req=route.request; u=req.url; headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS','content-type':'application/json'}
    if req.method=='OPTIONS': return route.fulfill(status=204,headers=headers,body='')
    if 'icetak_roadmap_can_edit' in u: body=True
+   elif 'icetak_engineering_dev_activity' in u:
+    body={'activity':[{'action':'dev_prepare_change','created_at':'2026-12-17T10:00:00Z','title':'<img src=x onerror=alert(1)>','operation':'migration','label':'Test owner','digest':'f'*64,'rollback':'Revert isolated bundle'}]}
    elif 'icetak_engineering_manager_context' in u:
     body={'agents':[{'id':'agent-a','label':'Fixture A','resources':['module:ui'],'enabled':True,'busy':False,'expires_at':'2026-12-17T14:00:00Z'}],'stopped_tasks':[],'locked_resources':[],'complete':True,'server_time':'2026-12-16T14:00:00Z'}
    elif 'icetak_engineering_agent_admin' in u:
@@ -49,17 +51,29 @@ with sync_playwright() as pw:
   page.locator('[data-mgr-jobs]').fill(json.dumps([{'id':'ui','title':'UI','resources':['module:ui'],'depends_on':[]}]))
   page.get_by_role('button',name='Susun pelan').click()
   page.wait_for_function("document.querySelector('[data-mgr-result]').textContent.includes('Fixture A')")
+  page.get_by_role('button',name='Semak aktiviti').click()
+  page.locator('[data-mgr-records] summary').click()
+  page.get_by_text('Revert isolated bundle',exact=True).wait_for()
+  assert page.locator('[data-mgr-records] img').count()==0
+  assert not page.locator('[name=developer]').is_checked()
+  if width==390:
+   page.locator('[name=developer]').check()
+   page.locator('[name=sop]').select_option('module:sop-attest')
   page.locator('[data-mgr-enroll] [name=label]').fill('Synthetic pilot')
   page.locator('[data-mgr-enroll] [name=resources]').fill('module:ui')
   page.once('dialog',lambda d:d.accept())
   page.get_by_role('button',name='Daftar credential').click()
   page.locator('[data-mgr-token]').wait_for(state='visible')
   secret=page.locator('[data-mgr-secret]').input_value()
+  assert calls[-1]['p_resources']==(['module:ui','module:developer-mcp','module:sop-attest'] if width==390 else ['module:ui'])
   import hashlib
   assert len(secret)==68 and secret.startswith('eng_') and calls[-1]['p_hash']==hashlib.sha256(secret.encode()).hexdigest()
   page.get_by_role('button',name='Padam paparan token').click()
   assert page.locator('[data-mgr-secret]').input_value()=='' and not page.locator('[data-mgr-token]').is_visible()
   assert page.locator('.eng-monitor').evaluate('(e)=>e.scrollWidth<=e.clientWidth+2')
+  if os.getenv('TEST_SCREENSHOTS'):
+   page.locator('[data-mgr-records] summary').click()
+   page.locator('[data-mgr-enroll]').screenshot(path=os.path.join(os.environ['TEST_SCREENSHOTS'],str(width)+'.png'))
   print(f'PASS: manager {width}x{height}, planning, browser-generated hash-only enrollment, secret cleared',flush=True)
   assert not errors,errors
   print(f'PASS: rendered owner monitor {width}x{height}, history, safe text, search and layout',flush=True)

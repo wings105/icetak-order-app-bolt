@@ -1,4 +1,6 @@
 // Engineering-only MCP transport. No operational tools, provider credentials or arbitrary SQL.
+import {developerTools,enabled,runDeveloper} from './developer.ts';
+import {SourceError} from './dev-providers.ts';
 import {sha} from './protocol.ts';
 type Obj=Record<string,any>;
 const names=['context','start','claim','heartbeat','checkpoint','blocked','resume','finish','deploy_check','testing','ready_for_review','release_claim'] as const;
@@ -28,15 +30,18 @@ export const engineeringTools=names.map(n=>{
 const response=(x:unknown,status=200)=>Response.json(x,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 export function isEngineeringBearer(req:Request){return /^Bearer eng_/i.test(req.headers.get('authorization')||'');}
 type DB=(path:string,body?:unknown)=>Promise<any>;
-export async function handleEngineering(req:Request,db:DB):Promise<Response>{
+export async function handleEngineering(req:Request,db:DB,oauthHash?:string):Promise<Response>{
  const token=req.headers.get('authorization')?.match(/^Bearer (eng_[0-9a-f]{64})$/)?.[1];
- if(!token)return response({error:'unauthorized'},401);
+ if(!token&&!oauthHash)return response({error:'unauthorized'},401);
  const origin=req.headers.get('origin');
  if(origin&&!['https://icetak-mcp.msg-ebye.workers.dev','https://chatgpt.com','https://chat.openai.com'].includes(origin))return response({error:'invalid_origin'},403);
- const hash=await sha(token);
+ const hash=oauthHash??await sha(token!);
  const call=(action:string,args:Obj)=>db('rpc/icetak_engineering_agent_call',{p_hash:hash,p_action:action,p_args:args});
  // Authenticate before returning discovery or handling any method. No raw token or hash in replies.
- try{await call('context',{});}catch{return response({error:'engineering_unauthorized_or_unavailable'},401);}
+ let ctx:Obj;try{ctx=await call('context',{});}catch{return response({error:'engineering_unauthorized_or_unavailable'},401);}
+ const developer=enabled(ctx);
+ if(oauthHash&&!developer)return response({error:'forbidden'},403);
+ const legacy=developer?engineeringTools.filter(t=>['engineering_context','engineering_deploy_check'].includes(t.name)):engineeringTools;
  if(req.method==='DELETE')return new Response(null,{status:204});
  if(req.method!=='POST')return response({error:'method_not_allowed'},405);
  const reader=req.body?.getReader();if(!reader)return response({error:'missing_body'},400);
@@ -49,11 +54,23 @@ export async function handleEngineering(req:Request,db:DB):Promise<Response>{
  if(rpc.id===undefined)return response({jsonrpc:'2.0',id:null,error:{code:-32600,message:'ID required'}},400);
  const reply=(result:unknown)=>response({jsonrpc:'2.0',id:rpc.id,result});
  const err=(message:string)=>reply({isError:true,content:[{type:'text',text:message}]});
- if(rpc.method==='initialize')return reply({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(rpc.params?.protocolVersion)?rpc.params.protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'icetak-engineering',version:'0.1.0'},instructions:'Engineering-only credential. SOP FIRST; read AGENTS.md and private SOP, context, start, claim, checkpoint and finish. Deploy check is advisory. No order or deployment permissions.'});
+ if(rpc.method==='initialize')return reply({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(rpc.params?.protocolVersion)?rpc.params.protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'icetak-engineering',version:developer?'0.2.0':'0.1.0'},instructions:developer?'Start with dev_bootstrap. Read current SOP before dev_checkin. Renew leases, checkpoint, verify, then dev_checkout. Owner must assign stopped tasks and authorize releases.':'Engineering-only credential. SOP FIRST; read AGENTS.md and private SOP, context, start, claim, checkpoint and finish. Deploy check is advisory. No order or deployment permissions.'});
  if(rpc.method==='ping')return reply({});
- if(rpc.method==='tools/list')return reply({tools:engineeringTools});
+ if(rpc.method==='tools/list')return reply({tools:developer?[...developerTools,...legacy]:legacy});
  if(rpc.method!=='tools/call')return response({jsonrpc:'2.0',id:rpc.id,error:{code:-32601,message:'Method not found'}});
- const p=rpc.params||{},def=engineeringTools.find(t=>t.name===p.name),a=p.arguments??{};
+ const p=rpc.params||{},def=legacy.find(t=>t.name===p.name),a=p.arguments??{};
+ if(developer&&typeof p.name==='string'&&p.name.startsWith('dev_')){
+   try{
+    const result=await runDeveloper(p.name,a,ctx,(action,args,observed={})=>
+     db('rpc/icetak_engineering_dev',{p_hash:hash,p_action:action,p_args:args,p_observed:observed}));
+    return reply({...(result.ok===false?{isError:true}:{}),content:[{type:'text',text:JSON.stringify(result)}]});
+   }catch(e){
+    if(e instanceof SourceError)return err(e.message);
+    const code=(e as {provider_code?:string})?.provider_code;
+    return err(code==='42501'?'ENGINEERING_FORBIDDEN':code==='40001'?'STALE_VERSION_READ_CONTEXT':
+      code==='55000'?'REVALIDATE_SOP_STATE_FENCES_OR_TESTS':code==='22023'?'INVALID_ARGUMENTS':'DEVELOPER_CALL_FAILED_READ_CONTEXT');
+   }
+ }
  if(!def||!a||typeof a!=='object'||Array.isArray(a))return err('UNKNOWN_TOOL_OR_INVALID_ARGUMENTS');
  const props=def.inputSchema.properties as Obj;
  if(Object.keys(a).some(k=>!Object.hasOwn(props,k))||def.inputSchema.required.some(k=>!Object.hasOwn(a,k)))return err('INVALID_ARGUMENTS');

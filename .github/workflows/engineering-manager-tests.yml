@@ -5,6 +5,7 @@ on:
     paths:
       - 'ops/engineering-hub-phase7/**'
       - 'src/engineering-manager*'
+      - 'src/engineering-developer*'
       - 'src/engineering-monitor*'
       - '.github/workflows/engineering-manager-tests.yml'
   push:

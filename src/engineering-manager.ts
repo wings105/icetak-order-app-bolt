@@ -1,3 +1,4 @@
+import {developerEnrollment,developerGrants,showActivity} from './engineering-developer';
 import {supabase} from './appdeploy-client';
 import {planEngineeringBatches,validateResources,type Agent,type PlannedJob} from './engineering-manager-plan';
 type Row=Record<string,any>;
@@ -15,7 +16,8 @@ export function mountEngineeringManager(host:HTMLElement){
   const a=arr(snapshot?.agents),tasks=arr(snapshot?.stopped_tasks);
   body.innerHTML='<p role="status" data-mgr-status></p><h4>Agent roster</h4><p class="eng-hint">Snapshot '+esc(snapshot?.server_time?showTime(snapshot.server_time):'—')+' · '+esc(snapshot?.complete===true?'Lengkap dalam had':'Tidak lengkap — pelan disekat')+'</p>'+
   (a.length?a.map(x=>'<div class="eng-line"><strong>'+esc(x.label)+'</strong><span>'+esc(x.enabled?(x.busy?'Ada kerja berdaftar':'Credential aktif; bukan bukti sesi berjalan'):'Tidak aktif')+' · tamat '+esc(showTime(x.expires_at))+'</span><span>'+esc(arr(x.resources).join(', '))+'</span><button type="button" class="rm-cancel" data-mgr-revoke="'+esc(x.id)+'" '+(x.revoked_at?'disabled':'')+'>Revoke credential</button></div>').join(''):'<p class="eng-empty">Belum ada agent berdaftar.</p>')+
-  '<h4>Daftar credential engineering</h4><p class="eng-hint">Token raw dijana dalam browser dan dipaparkan sekali sahaja. Simpan terus dalam secret configuration client; jangan tampal dalam chat, repo atau log.</p><form data-mgr-enroll class="eng-manager-form"><label>Nama agent<input name="label" required maxlength="120" placeholder="Roi / Codex / Work"></label><label>Resource exact (satu setiap baris)<textarea name="resources" required rows="3" placeholder="module:autodraft"></textarea></label><label>Tempoh (hari, 1–30)<input name="days" required type="number" min="1" max="30" value="1"></label><button type="submit" class="rm-btn">Daftar credential</button></form>'+
+  '<h4>Aktiviti Developer MCP</h4><p class="eng-hint">50 rekod terkini. Cadangan perubahan dan semakan release masih memerlukan keputusan pemilik. Tiada deploy automatik.</p><button type="button" data-mgr-activity class="rm-cancel">Semak aktiviti</button><div class="eng-activity" data-mgr-records aria-live="polite"></div>'+
+  '<h4>Daftar credential engineering</h4><p class="eng-hint">Token raw dijana dalam browser dan dipaparkan sekali sahaja. Simpan terus dalam secret configuration client; jangan tampal dalam chat, repo atau log.</p><form data-mgr-enroll class="eng-manager-form"><label>Nama agent<input name="label" required maxlength="120" placeholder="Roi / Codex / Work"></label><label>Resource exact (satu setiap baris)<textarea name="resources" required rows="3" placeholder="module:autodraft"></textarea></label><label>Tempoh (hari, 1–30)<input name="days" required type="number" min="1" max="30" value="1"></label>'+developerEnrollment()+'<button type="submit" class="rm-btn">Daftar credential</button></form>'+
   '<div data-mgr-token hidden><p>Salin token sekali ini ke secret configuration agent. Selepas tutup, token tidak boleh dibaca semula.</p><input data-mgr-secret type="password" readonly autocomplete="off" spellcheck="false" aria-label="Credential sekali sahaja"><button type="button" class="rm-cancel" data-mgr-copy>Salin token</button><button type="button" class="rm-cancel" data-mgr-clear>Padam paparan token</button></div>'+
   '<h4>Handoff task tersekat</h4><form data-mgr-assign class="eng-manager-form"><label>Task<select name="task" required><option value="">Pilih task</option>'+tasks.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.title||x.id)+' · '+esc(x.status)+'</option>').join('')+'</select></label><label>Agent penerima<select name="agent" required><option value="">Pilih agent</option>'+a.filter(x=>x.enabled).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.label)+'</option>').join('')+'</select></label><button type="submit" class="rm-btn">Assign handoff</button></form>'+
   '<h4>Pelan kerja selari</h4><p class="eng-hint">JSON tugasan: id, title, resources, depends_on. Pelan cadangan sahaja, semak semula SOP dan claim sebelum kerja. Batch seterusnya hanya selepas dependency benar-benar selesai.</p><textarea data-mgr-jobs rows="7" placeholder=\'[{"id":"ui","title":"UI","resources":["module:ui"],"depends_on":[]}]\'></textarea><button type="button" class="rm-btn" data-mgr-plan>Susun pelan</button><pre data-mgr-result></pre><button type="button" class="rm-cancel" data-mgr-refresh>Refresh roster</button>';
@@ -26,9 +28,9 @@ export function mountEngineeringManager(host:HTMLElement){
  }
  async function enroll(form:HTMLFormElement){
   const f=new FormData(form),label=String(f.get('label')||'').trim(),days=Number(f.get('days'));
-  const resources=validateResources(String(f.get('resources')||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean));
+  const resources=validateResources(developerGrants(f,String(f.get('resources')||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean)));
   if(!label||label.length>120||!Number.isInteger(days)||days<1||days>30)throw Error('Nama atau tempoh tidak sah.');
-  if(!window.confirm('Daftar credential engineering dengan resource ini?'))return;
+  if(!window.confirm('Benarkan '+label+' menggunakan skop berikut?\n'+resources.join('\n')))return;
   clearSecret();
   const bytes=crypto.getRandomValues(new Uint8Array(32)),token='eng_'+Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -47,6 +49,13 @@ export function mountEngineeringManager(host:HTMLElement){
   await rpc('icetak_engineering_agent_admin',{p_action:'assign',p_agent:agent,p_task:task});await load();status('Handoff direkodkan. Agent mesti resume melalui MCP.');});});
  host.addEventListener('click',e=>{const el=(e.target as HTMLElement).closest<HTMLButtonElement>('button');if(!el)return;
   if(el.hasAttribute('data-mgr-open')){if(busy)return;opened=!opened;body.hidden=!opened;el.textContent=opened?'Tutup Manager':'Buka Manager';if(opened)void load();else{seq++;clearSecret();body.innerHTML='';snapshot=null;}}
+  else if(el.hasAttribute('data-mgr-activity'))void mutate(async()=>{
+   const output=body.querySelector<HTMLElement>('[data-mgr-records]')!;
+   clearSecret();output.replaceChildren();status('Memuatkan aktiviti…');
+   const data=await rpc('icetak_engineering_dev_activity');
+   if(!Array.isArray(data?.activity))throw Error('Rekod tidak dapat disahkan.');
+   if(output.isConnected&&opened){showActivity(output,data.activity);status('');}
+  });
   else if(el.hasAttribute('data-mgr-clear'))clearSecret();
   else if(el.hasAttribute('data-mgr-copy')){if(oneTime)void navigator.clipboard.writeText(oneTime).then(()=>status('Token disalin. Simpan dalam secret configuration.')).catch(()=>status('Clipboard tidak tersedia; gunakan client yang menyokong clipboard selamat.'));}
   else if(el.hasAttribute('data-mgr-refresh')){if(!busy)void load();}
