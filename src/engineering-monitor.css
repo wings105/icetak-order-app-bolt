@@ -14,3 +14,13 @@
 .eng-manager-form[data-mgr-enroll] button{justify-self:start}
 .eng-manager-form[data-mgr-enroll] textarea{box-sizing:border-box;min-width:0;width:100%}
 .eng-manager-form .eng-developer select{max-width:34rem}
+.eng-start{margin:18px 0;padding:16px;background:#f1f9f7;border:1px solid #c6e3db;border-radius:12px;overflow-wrap:anywhere}
+.eng-start p,.eng-start ol{font-size:14px;line-height:1.5;margin:9px 0}
+.eng-start ol{padding-left:20px}
+.eng-start p:empty{display:none}
+.eng-options,.eng-server{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.eng-server{padding:10px;background:white;justify-content:space-between;border-radius:8px}
+.eng-server code{font-size:13px;min-width:0}
+.eng-start [data-mgr-setup-status]{font-weight:600;color:#115947}
+[data-mgr-token],[data-mgr-new-id],.eng-line span{min-width:0;overflow-wrap:anywhere}
+.eng-start code,.eng-developer code{font-family:inherit;font-weight:600;user-select:all}

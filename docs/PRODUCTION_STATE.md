@@ -1,3 +1,8 @@
+# 2026-12-18 — Developer MCP
+
+- [PRODUCTION] PR #307 at `13bd3e8` deployed the owner Manager update, the Order System engineering migration `20261217233115`, the `icetak-mcp` v18 Edge bundle and the v4 gateway. The signed-in owner read the roster and activity. The existing operational OAuth status succeeded. ChatGPT and Claude discovery and consent forms worked. Unauthenticated and unregistered clients were denied. The separate developer path is [documented here](../ops/developer-mcp/README.md).
+- [VERIFIED] Scoped lifecycle, provider requests and release checks passed isolated tests. No agent enrollment, authenticated developer pilot, independent agent sessions, private Drive server access or provider enforcement was established by the deployment. See [release evidence](../ops/developer-mcp/VERIFICATION.md).
+
 # 2026-12-12 — Ordinary spelling verification
 
 AutoBrief worker v142 verifies previously unsupported ordinary-word spelling

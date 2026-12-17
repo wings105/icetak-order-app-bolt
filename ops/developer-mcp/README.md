@@ -1,13 +1,19 @@
 # iCetak Developer MCP · phases 8–13
 
-This candidate extends the existing Engineering Hub. Its production baseline is PR #305, the Order System migrations through phase 7, the existing v17 Edge bundle and the November gateway. The release record is in [the verification notes](VERIFICATION.md). Use the production branch for all source checks.
+The deployed developer endpoint extends the existing Engineering Hub. Its production baseline is PR #305, the Order System migrations through phase 7, the existing v17 Edge bundle and the November gateway. The release record is in [the verification notes](VERIFICATION.md). Use the production branch for all source checks.
 
 ## Connecting an agent
 
 1. In the private Roadmap Engineering Monitor, open Roi Engineering Manager. Enroll a unique credential for each distinct agent and workspace. Select Developer MCP, the appropriate SOP source and only the exact resources needed. Do not share a token between identities. Expiry and revocation from the existing Manager still apply.
-2. After an authorized rollout, use the [developer endpoint](https://icetak-mcp.msg-ebye.workers.dev/developer/mcp) with a Streamable HTTP MCP client. Store the one-time engineering credential in the client secret store. The alternative OAuth connection uses resource discovery, a separate issuer, dynamic registration, PKCE S256, a signed consent cookie and rotating tokens. On the genuine iCetak consent page enter the separately enrolled engineering credential. Never paste it into chat, a task, a URL, source, CI or an automation prompt. Only approved ChatGPT and Claude callback patterns are accepted. A matching callback in an isolated test does not prove a particular subscription supports adding a connector.
+2. Use the [developer endpoint](https://icetak-mcp.msg-ebye.workers.dev/developer/mcp) with a Streamable HTTP MCP client. Store the one-time engineering credential in the client secret store. The alternative OAuth connection uses resource discovery, a separate issuer, dynamic registration, PKCE S256, a signed consent cookie and rotating tokens. On the genuine iCetak consent page enter the separately enrolled engineering credential. Never paste it into chat, a task, a URL, source, CI or an automation prompt. Only approved ChatGPT and Claude callback patterns are accepted. A matching callback in an isolated test does not prove a particular subscription supports adding a connector.
 3. Verify the agent ID and grants returned by `dev_bootstrap`. Read current AGENTS.md and required private SOP modules. Compare production, open PRs, runtime, assigned work and prior evidence. If a required source fails, report the exact blocker. An empty roster has no agent identity or claim. Never self-enroll.
 4. A developer identity sees 20 developer tools and the existing read-only `engineering_context` and `engineering_deploy_check`. Legacy engineering credentials retain their original twelve tools. Operational OAuth retains its separate scopes. An engineering identity has no customer, payment, send or direct deployment tools.
+
+### Start with a limited connection
+
+In the owner Manager, select Roi Plus, Dots Business, Claude, Codex or ChatGPT Work under **Sambung satu agent**. The button prepares a one-day developer profile with public Roadmap scope and client-side SOP reading. It never registers a credential by itself. The owner can change the name, duration and exact resources before confirming. A client without access to the original Drive documents must stop before starting work. This profile cannot submit server-verified releases. Add the exact approved work resources before enrolling for implementation.
+
+Check the ID shown at enrollment against `dev_bootstrap.identity.id`. Use `dev_health_check` and `dev_get_pending_tasks` as the first reads. Register independent connections individually. Each client must support its chosen transport and authentication. A listed preset proves neither account availability nor an active session.
 
 ## Working session
 
@@ -70,4 +76,4 @@ Private server settings are described by name only. Configure them in the author
 | DEV_SUPABASE_READ_TOKEN | Scoped Edge metadata reader |
 | DEV_CLOUDFLARE_ACCOUNT, DEV_CLOUDFLARE_READ_TOKEN | Scoped Worker deployment reader |
 
-Run the isolated tests using [.github/workflows/engineering-mcp-tests.yml](../../.github/workflows/engineering-mcp-tests.yml) and [manager browser fixtures](../engineering-hub-phase7/test_browser.py). A production rollout still needs explicit release authority, a fresh comparison with the actual Edge and Worker versions and a separate authenticated pilot. Verify an existing operational credential through a read-only call and two separately enrolled agents before making this route mandatory. Do not send real orders, payments or messages as tests.
+Run the isolated tests using [.github/workflows/engineering-mcp-tests.yml](../../.github/workflows/engineering-mcp-tests.yml) and [manager browser fixtures](../engineering-hub-phase7/test_browser.py). For future rollouts check the actual Edge and Worker versions, owner authorization and current production source before releasing. Verify an existing operational credential through a read-only call and two separately enrolled agents before making this route mandatory. Do not send real orders, payments or messages as tests.

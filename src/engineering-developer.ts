@@ -1,6 +1,45 @@
 type RecordValue = Record<string, unknown>;
 
 const endpoint = 'https://icetak-mcp.msg-ebye.workers.dev/developer/mcp';
+const clients = ['Roi Plus', 'Dots Business', 'Claude', 'Codex', 'ChatGPT Work'];
+const pilotScope = 'module:roadmap';
+
+// Preparing this form never enrolls an agent, creates a secret or calls a provider.
+export function developerQuickStart() {
+  return `<section class="eng-start" aria-label="Sambungan developer">
+    <strong>Sambung satu agent</strong>
+    <p>Pilih klien untuk isi borang. Skop permulaan membolehkan agent membaca Roadmap awam dan menyelaras tugas engineering selama sehari. Agent perlu baca SOP asal melalui Drive sendiri.</p>
+    <div class="eng-options">${clients.map(label =>
+      `<button class="rm-cancel" type="button" data-mgr-preset="${label}">${label}</button>`
+    ).join('')}</div>
+    <p>Semak nama, skop dan tempoh sebelum daftar. Tambah fail khusus hanya untuk kerja yang diluluskan. Setiap sambungan perlu token sendiri.</p>
+    <div class="eng-server"><code>${endpoint}</code><button type="button" class="rm-cancel" data-mgr-endpoint>Salin alamat MCP</button></div>
+    <ol>
+      <li>Gunakan sambungan HTTP dengan OAuth dalam klien yang menyokongnya.</li>
+      <li>Masukkan token sekali sahaja di borang kebenaran iCetak. Untuk klien Bearer, gunakan stor rahsia klien.</li>
+      <li>Jalankan <code>dev_bootstrap</code> dan padankan ID agent dengan rekod pendaftaran. Semak kaedah SOP sebelum memulakan tugas.</li>
+    </ol>
+    <p aria-live="polite" data-mgr-setup-status></p>
+  </section>`;
+}
+
+export function prepareDeveloper(form: HTMLFormElement, label: string) {
+  if (!clients.includes(label)) return false;
+  const fields = new FormData(form);
+  const hasDraft = ['label', 'resources'].some(k => String(fields.get(k) ?? '').trim()) ||
+    fields.get('days') !== '1' || fields.has('developer') || fields.get('sop') !== 'module:sop';
+  if (hasDraft && !window.confirm('Ganti isi borang dengan tetapan permulaan ' + label + '?')) return false;
+  form.querySelector<HTMLInputElement>('[name=label]')!.value = label;
+  form.querySelector<HTMLTextAreaElement>('[name=resources]')!.value = pilotScope;
+  form.querySelector<HTMLInputElement>('[name=days]')!.value = '1';
+  form.querySelector<HTMLInputElement>('[name=developer]')!.checked = true;
+  form.querySelector<HTMLSelectElement>('[name=sop]')!.value = 'module:sop-attest';
+  return true;
+}
+
+export async function copyDeveloperEndpoint() {
+  await navigator.clipboard.writeText(endpoint);
+}
 const labels = new Map([
   ['dev_verify', 'Laporan ujian agent'],
   ['dev_release', 'Menunggu semakan release'],
@@ -16,7 +55,7 @@ export function developerEnrollment() {
     <label><input type="checkbox" name="developer"> Aktifkan tool developer untuk agent ini</label>
     <p>Masukkan skop kerja yang diperlukan sahaja. Daftar satu identiti bagi setiap sambungan.</p>
     <label>Kaedah baca SOP<select name="sop">
-      <option value="module:sop">Google Drive melalui pelayan</option>
+      <option value="module:sop">Google Drive melalui pelayan (perlu konfigurasi)</option>
       <option value="module:sop-attest">Agent baca sendiri dan rekod versi (tiada semakan release)</option>
     </select></label>
     <details><summary>Cara sambung</summary>
