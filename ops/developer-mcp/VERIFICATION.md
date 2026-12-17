@@ -1,5 +1,14 @@
 # Developer MCP verification and release handoff
 
+## 18 December 2026 · release of PR #307
+
+- [PRODUCTION] Production commit `13bd3e8a9a97d5cd29e0c02ab21a635781e47805` has the same tree as the reviewed PR head. All eight GitHub runs and the preview passed. The production application build `4d61ca05-25f9-4894-a3b7-bb3721220b9b` succeeded. The hosted owner opened the Manager, read the roster and Developer MCP activity, and checked the endpoint. No credentials were created.
+- [PRODUCTION] The Order System recorded migration `20261217233115_icetak_engineering_developer_mcp.sql` exactly once. The stored SQL matches the reviewed file. The filename was reconciled from the proposed timestamp after deployment. Never replay the old filename or Phase 7. Three new private tables have RLS and no direct client grants. Anonymous, missing owner, unknown credential and invalid session checks all returned SQLSTATE 42501.
+- [PRODUCTION] All nine deployed Edge source files matched v18. The gateway v4 deployment `afdca65d-44be-4821-baf5-9803d6067301` served 100% with the original settings. Operational OAuth status and health returned 1.2.4. Both developer discovery documents and consent pages returned 200. Stateless ChatGPT and Claude callback registration returned 201. Signed form cookies and the developer form policy were present. Four unauthorized requests returned 401.
+- [VERIFIED] A follow-up tested owner setup presets for five client labels on the actual Manager component. Controlled tests cover a withheld confirmation, preserving a draft, the one-time display, matching enrollment ID, mobile layout and non-owner isolation. No client was connected by these tests.
+
+Agent-specific authentication, independent clients, private Drive server reads, live provider access and provider-side enforcement remain separate acceptance steps. Restore the previously verified v17 files from `7d2377d` and gateway version `e5228de4-75dd-4d66-b069-d5a4694a356c` only after checking for intervening releases. Preserve the applied migration and audit records. Revert the UI by a reviewed production PR.
+
 ## 17 December 2026 · controlled verification
 
 - [VERIFIED] A separately enrolled developer can inspect engineering context, acquire a task and its claims atomically, renew or stop, record tests and lessons, request release review and hand off through the owner. The private Manager shows limited evidence and proposed operations. The existing operational and legacy engineering tool surfaces remain separate.
@@ -14,7 +23,7 @@
 | Manager | Desktop 1440 × 1000 and mobile 390 × 844 owner fixtures rendered the real route. Activity text was escaped. Legacy and developer enrollment sent only a hash. Non-owner navigation did not mount or fetch the monitor. |
 | Packaging | Typecheck of the affected UI, Deno entry point, full application and Inbox build, and Wrangler dry run succeeded. Confirm final GitHub checks against the exact reviewed SHA. |
 
-## Production checklist
+## Historical rollout checklist for PR #307
 
 1. Read the current private SOP, production guide and latest checkpoints. Recheck intervening PRs. Base observed at 7d2377d. The six Edge source files matched Order System icetak-mcp v17 and the gateway matched the production source. Phase 7 migration 20261216154512 is already live. Never replay it.
 2. With an authorized release window and current tests, merge to production and observe the normal application build. Check for the new migration by name and version before applying once. Use the reviewed file in supabase/migrations, never the disposable fixtures. Confirm ACL and schema readback. Preserve private tables, RLS and function grants.

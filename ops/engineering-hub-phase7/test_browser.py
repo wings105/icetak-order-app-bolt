@@ -56,9 +56,26 @@ with sync_playwright() as pw:
   page.get_by_text('Revert isolated bundle',exact=True).wait_for()
   assert page.locator('[data-mgr-records] img').count()==0
   assert not page.locator('[name=developer]').is_checked()
+  assert page.get_by_text('ID agent agent-a',exact=True).is_visible()
+  assert page.locator('[data-mgr-preset]').all_text_contents()==['Roi Plus','Dots Business','Claude','Codex','ChatGPT Work']
+  assert page.locator('.eng-server code').inner_text()=='https://icetak-mcp.msg-ebye.workers.dev/developer/mcp' and page.locator('.eng-server code').is_visible()
+  before=len(calls)
   if width==390:
-   page.locator('[name=developer]').check()
-   page.locator('[name=sop]').select_option('module:sop-attest')
+   for n,label in enumerate(['Roi Plus','Dots Business','Claude','Codex','ChatGPT Work']):
+    if n: page.once('dialog',lambda d:d.accept())
+    page.get_by_role('button',name=label,exact=True).click()
+    assert page.locator('[name=developer]').is_checked()
+    assert page.locator('[name=sop]').input_value()=='module:sop-attest'
+    assert page.locator('[name=days]').input_value()=='1'
+    assert page.locator('[name=label]').input_value()==label
+    assert page.locator('[name=resources]').input_value()=='module:roadmap'
+    assert len(calls)==before
+   page.once('dialog',lambda d:d.dismiss())
+   page.get_by_role('button',name='Claude',exact=True).click()
+   assert page.locator('[name=label]').input_value()=='ChatGPT Work'
+   page.once('dialog',lambda d:d.dismiss())
+   page.get_by_role('button',name='Daftar credential').click()
+   assert len(calls)==before and not page.locator('[data-mgr-token]').is_visible()
   page.locator('[data-mgr-enroll] [name=label]').fill('Synthetic pilot')
   page.locator('[data-mgr-enroll] [name=resources]').fill('module:ui')
   page.once('dialog',lambda d:d.accept())
@@ -68,6 +85,10 @@ with sync_playwright() as pw:
   assert calls[-1]['p_resources']==(['module:ui','module:developer-mcp','module:sop-attest'] if width==390 else ['module:ui'])
   import hashlib
   assert len(secret)==68 and secret.startswith('eng_') and calls[-1]['p_hash']==hashlib.sha256(secret.encode()).hexdigest()
+  assert calls[-1]['p_agent'] in page.locator('[data-mgr-new-id]').inner_text()
+  page.get_by_role('button',name='Claude',exact=True).click()
+  assert page.locator('[name=label]').input_value()=='' and not page.locator('[name=developer]').is_checked()
+  assert page.locator('[data-mgr-secret]').input_value()==secret and len(calls)==before+1
   page.get_by_role('button',name='Padam paparan token').click()
   assert page.locator('[data-mgr-secret]').input_value()=='' and not page.locator('[data-mgr-token]').is_visible()
   assert page.locator('.eng-monitor').evaluate('(e)=>e.scrollWidth<=e.clientWidth+2')
