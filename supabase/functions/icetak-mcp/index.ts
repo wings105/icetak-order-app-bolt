@@ -1,3 +1,4 @@
+import {isDevPath,development} from './dev-oauth.ts';
 import {isEngineeringBearer,handleEngineering} from './engineering.ts';
 import {sendOrderImage} from './order-image.ts';
 import {createConsent,checkConsent,consentCookie,CONSENT_REVISION} from './consent.ts';
@@ -228,6 +229,7 @@ export async function handle(req:Request):Promise<Response>{
  const url=new URL(req.url),path=url.pathname.replace(/^\/(?:functions\/v1\/)?icetak-mcp(?=\/|$)/,'')||'/';
  try{
  if(req.method==='OPTIONS')return json({},200,{'access-control-allow-headers':'authorization,content-type,mcp-protocol-version','access-control-allow-methods':'GET,POST,DELETE,OPTIONS'});
+ if(isDevPath(path,url))return await development(req,path,db,KEY);
  if(path==='/health'&&req.method==='GET')return json({service:'icetak-mcp',version:VERSION,authentication:'owner OAuth 2.1 + PKCE',mcp_url:ORIGIN+'/mcp',event:EVENT});
  if(path==='/.well-known/oauth-protected-resource'&&req.method==='GET')return json({resource:ORIGIN+'/mcp',authorization_servers:[ORIGIN],scopes_supported:SUPPORTED_SCOPES});
  if(path==='/.well-known/oauth-authorization-server'&&req.method==='GET')return json(authorizationMetadata());
