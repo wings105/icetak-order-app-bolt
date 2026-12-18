@@ -1,0 +1,15 @@
+{
+  "release": "customer-design-review-309",
+  "source": "Protected integration bundle",
+  "bundle_sha256": "f55aef1e2f1a26f7a6b884e222d07404ea6aed43e8c117ede7e7dbb72e24cba8",
+  "hash_format": "SHA-256 of sorted sha256sum output using function-relative paths and LF",
+  "migration_sha256": "73be6fbaf1473a8c0c550c4b957a334ab422f18aadc3f4ffb3127b0f38dbd14a",
+  "inbox": {
+    "previous_sha256": "dd14d6accbc0b30f232f50c5d7de537f1395359d7cd061ed41372973190914f3",
+    "release_sha256": "99a2f74c9d62475805209a818ac43a53bd57eff98c5395177de2467a8c5f761d"
+  },
+  "order": {
+    "previous_sha256": "63a3d749d21eadcc8a9cc67c2b1ba1cd5f2940e3cb04df55a14f0a918b8c9247",
+    "release_sha256": "82cdbf6148ed456930768875c3425aa7b0bdd406b0399c6e9674f7106ccebf0b"
+  }
+}
