@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import {
   ADMIN_PRODUCTS,
@@ -54,6 +54,7 @@ type ComposerResult = {
   order_no?: string;
   order_db_id?: string;
   customer_sent?: boolean;
+  customer_link?: string;
   notification?: { enabled?: boolean; queued?: boolean; error?: string };
   requires_confirmation?: boolean;
   requires_mismatch_confirmation?: boolean;
@@ -65,6 +66,8 @@ type Props = {
   onOpenOrder?: (orderNo: string) => void;
   onOpenDrafts?: () => void;
   linkedPayment?: LinkedQrPayment | null;
+  addonParent?: string;
+  addonPaymentMode?: boolean;
   initialCustomer?: {name:string;phone:string;channel?:string}|null;
 };
 
@@ -98,9 +101,16 @@ const choices: Array<{ key: PaymentChoice; title: string; description: string }>
   { key: 'already_paid', title: 'Sudah bayar', description: 'Cash, transfer, QR manual atau card.' },
 ];
 
-export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDrafts, linkedPayment, initialCustomer }: Props) {
+export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDrafts, linkedPayment, initialCustomer, addonParent = '', addonPaymentMode = false }: Props) {
   const allowed = permissions.includes('create_order') || permissions.includes('quick_arrange');
   const canVerifyPayment = permissions.includes('verify_payments');
+  const isAddon = Boolean(addonParent || addonPaymentMode);
+  const [parentRef,setParentRef]=useState(addonParent);
+  const [parent,setParent]=useState<{order_no:string;delivery:DeliveryKind;date_need:string;customer:ComposerCustomer;can_combine:boolean}|null>(null);
+  const [combine,setCombine]=useState(false);
+  const [bankRef,setBankRef]=useState(linkedPayment?.transactionId || '');
+  const [bankMatch,setBankMatch]=useState<{transaction_id:string;amount:number;paid_at:string;sender_name:string|null}|null>(null);
+  const [paymentChecked,setPaymentChecked]=useState(false);
   const [customer, setCustomer] = useState<ComposerCustomer>({
     ...EMPTY_CUSTOMER,
     name: linkedPayment?.customerName || initialCustomer?.name || '',
@@ -127,7 +137,26 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
   const requestId = useRef(crypto.randomUUID());
 
   const totals = useMemo(() => calculateComposerTotals(items, delivery, adjustments, freeShipping), [items, delivery, adjustments, freeShipping]);
-  const linkedAmount = Number(linkedPayment?.amount || 0);
+  const linkedAmount = Number(isAddon ? bankMatch?.amount || 0 : linkedPayment?.amount || 0);
+  const loadParent = async (ref: string) => {
+    setParent(null);setBankMatch(null);setPaymentChecked(false);setError('');
+    if (!/^IC[0-9]{6}-[0-9]+$/i.test(ref.trim())) return setError('Masukkan Order ID asal yang sah.');
+    setBusy('lookup');
+    const {data,error:e}=await supabase.functions.invoke('admin-draft-control',{body:{action:'addon_context',parent_order_no:ref.trim().toUpperCase()}});
+    setBusy(null);
+    if(e || !data?.parent) return setError(await edgeFunctionErrorMessage(e,'Order asal tidak dijumpai atau tidak layak.'));
+    const p=data.parent as NonNullable<typeof parent>;
+    setParent(p);setCustomer({...EMPTY_CUSTOMER,...p.customer});setDateNeed(p.date_need?.slice(0,10)||'');
+    setDelivery(p.delivery);setCombine(p.can_combine);setFreeShipping(p.can_combine && p.delivery!=='pickup');
+  };
+  useEffect(()=>{if(addonParent) void loadParent(addonParent);},[addonParent]);
+  const lookupBank = async () => {
+    setBankMatch(null);setPaymentChecked(false);setError('');setBusy('lookup');
+    const {data,error:e}=await supabase.functions.invoke('admin-draft-control',{body:{action:'addon_bank_lookup',transaction_id:bankRef.trim()}});
+    setBusy(null);
+    if(e || !data?.payment) return setError(await edgeFunctionErrorMessage(e,'Bayaran belum boleh dipadankan.'));
+    setBankMatch(data.payment);
+  };
   const linkedMatches = !linkedPayment || Math.abs(totals.total - linkedAmount) < 0.01;
   const normalizedPhone = normalizeMalaysiaPhone(customer.phone);
   const validUserId = isValidWhatsAppUserId(customer.bsuid);
@@ -225,6 +254,8 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
   };
 
   const validate = (action: ComposerAction) => {
+    if (isAddon && !parent) return 'Semak order asal dulu.';
+    if (isAddon && action === 'confirm_qrpay' && (!bankMatch || !paymentChecked || Math.abs(totals.total-linkedAmount)>=0.01)) return 'Sahkan nama pengirim, rujukan, masa dan jumlah bank yang tepat.';
     if (!items.length) return 'Tambah sekurang-kurangnya satu produk.';
     if (items.some((item) => item.customItem && !item.title.trim())) return 'Isi nama untuk setiap Custom Item.';
     if (items.some((item) => item.qty < 1)) return 'Quantity item mestilah sekurang-kurangnya 1.';
@@ -267,7 +298,8 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
         payload,
         payment_method: paymentMethod,
         payment_reference: paymentReference.trim(),
-        transaction_id: linkedPayment?.transactionId || '',
+        ...(isAddon ? {parent_order_no:parent?.order_no, combine_shipment:combine, bank_evidence_confirmed:paymentChecked} : {}),
+        transaction_id: isAddon ? bankMatch?.transaction_id || '' : linkedPayment?.transactionId || '',
         linked_amount: linkedPayment?.amount || null,
         confirm_mismatch: confirmMismatch,
         notify_whatsapp: notifyWhatsapp,
@@ -279,6 +311,7 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
       : '';
     setBusy(null);
     if (response.requires_confirmation || response.requires_mismatch_confirmation) {
+      if(isAddon) return setError('Padanan tidak muktamad. Biarkan transaksi dalam Unmatched dan semak bukti pembayaran.');
       if (window.confirm('Maklumat customer atau payment tidak sepadan sepenuhnya. Teruskan link QRPay ini?')) {
         await submit(action, true);
       }
@@ -324,41 +357,49 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
     : payment === 'already_paid'
       ? 'Confirm Paid & Create Order'
       : payment === 'linked_qrpay'
-        ? 'Confirm QRPay & Create Order'
-        : 'Send Review & Payment';
+        ? isAddon ? 'Padankan & Sahkan' : 'Confirm QRPay & Create Order'
+        : isAddon ? 'Jana link QRPay' : 'Send Review & Payment';
 
   return <div className="composer-page fade-in">
-    <header className="composer-heading"><div><div className="page-label">Admin · Unified Order Composer</div><h1 className="page-title">Create Order</h1><p className="page-subtitle">Satu borang untuk prepaid, cash counter, QRPay dan manual order.</p></div><span className="composer-contract">Draft-first · Quick Order pricing</span></header>
+    <header className="composer-heading"><div><div className="page-label">Admin · Unified Order Composer</div><h1 className="page-title">{isAddon ? 'Tambah Order' : 'Create Order'}</h1><p className="page-subtitle">Satu borang untuk prepaid, cash counter, QRPay dan manual order.</p></div><span className="composer-contract">Draft-first · Quick Order pricing</span></header>
 
-    {linkedPayment ? <div className="composer-banner composer-banner-info"><b>QRPay linked: {linkedPayment.transactionId}</b><span>{money(linkedAmount)} diterima · Lengkapkan item supaya jumlah order sama dengan bayaran.</span></div> : null}
+    {isAddon && <section className="composer-banner composer-banner-info">
+      <div><b>Order asal</b><input aria-label="Order ID asal" value={parentRef} disabled={busy!==null || Boolean(result)} onChange={e=>{setParentRef(e.target.value);setParent(null);setPaymentChecked(false);}} placeholder="IC…"/><button className="btn btn-outline" disabled={busy!==null || Boolean(result)} onClick={()=>void loadParent(parentRef)}>Semak order</button></div>
+      {parent && <label><input type="checkbox" checked={combine} disabled={!parent.can_combine || busy!==null || Boolean(result)} onChange={e=>{setCombine(e.target.checked);setFreeShipping(e.target.checked && parent.delivery!=='pickup');setDelivery(parent.delivery);setPaymentChecked(false);}}/> Pos sekali{!parent.can_combine?' (parcel asal sudah dikunci)':''}</label>}
+      {parent && <><div><button className="btn btn-outline" disabled={addonPaymentMode || busy!==null || Boolean(result)} onClick={()=>setPayment('prepaid')}>Belum bayar · Link QRPay</button> <button className="btn btn-outline" disabled={!canVerifyPayment || busy!==null || Boolean(result)} onClick={()=>setPayment('linked_qrpay')}>Dah bayar guna QR</button></div>
+      {payment==='linked_qrpay'&&<div><input aria-label="Rujukan transaksi bank" value={bankRef} disabled={busy!==null || Boolean(result)} onChange={e=>{setBankRef(e.target.value);setBankMatch(null);setPaymentChecked(false);}} placeholder="Rujukan transaksi bank"/><button className="btn btn-outline" disabled={!bankRef.trim() || busy!==null || Boolean(result)} onClick={()=>void lookupBank()}>Cari dalam Unmatched</button>
+      {bankMatch&&<label><input type="checkbox" checked={paymentChecked} onChange={e=>setPaymentChecked(e.target.checked)} /> Saya sahkan {bankMatch.sender_name||'pengirim'} · {money(bankMatch.amount)} · {new Date(bankMatch.paid_at).toLocaleString('en-MY',{timeZone:'Asia/Kuala_Lumpur'})} · {bankMatch.transaction_id} ialah bayaran item tambahan ini</label>}</div>}</>}
+    </section>}
+    {result?.customer_link && isAddon && <div className="composer-banner composer-banner-success"><a href={result.customer_link} target="_blank" rel="noreferrer">Buka link bayaran customer</a><button className="btn btn-outline" onClick={()=>void navigator.clipboard.writeText(result.customer_link!)}>Salin link</button></div>}
+    {!isAddon && linkedPayment ? <div className="composer-banner composer-banner-info"><b>QRPay linked: {linkedPayment.transactionId}</b><span>{money(linkedAmount)} diterima · Lengkapkan item supaya jumlah order sama dengan bayaran.</span></div> : null}
     {error ? <div className="composer-banner composer-banner-error">{error}</div> : null}
     {result ? <section className="composer-banner composer-banner-success"><div><b>{doneOrderNo ? `Order ${doneOrderNo} berjaya dicipta` : result.customer_sent ? 'Draft disimpan dan dihantar kepada customer' : 'Draft berjaya disimpan'}</b><span>{doneOrderNo ? 'Order sudah masuk production / ClickUp mengikut flow sedia ada.' : result.customer_sent ? 'Customer boleh semak dan membuat bayaran. Order belum dicipta.' : 'Draft boleh disambung semula melalui Draft Orders.'}</span></div><div className="composer-result-actions">{doneOrderNo ? <button className="btn btn-primary" onClick={() => onOpenOrder?.(doneOrderNo)}>Open Order</button> : result.review_link ? <a className="btn btn-outline" href={result.review_link} target="_blank" rel="noreferrer">Open Draft</a> : null}<button className="btn btn-outline" onClick={() => onOpenDrafts?.()}>Draft Orders</button><button className="btn btn-outline" onClick={reset}>New Order</button></div></section> : null}
 
     <div className="composer-layout">
-      <section className="panel composer-panel composer-customer-panel"><div className="panel-header"><div><div className="panel-title">1. Customer & payment</div><div className="panel-subtitle">WhatsApp, walk-in, pickup dan QRPay dalam satu tempat.</div></div></div><div className="composer-section-body">
-        <Field label="Nama customer *"><input value={customer.name} onChange={(event) => setCustomerField('name', event.target.value)} placeholder="Nama customer" /></Field>
-        <Field label="No. WhatsApp / penerima"><div className="composer-inline-input"><input value={customer.phone} onChange={(event) => setCustomerField('phone', event.target.value)} placeholder="6012..." /><button className="btn btn-outline" onClick={() => void lookupCustomer()} disabled={busy !== null}>{busy === 'lookup' ? 'Cari…' : 'Cari CRM'}</button></div></Field>
+      <section className="panel composer-panel composer-customer-panel"><div className="panel-header"><div><div className="panel-title">1. Customer & payment</div><div className="panel-subtitle">WhatsApp, walk-in, pickup dan QRPay dalam satu tempat.</div></div></div><fieldset className="composer-section-body" disabled={isAddon && !parent}>
+        <Field label="Nama customer *"><input disabled={isAddon} value={customer.name} onChange={(event) => setCustomerField('name', event.target.value)} placeholder="Nama customer" /></Field>
+        <Field label="No. WhatsApp / penerima"><div className="composer-inline-input"><input disabled={isAddon} value={customer.phone} onChange={(event) => setCustomerField('phone', event.target.value)} placeholder="6012..." /><button className="btn btn-outline" onClick={() => void lookupCustomer()} disabled={isAddon || busy !== null}>{busy === 'lookup' ? 'Cari…' : 'Cari CRM'}</button></div></Field>
         {customerMatches.length ? <div className="composer-match-list">{customerMatches.map((match) => <button type="button" key={match.id} onClick={() => selectCustomerMatch(match)}><b>{match.name}</b><span>{match.phone}</span></button>)}</div> : null}
         <div className="composer-two-fields"><Field label="WhatsApp User ID / BSUID"><input value={customer.bsuid} onChange={(event) => setCustomerField('bsuid', event.target.value)} placeholder="MY.123456..." /></Field><Field label="Username"><input value={customer.username} onChange={(event) => setCustomerField('username', event.target.value)} placeholder="@username" /></Field></div>
         {normalizedPhone ? <div className="composer-contact-links"><a href={`tel:${normalizedPhone}`}>☎ {normalizedPhone}</a><a href={`https://wa.me/${normalizedPhone}`} target="_blank" rel="noreferrer">WhatsApp</a>{customer.username ? <span>@{customer.username.replace(/^@+/, '')}</span> : null}</div> : validUserId ? <div className="composer-contact-links"><span>WhatsApp API: {customer.bsuid.trim()}</span>{customer.username ? <span>@{customer.username.replace(/^@+/, '')}</span> : null}</div> : null}
         <div className="composer-two-fields"><Field label="Date *"><input type="date" value={dateNeed} onChange={(event) => setDateNeed(event.target.value)} /></Field><Field label="Order source"><select value={source} onChange={(event) => setSource(event.target.value)}>{['WhatsApp', 'Walk-in', 'Phone', 'POS', 'Shopee', 'QRPay', 'Manual'].map((option) => <option key={option}>{option}</option>)}</select></Field></div>
-        <Field label="Delivery"><select value={delivery} onChange={(event) => { const next = event.target.value as DeliveryKind; setDelivery(next); if (next === 'pickup') setFreeShipping(false); if (next !== 'pickup' && payment === 'cash_counter') setPayment('prepaid'); }}>{(Object.keys(DELIVERY) as DeliveryKind[]).map((key) => <option key={key} value={key}>{DELIVERY[key].label}{DELIVERY[key].fee ? ` (+${money(DELIVERY[key].fee)})` : ''}</option>)}</select></Field>
-        <label className={`composer-free-shipping ${freeShipping ? 'selected' : ''}`}><input type="checkbox" checked={freeShipping} disabled={delivery === 'pickup'} onChange={(event) => setFreeShipping(event.target.checked)} /><span><b>Free Shipping untuk customer</b><small>{delivery === 'pickup' ? 'Pilih courier dahulu.' : 'Courier kekal dipilih; caj shipping jadi RM0.00 dan dipaparkan sebagai FREE SHIPPING.'}</small></span></label>
+        <Field label="Delivery"><select disabled={isAddon && combine} value={delivery} onChange={(event) => { const next = event.target.value as DeliveryKind; setDelivery(next); if (next === 'pickup') setFreeShipping(false); if (next !== 'pickup' && payment === 'cash_counter') setPayment('prepaid'); }}>{(Object.keys(DELIVERY) as DeliveryKind[]).map((key) => <option key={key} value={key}>{DELIVERY[key].label}{DELIVERY[key].fee ? ` (+${money(DELIVERY[key].fee)})` : ''}</option>)}</select></Field>
+        <label className={`composer-free-shipping ${freeShipping ? 'selected' : ''}`}><input type="checkbox" checked={freeShipping} disabled={delivery === 'pickup' || (isAddon && combine)} onChange={(event) => setFreeShipping(event.target.checked)} /><span><b>Free Shipping untuk customer</b><small>{delivery === 'pickup' ? 'Pilih courier dahulu.' : 'Courier kekal dipilih; caj shipping jadi RM0.00 dan dipaparkan sebagai FREE SHIPPING.'}</small></span></label>
 
-        <div className="composer-payment-section"><div className="composer-label">Payment flow</div>{linkedPayment ? <div className="composer-payment-option selected"><b>QRPay sudah diterima</b><span>{linkedPayment.transactionId} · {money(linkedAmount)}</span></div> : choices.map((choice) => <button key={choice.key} type="button" className={`composer-payment-option ${payment === choice.key ? 'selected' : ''}`} disabled={choice.key === 'already_paid' && !canVerifyPayment} onClick={() => choosePayment(choice.key)}><b>{choice.title}</b><span>{choice.key === 'already_paid' && !canVerifyPayment ? 'Permission verify_payments diperlukan.' : choice.description}</span></button>)}</div>
+        {!isAddon && <div className="composer-payment-section"><div className="composer-label">Payment flow</div>{linkedPayment ? <div className="composer-payment-option selected"><b>QRPay sudah diterima</b><span>{linkedPayment.transactionId} · {money(linkedAmount)}</span></div> : choices.map((choice) => <button key={choice.key} type="button" className={`composer-payment-option ${payment === choice.key ? 'selected' : ''}`} disabled={choice.key === 'already_paid' && !canVerifyPayment} onClick={() => choosePayment(choice.key)}><b>{choice.title}</b><span>{choice.key === 'already_paid' && !canVerifyPayment ? 'Permission verify_payments diperlukan.' : choice.description}</span></button>)}</div>}
         {payment === 'already_paid' ? <div className="composer-paid-fields"><Field label="Payment method"><select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="bank_transfer">Bank Transfer / DuitNow</option><option value="qr_pay_manual">QR Pay (Manual)</option><option value="card">Card</option><option value="other">Cash / Other</option></select></Field><Field label="Payment reference / note"><input value={paymentReference} onChange={(event) => setPaymentReference(event.target.value)} placeholder="Resit, DuitNow reference, cash..." /></Field></div> : null}
 
-        <div className="composer-address-head"><div className="composer-label">Alamat customer</div><div><button type="button" className="btn btn-outline" onClick={() => void fetchClickupAddress()} disabled={busy !== null}>{busy === 'address' ? 'Mencari…' : 'Cari Alamat Customer'}</button><button type="button" className="btn btn-outline" onClick={() => setAddressPasteOpen(true)} disabled={busy !== null}>Paste Address</button></div></div>
+        <div className="composer-address-head"><div className="composer-label">Alamat customer</div><div><button type="button" className="btn btn-outline" onClick={() => void fetchClickupAddress()} disabled={(isAddon && combine) || busy !== null}>{busy === 'address' ? 'Mencari…' : 'Cari Alamat Customer'}</button><button type="button" className="btn btn-outline" onClick={() => setAddressPasteOpen(true)} disabled={(isAddon && combine) || busy !== null}>Paste Address</button></div></div>
         {addressStatus ? <div className={`composer-helper ${addressStatus.error ? 'error' : 'success'}`}>{addressStatus.text}</div> : null}
-        <Field label="Address line 1"><textarea rows={3} value={customer.addressLine1} onChange={(event) => setCustomerField('addressLine1', event.target.value)} placeholder={delivery === 'pickup' ? 'Optional untuk pickup' : 'Boleh lengkapkan sebelum shipping'} /></Field>
-        <Field label="Address line 2"><input value={customer.addressLine2} onChange={(event) => setCustomerField('addressLine2', event.target.value)} /></Field>
-        <div className="composer-two-fields"><Field label="Postcode"><input value={customer.postcode} onChange={(event) => setCustomerField('postcode', event.target.value)} /></Field><Field label="City"><input value={customer.city} onChange={(event) => setCustomerField('city', event.target.value)} /></Field></div>
-        <Field label="State"><input value={customer.state} onChange={(event) => setCustomerField('state', event.target.value)} /></Field>
+        <Field label="Address line 1"><textarea disabled={isAddon && combine} rows={3} value={customer.addressLine1} onChange={(event) => setCustomerField('addressLine1', event.target.value)} placeholder={delivery === 'pickup' ? 'Optional untuk pickup' : 'Boleh lengkapkan sebelum shipping'} /></Field>
+        <Field label="Address line 2"><input disabled={isAddon && combine} value={customer.addressLine2} onChange={(event) => setCustomerField('addressLine2', event.target.value)} /></Field>
+        <div className="composer-two-fields"><Field label="Postcode"><input disabled={isAddon && combine} value={customer.postcode} onChange={(event) => setCustomerField('postcode', event.target.value)} /></Field><Field label="City"><input disabled={isAddon && combine} value={customer.city} onChange={(event) => setCustomerField('city', event.target.value)} /></Field></div>
+        <Field label="State"><input disabled={isAddon && combine} value={customer.state} onChange={(event) => setCustomerField('state', event.target.value)} /></Field>
         {delivery !== 'pickup' && !addressComplete ? <div className="composer-helper warning">Alamat boleh dilengkapkan kemudian, tetapi wajib sebelum booking courier / AWB.</div> : null}
         {delivery !== 'pickup' && !normalizedPhone && validUserId ? <div className="composer-helper warning">WhatsApp boleh dihantar melalui User ID. Nombor penerima masih diperlukan sebelum AWB.</div> : null}
         <Field label="Nota admin"><textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Arahan khas atau remark order" /></Field>
         <label className="composer-notification"><input type="checkbox" checked={notifyWhatsapp} onChange={(event) => setNotifyWhatsapp(event.target.checked)} /><span><b>Hantar notifikasi WhatsApp selepas order dicipta</b><small>Prepaid review tetap dihantar apabila tekan Send Review & Payment.</small></span></label>
-      </div></section>
+      </fieldset></section>
 
       <div className="composer-right-column"><section className="panel composer-panel"><div className="panel-header"><div><div className="panel-title">2. Pilih produk</div><div className="panel-subtitle">Harga katalog kekal; seller deal boleh diubah untuk setiap item.</div></div></div><div className="composer-product-buttons">{(Object.keys(ADMIN_PRODUCTS) as AdminProductKind[]).map((kind) => <button key={kind} type="button" className="btn btn-outline" onClick={() => setItems((current) => [...current, makeComposerItem(kind)])}>+ {ADMIN_PRODUCTS[kind].shortLabel}</button>)}<button type="button" className="btn btn-outline composer-custom-button" onClick={() => setItems((current) => [...current, makeComposerItem('printed', true)])}>+ Custom Item</button></div></section>
       {items.length ? <div className="composer-items">{items.map((item, index) => <ComposerItemCard key={item.id} item={item} index={index} onChange={updateItem} onRemove={() => setItems((current) => current.filter((candidate) => candidate.id !== item.id))} />)}</div> : <section className="panel composer-empty"><b>Belum ada produk</b><span>Pilih produk katalog atau Custom Item di atas.</span></section>}
@@ -370,7 +411,7 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
       </div>
     </div>
 
-    <footer className="composer-sticky-actions"><button className="btn btn-outline" disabled={busy !== null || !items.length} onClick={() => void submit('save_draft')}>{busy === 'save_draft' ? 'Saving…' : 'Save Draft'}</button><button className="btn btn-primary" disabled={busy !== null || !items.length || (payment === 'linked_qrpay' && !linkedMatches)} onClick={() => void submit(mainAction)}>{busy === mainAction ? 'Processing…' : mainLabel}</button>{payment === 'prepaid' && canVerifyPayment ? <button className="btn composer-paid-shortcut" disabled={busy !== null || !items.length} onClick={() => choosePayment('already_paid')}>Customer Already Paid</button> : null}<span>{payment === 'prepaid' ? 'Order / ClickUp hanya selepas customer confirm dan bayar.' : payment === 'cash_counter' ? 'Pickup order terus masuk production; payment dikutip di kaunter.' : 'Payment disahkan sebelum order + ClickUp dicipta.'}</span></footer>
+    <footer className="composer-sticky-actions"><button className="btn btn-outline" disabled={busy !== null || !items.length || (isAddon && !parent)} onClick={() => void submit('save_draft')}>{busy === 'save_draft' ? 'Saving…' : 'Save Draft'}</button><button className="btn btn-primary" disabled={busy !== null || !items.length || (payment === 'linked_qrpay' && (!linkedMatches || (isAddon && !paymentChecked))) || (isAddon && (!parent || !!result?.customer_link || !!doneOrderNo))} onClick={() => void submit(mainAction)}>{busy === mainAction ? 'Processing…' : mainLabel}</button>{!isAddon && payment === 'prepaid' && canVerifyPayment ? <button className="btn composer-paid-shortcut" disabled={busy !== null || !items.length} onClick={() => choosePayment('already_paid')}>Customer Already Paid</button> : null}<span>{payment === 'prepaid' ? 'Order / ClickUp hanya selepas customer confirm dan bayar.' : payment === 'cash_counter' ? 'Pickup order terus masuk production; payment dikutip di kaunter.' : 'Payment disahkan sebelum order + ClickUp dicipta.'}</span></footer>
 
     {addressPasteOpen ? <div className="composer-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAddressPasteOpen(false); }}><section className="composer-modal" role="dialog" aria-modal="true" aria-labelledby="composer-address-title"><header><div><h2 id="composer-address-title">Paste & Parse Address</h2><p>Paste alamat WhatsApp; sistem cuba asingkan nama, telefon, poskod, bandar dan negeri.</p></div><button className="btn btn-outline" onClick={() => setAddressPasteOpen(false)}>×</button></header><textarea rows={8} autoFocus value={addressPaste} onChange={(event) => setAddressPaste(event.target.value)} placeholder="Nama customer, alamat, poskod bandar, negeri, nombor telefon" /><footer><button className="btn btn-outline" onClick={() => setAddressPasteOpen(false)}>Cancel</button><button className="btn btn-primary" disabled={!addressPaste.trim()} onClick={parsePastedAddress}>Parse & Fill Form</button></footer></section></div> : null}
   </div>;

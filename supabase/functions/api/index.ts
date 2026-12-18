@@ -213,11 +213,13 @@ async function serveDesignImage(orderToken: string, type: string, id: string) {
   return fail('Design image temporarily unavailable', 502);
 }
 
-async function shapeOrder(order: any) {
+async function shapeOrder(order: any, showAddons = false) {
+  const related = showAddons ? await rpc('icetak_customer_addon_summary',{p_order_token:order.public_token}).catch(()=>[]) : [];
+  const orderForShipment = showAddons ? await customerShipmentOrderId(order) : order.id;
   const [items, components, shipments, schedules] = await Promise.all([
     db(`order_items?order_id=eq.${order.id}&order=updated_at.asc`).catch(() => []),
     db(`production_components?order_id=eq.${order.id}&order=updated_at.asc`).catch(() => []),
-    db(`shipments?order_id=eq.${order.id}&order=updated_at.desc&limit=1`).catch(() => []),
+    db(`shipments?order_id=eq.${orderForShipment}&order=updated_at.desc&limit=1`).catch(() => []),
     ['draft_engine','customer','customer_portal'].includes(order.source) ? db(`smart_acrylic_order_schedules?order_id=eq.${order.id}&select=item_id,current_schedule`).catch(()=>[]) : Promise.resolve([]),
   ]);
   const byItem: Record<string, any[]> = {};
@@ -317,16 +319,22 @@ async function shapeOrder(order: any) {
     productionApproved: Boolean(order.production_approved),
     customerConfirmed: Boolean(order.customer_confirmed),
     items: shapedItems,
+    ...(showAddons ? {relatedOrders:related} : {}),
     dbId: order.id,
     customerToken: order.customer_token || '',
     adminStatus: order.admin_status || order.status || '',
   };
 }
 
+async function customerShipmentOrderId(order: any) {
+  const c = await rpc('icetak_addon_shipping_context',{p_order_id:order.id}).catch(()=>null);
+  return c?.customer_master_shipping === true ? c.master_id : order.id;
+}
 async function shipmentFor(order: any) {
+  const shipmentOrderId=await customerShipmentOrderId(order);
   const [shipments, events] = await Promise.all([
-    db(`shipments?order_id=eq.${order.id}&order=updated_at.desc&limit=1`).catch(() => []),
-    db(`shipment_events?order_id=eq.${order.id}&order=event_time.desc`).catch(() => []),
+    db(`shipments?order_id=eq.${shipmentOrderId}&order=updated_at.desc&limit=1`).catch(() => []),
+    db(`shipment_events?order_id=eq.${shipmentOrderId}&order=event_time.desc`).catch(() => []),
   ]);
   const shipment = latest(shipments || []);
   let pods: any[] = [];
@@ -623,7 +631,7 @@ Deno.serve(async (request) => {
       const rows = await db(`orders?customer_confirm_token=eq.${encodeURIComponent(decodeURIComponent(match[1]))}&limit=1`);
       const order = rows?.[0];
       if (!order) return fail('Confirmation link not found', 404);
-      if (request.method === 'GET') return output({ order: await shapeOrder(order) });
+      if (request.method === 'GET') return output({ order: await shapeOrder(order,true) });
       if (request.method === 'POST') {
         if (order.customer_confirmed) return output({ ok: true, already_confirmed: true, order_id: order.order_id || order.order_no });
         await db(`orders?id=eq.${order.id}`, {

@@ -99,6 +99,8 @@ export default function App({ adminData }: Props) {
   const [marketplaceSearch,setMarketplaceSearch]=useState(initialParams.get('marketplace_q')?.trim() || '');
   const [aiCustomer,setAiCustomer]=useState<{name:string;phone:string;channel?:string}|null>(null);
   const [aiDraftQuery,setAiDraftQuery]=useState('');
+  const [addonParent,setAddonParent]=useState(initialParams.get('addon_parent') || '');
+  const [addonPaymentMode,setAddonPaymentMode]=useState(initialParams.get('addon_payment')==='1');
   const [linkedPayment,setLinkedPayment]=useState<LinkedQrPayment|null>(initialPayment);
   const permissions = adminData?.admin?.permissions || [];
   const canManageOpenAI = ['owner','admin'].includes(adminData?.admin?.role || '') || permissions.includes('manage_admins');
@@ -114,9 +116,10 @@ export default function App({ adminData }: Props) {
     if (key === 'channel-inbox') setInboxOpened(true);
     setAiCustomer(null);if(key!=='draft-orders')setAiDraftQuery('');
     if (key === 'quick-order' || key === 'manual-order') key = 'create-order';
-    setLinkedPayment(null);
+    setLinkedPayment(null);setAddonParent('');setAddonPaymentMode(false);
     if (key === 'marketplace-orders') setMarketplaceSearch('');
     const url = new URL(window.location.href);
+    url.searchParams.delete('addon_parent');url.searchParams.delete('addon_payment');
     if (key !== 'marketplace-orders') url.searchParams.delete('marketplace_q');
     if (key !== 'orders') url.searchParams.delete('order');
     if (key !== 'customers' && key !== 'pickup-counter') url.searchParams.delete('customer');
@@ -143,10 +146,20 @@ export default function App({ adminData }: Props) {
     setPage(key); setMobileOpen(false);
   };
   const openTarget=()=>{const url=new URL(window.location.href);url.searchParams.set('finance_tab','target-margin');window.history.replaceState({},'',url);navigate('finance')};
-  const createOrderFromQrPay=(payment:QrPayCreatePayload)=>{
+  const openAddon=(orderNo:string)=>{
+    if (!window.dispatchEvent(new Event('icetak:before-navigate',{cancelable:true}))) return;
+    const url=new URL(window.location.href);
+    url.search=new URLSearchParams({admin:'v2',view:'create-order',addon_parent:orderNo}).toString();
+    window.history.replaceState({},'',url);
+    setAddonParent(orderNo);setAddonPaymentMode(false);setLinkedPayment(null);setAiCustomer(null);setPage('create-order');setMobileOpen(false);
+  };
+  const createOrderFromQrPay=(payment:QrPayCreatePayload, addon=false)=>{
+    setAddonParent('');setAddonPaymentMode(addon);
     setLinkedPayment(payment);
     const url=new URL(window.location.href);
     url.searchParams.set('admin','v2');url.searchParams.set('view','create-order');
+    url.searchParams.delete('addon_parent');
+    if(addon) url.searchParams.set('addon_payment','1'); else url.searchParams.delete('addon_payment');
     url.searchParams.set('qrpay_tx',payment.transactionId);url.searchParams.set('qrpay_amount',String(payment.amount));
     url.searchParams.set('qrpay_phone',payment.phone);url.searchParams.set('qrpay_name',payment.customerName);
     url.searchParams.set('qrpay_paid_at',payment.paidAt);
@@ -219,16 +232,16 @@ export default function App({ adminData }: Props) {
       case 'customer-focus': return canViewAi ? <Suspense fallback={<div style={{padding:24}}>Memuatkan Fokus Customer...</div>}><CustomerFocus onOpenDrafts={query=>{setAiDraftQuery(query);navigate('draft-orders');}} onOpenOrder={openOrder} onOpenMarketplace={openMarketplace} onOpenChat={id=>{navigate('ai-dashboard');const url=new URL(window.location.href);url.searchParams.set('ai_conversation',id);window.history.replaceState({},'',url);}} /></Suspense> : <div style={{padding:24}}>Akses CRM diperlukan.</div>;
       case 'ai-dashboard': return canViewAi||canViewTasks ? <Suspense fallback={<div style={{padding:24}}>Memuatkan AI Dashboard...</div>}><AiDashboard canViewTasks={canViewTasks} canViewChat={canViewAi} onOpenOrder={openOrder} onOpenDrafts={(query='')=>{setAiDraftQuery(query);navigate('draft-orders');}} onCreateDraft={customer=>{navigate('create-order');setLinkedPayment(null);setAiCustomer(customer);}} canCreateDraft={permissions.includes('create_order')||permissions.includes('quick_arrange')} canViewDrafts={permissions.includes('view_finance')} /></Suspense> : <div style={{padding:24}}>Akses CRM diperlukan.</div>;
       case 'dashboard': return <Dashboard canViewFinance={permissions.includes('view_finance')} onOpenTarget={openTarget} onOpenFocus={canViewAi?()=>navigate('customer-focus'):undefined} adminOrders={adminData?.orders} onQuickOrder={() => navigate('create-order')} onOpenOrder={openOrder} />;
-      case 'orders': return <Orders permissions={permissions} initialOrder={linkedOrder} />;
+      case 'orders': return <Orders permissions={permissions} initialOrder={linkedOrder} onAddon={openAddon} />;
       case 'marketplace-orders': return <MarketplaceOrders key={marketplaceSearch || 'all'} initialSearch={marketplaceSearch} onOpenCustomer={openCustomer} canViewFinance={permissions.includes('view_finance')} canManageFinance={permissions.includes('manage_finance')} canViewDetails={canViewAi} onOpenChat={id=>{navigate('ai-dashboard');const url=new URL(window.location.href);url.searchParams.set('ai_conversation',id);window.history.replaceState({},'',url);}} />;
       case 'customers': return canViewCustomers ? <Customers permissions={permissions} initialCustomer={linkedCustomer} onOpenOrder={openOrder} onOpenPickup={openPickup} /> : <Dashboard canViewFinance={permissions.includes('view_finance')} onOpenTarget={openTarget} onOpenFocus={canViewAi?()=>navigate('customer-focus'):undefined} adminOrders={adminData?.orders} onQuickOrder={() => navigate('create-order')} onOpenOrder={openOrder} />;
       case 'pickup-counter': return canViewPickup ? <Suspense fallback={<div style={{padding:24}}>Loading Pickup Counter...</div>}><PickupCounter permissions={permissions} initialCustomer={linkedCustomer} onOpenOrder={openOrder} onOpenCustomer={openCustomer}/></Suspense> : <Dashboard canViewFinance={permissions.includes('view_finance')} onOpenTarget={openTarget} onOpenFocus={canViewAi?()=>navigate('customer-focus'):undefined} adminOrders={adminData?.orders} onQuickOrder={() => navigate('create-order')} onOpenOrder={openOrder} />;
-      case 'create-order': return <Suspense fallback={<div style={{padding:24}}>Loading Create Order...</div>}><CreateOrder key={linkedPayment?.transactionId||'new-order'} permissions={permissions} onOpenOrder={openOrder} onOpenDrafts={()=>navigate('draft-orders')} linkedPayment={linkedPayment} initialCustomer={aiCustomer} /></Suspense>;
+      case 'create-order': return <Suspense fallback={<div style={{padding:24}}>Loading Create Order...</div>}><CreateOrder key={linkedPayment?.transactionId||addonParent||'new-order'} addonParent={addonParent} addonPaymentMode={addonPaymentMode} permissions={permissions} onOpenOrder={openOrder} onOpenDrafts={()=>navigate('draft-orders')} linkedPayment={linkedPayment} initialCustomer={aiCustomer} /></Suspense>;
       case 'payments': return <Payments onOpenOrder={openOrder} canManage={permissions.includes('verify_payments')} />;
       case 'finance': return permissions.includes('view_finance') ? <Finance canManage={permissions.includes('manage_finance')} onOpenOrder={openOrder} onOpenSettings={()=>{navigate('settings');window.requestAnimationFrame(()=>document.getElementById('material-cost-settings')?.scrollIntoView({block:'start'}));}} /> : <Dashboard canViewFinance={permissions.includes('view_finance')} onOpenTarget={openTarget} onOpenFocus={canViewAi?()=>navigate('customer-focus'):undefined} adminOrders={adminData?.orders} onQuickOrder={() => navigate('create-order')} onOpenOrder={openOrder} />;
       case 'draft-orders': return permissions.includes('view_finance') ? <DraftWorkspace initialQuery={aiDraftQuery} initialTab={aiDraftQuery?'all':initialDraftTab} canManage={permissions.includes('manage_finance')} onOpenOrder={openOrder} onCreateOrder={()=>navigate('create-order')} /> : <Dashboard canViewFinance={permissions.includes('view_finance')} onOpenTarget={openTarget} onOpenFocus={canViewAi?()=>navigate('customer-focus'):undefined} adminOrders={adminData?.orders} onQuickOrder={() => navigate('create-order')} onOpenOrder={openOrder} />;
       case 'daily-business-report': return permissions.includes('view_finance') ? <DailyBusinessReport /> : <Dashboard adminOrders={adminData?.orders} onQuickOrder={() => navigate('create-order')} onOpenOrder={openOrder} />;
-      case 'qrpay-summary': return permissions.includes('view_finance') ? <QrPayDailySummary canManage={permissions.includes('manage_finance')} onCreateOrder={permissions.includes('create_order')&&permissions.includes('verify_payments')?createOrderFromQrPay:undefined} onOpenOrder={openOrder} /> : <Dashboard canViewFinance={permissions.includes('view_finance')} onOpenTarget={openTarget} onOpenFocus={canViewAi?()=>navigate('customer-focus'):undefined} adminOrders={adminData?.orders} onQuickOrder={() => navigate('create-order')} onOpenOrder={openOrder} />;
+      case 'qrpay-summary': return permissions.includes('view_finance') ? <QrPayDailySummary canManage={permissions.includes('manage_finance')} onCreateOrder={permissions.includes('create_order')&&permissions.includes('verify_payments')?createOrderFromQrPay:undefined} onCreateAddon={permissions.includes('create_order')&&permissions.includes('verify_payments')?(p)=>createOrderFromQrPay(p,true):undefined} onOpenOrder={openOrder} /> : <Dashboard canViewFinance={permissions.includes('view_finance')} onOpenTarget={openTarget} onOpenFocus={canViewAi?()=>navigate('customer-focus'):undefined} adminOrders={adminData?.orders} onQuickOrder={() => navigate('create-order')} onOpenOrder={openOrder} />;
       case 'shipping': return <Shipping />;
       case 'clickup-queue': return <ClickUpQueue permissions={permissions} onOpenOrder={openOrder} />;
       case 'whatsapp-control': return <WhatsAppControl />;

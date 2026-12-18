@@ -82,11 +82,11 @@ function validBsuid(value: unknown) {
   return /^[A-Z]{2}\.(?:ENT\.)?[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/i.test(bsuid) ? bsuid : "";
 }
 
-async function reviewAction(action: string, token: string, payload: JsonObject) {
+async function reviewAction(action: string, token: string, payload: JsonObject, sendWhatsapp?: boolean) {
   const r = await fetch(`${SUPABASE_URL}/functions/v1/qrpay-draft-review`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action, token, payload }),
+    body: JSON.stringify({ action, token, payload, whatsapp_opt_in: sendWhatsapp }),
   });
   const data = await r.json().catch(() => null);
   if (!r.ok || data?.ok === false) throw new Error(data?.error || `Draft review ${r.status}`);
@@ -110,6 +110,21 @@ async function enableOrderNotification(orderId: string, enabled: boolean) {
   }
 }
 
+async function readAddonParent(ref: unknown) {
+  const no=String(ref||"").trim().toUpperCase();
+  if(!/^IC[0-9]{6}-[0-9]+$/.test(no)) throw new Error("Order ID asal tidak sah.");
+  const p=await rpc("icetak_admin_addon_parent",{p_order_no:no});
+  if(!p?.id || !p.customer?.phone) throw new Error("Order asal tidak layak atau identiti tidak lengkap.");
+  return p;
+}
+async function readAddonBank(ref: unknown) {
+  const tx=String(ref||"").trim();
+  if(!tx || tx.length>180) throw new Error("Masukkan rujukan transaksi bank yang tepat.");
+  const payment=await rpc("icetak_admin_addon_bank",{p_transaction_id:tx});
+  if(!payment?.transaction_id) throw new Error("Transaksi tiada, sudah digunakan atau tidak unik.");
+  return payment;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ success: false, error: "Method not allowed" }, 405);
@@ -124,6 +139,24 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({})) as JsonObject;
     const action = String(body.action || "").trim();
 
+    if (action === "addon_context") {
+      if (!canCreate) return json({ success: false,error:"Create Order permission required" },403);
+      const p=await readAddonParent(body.parent_order_no);
+      const c=p.customer;
+      return json({success:true,parent:{order_no:p.order_no,date_need:p.date_need,delivery:p.delivery,can_combine:p.can_combine,
+        customer:{name:c.name,phone:c.phone,addressLine1:c.address_line1,postcode:c.postcode,city:c.city,state:c.state}}});
+    }
+    if (action === "addon_packing") {
+      if (!admin.permissions.some(p=>["view_orders","edit_order","create_order","approve_production"].includes(p))) return json({success:false,error:"Orders permission required"},403);
+      const ref=String(body.order_no||"").trim().toUpperCase();
+      if(!/^IC[0-9]{6}-[0-9]+$/.test(ref)) return json({success:false,error:"Order ID tidak sah"},400);
+      const [o]=await rest(`orders?order_no=eq.${encodeURIComponent(ref)}&select=id&limit=1`);
+      return json({success:true,packing:o ? await rpc("icetak_addon_shipping_context",{p_order_id:o.id}) : null});
+    }
+    if (action === "addon_bank_lookup") {
+      if (!canCreate || !admin.permissions.includes("verify_payments")) return json({success:false,error:"Verify Payments permission required"},403);
+      return json({success:true,payment:await readAddonBank(body.transaction_id)});
+    }
     if (action === "compose_order") {
       if (!canCompose) return json({ success: false, error: "Create Order permission required" }, 403);
       const operation = String(body.operation || "").trim();
@@ -142,6 +175,30 @@ Deno.serve(async (req) => {
         : null;
       if (!raw) return json({ success: false, error: "Order payload required" }, 400);
 
+      const parent=body.parent_order_no ? await readAddonParent(body.parent_order_no) : null;
+      if (parent && !canCreate) return json({success:false,error:"Create Order permission required"},403);
+      if (parent && !["save_draft","send_customer","confirm_qrpay"].includes(operation)) return json({success:false,error:"Laluan pembayaran add-on tidak disokong."},400);
+      delete raw.combine_with_order_id;
+      delete raw.icetak_addon;
+      const combine=Boolean(parent && body.combine_shipment===true);
+      // Preserve allow-listed customer fields and lock the recipient to the original
+      // snapshot for a shared parcel, regardless of client-provided values.
+      if(parent){
+        raw.whatsapp_identity={};
+        raw.customer=combine
+          ? parent.customer
+          : {...(typeof raw.customer==="object" && raw.customer!==null && !Array.isArray(raw.customer)?raw.customer:{}),name:parent.customer.name,phone:parent.customer.phone};
+        if(combine){
+          if(!parent.can_combine) return json({success:false,error:"Parcel asal sudah dikunci. Pilih penghantaran berasingan."},409);
+          raw.delivery=parent.delivery;
+          raw.free_shipping=parent.delivery!=="pickup";
+          raw.delivery_fee=0;
+          raw.combine_with_order_id=parent.id;
+        }
+        raw.icetak_addon={parent_id:parent.id,parent_no:parent.order_no,combine};
+        raw.smart_scheduling_mode="fixed";
+        raw.admin_remark=[String(raw.admin_remark||"").trim(),"Tambahan kepada "+parent.order_no].filter(Boolean).join("\n");
+      }
       const customer = raw.customer && typeof raw.customer === "object" && !Array.isArray(raw.customer)
         ? raw.customer as JsonObject
         : {};
@@ -205,6 +262,20 @@ Deno.serve(async (req) => {
         evidence: { ...sourceEvidence, source: "admin_order_composer", manual_order: true, actor: admin.username, whatsapp_identity: whatsappIdentity },
       };
       const requestKey = `admin-compose:${requestId}`;
+      if(parent){
+        const [old]=await rest(`qrpay_order_drafts?request_key=eq.${encodeURIComponent(requestKey)}&select=id,order_id,order_no,customer_review_token,admin_approved_at,status,working_draft&limit=1`);
+        if(old && (old.working_draft?.icetak_addon?.parent_id!==parent.id || old.working_draft?.icetak_addon?.combine!==combine)) {
+          return json({success:false,error:"Versi draf berbeza. Buka semula order sebelum ubah penghantaran."},409);
+        }
+        if(old?.order_id) return json({success:true,duplicate:true,draft_id:old.id,order_db_id:old.order_id,order_no:old.order_no});
+        if(old?.admin_approved_at && operation==="send_customer" && old.customer_review_token) {
+          return json({success:true,duplicate:true,draft_id:old.id,customer_link:`https://shop.decocake.my/order-review?token=${encodeURIComponent(old.customer_review_token)}`});
+        }
+        if(operation==="confirm_qrpay"){
+          if(body.bank_evidence_confirmed!==true || body.confirm_mismatch===true) return json({success:false,error:"Semak rujukan bank, pengirim, masa dan jumlah."},400);
+          await readAddonBank(body.transaction_id);
+        }
+      }
       let draft = await rpc("icetak_create_generic_order_draft", {
         p_source_type: "admin_manual",
         p_conversation_id: null,
@@ -252,7 +323,7 @@ Deno.serve(async (req) => {
       if (Number(draft.draft_total || 0) <= 0) return json({ success: false, error: "Order total must be more than RM0", draft_id: draft.id }, 400);
 
       if (operation === "send_customer") {
-        const approved = await reviewAction("approve_customer", token, payload);
+        const approved = await reviewAction("approve_customer", token, payload, parent ? false : undefined);
         return json({ success: true, action: operation, draft_id: draft.id, review_token: token, review_link: reviewLink, customer_sent: Boolean(approved?.customer?.sent), customer_link: approved?.customer?.link || null });
       }
 
@@ -290,7 +361,9 @@ Deno.serve(async (req) => {
       } else {
         const transactionId = String(body.transaction_id || "").trim();
         if (!transactionId || transactionId.length > 180) return json({ success: false, error: "Valid QRPay transaction required" }, 400);
-        const matched = await rpc("icetak_admin_link_payment_to_draft_and_finalize", {
+        const matched = parent ? await rpc("icetak_admin_confirm_addon_payment",{
+          p_transaction_id:transactionId,p_draft_id:draft.id,p_actor:admin.username,
+        }) : await rpc("icetak_admin_link_payment_to_draft_and_finalize", {
           p_transaction_id: transactionId,
           p_draft_id: draft.id,
           p_actor: admin.username,
@@ -310,7 +383,7 @@ Deno.serve(async (req) => {
       const orderDbId = String(result.order_db_id || nestedOrder.order_db_id || refreshedDraft.order_id || "").trim();
       const orderUuid = /^[0-9a-f-]{36}$/i.test(orderDbId) ? orderDbId : "";
       const orderNo = String(result.order_no || nestedOrder.order_no || nestedOrder.order_id || refreshedDraft.order_no || result.order_id || "").trim();
-      const notification = await enableOrderNotification(orderUuid, body.notify_whatsapp === true);
+      const notification = await enableOrderNotification(orderUuid, !parent && body.notify_whatsapp === true);
       return json({ success: true, action: operation, ...result, draft_id: draft.id, review_token: token, review_link: reviewLink, order_db_id: orderUuid || null, order_id: orderNo, order_no: orderNo, notification });
     }
 
