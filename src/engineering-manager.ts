@@ -14,9 +14,12 @@ export function mountEngineeringManager(host:HTMLElement){
  function status(s:string){const e=body.querySelector<HTMLElement>('[data-mgr-status]');if(e)e.textContent=s;}
  function render(){
   const a=arr(snapshot?.agents),tasks=arr(snapshot?.stopped_tasks);
+  // Fail closed until the owner-only backend advertises the versioned CAS scope-edit contract.
+  const scopeEditAvailable=snapshot?.scope_edit_version===1;
+  const scopeEditor=(x:Row)=>scopeEditAvailable&&x.enabled&&!x.busy?'<details><summary>Edit Permission</summary><form data-mgr-edit-scope class="eng-manager-form"><input type="hidden" name="agent" value="'+esc(x.id)+'"><label>Resource exact (satu setiap baris)<textarea name="resources" required rows="6">'+esc(arr(x.resources).join('\n'))+'</textarea></label><p class="eng-hint">Semak skop yang ditambah dan dibuang sebelum simpan. Tiada wildcard atau auto-deploy. Credential kekal; permintaan ditolak jika grant berubah atau agent tidak idle.</p><button type="submit" class="rm-btn">Review permission change</button></form></details>':'';
   body.innerHTML='<p role="status" data-mgr-status></p><h4>Agent roster</h4><p class="eng-hint">Snapshot '+esc(snapshot?.server_time?showTime(snapshot.server_time):'—')+' · '+esc(snapshot?.complete===true?'Lengkap dalam had':'Tidak lengkap — pelan disekat')+'</p>'+
-  (a.length?a.map(x=>'<div class="eng-line"><strong>'+esc(x.label)+'</strong><span>ID agent '+esc(x.id)+'</span><span>'+esc(x.enabled?(x.busy?'Ada kerja berdaftar':'Credential aktif; bukan bukti sesi berjalan'):'Tidak aktif')+' · tamat '+esc(showTime(x.expires_at))+'</span><span>'+esc(arr(x.resources).join(', '))+'</span><button type="button" class="rm-cancel" data-mgr-revoke="'+esc(x.id)+'" '+(x.revoked_at?'disabled':'')+'>Revoke credential</button></div>').join(''):'<p class="eng-empty">Belum ada agent berdaftar.</p>')+
-  '<h4>Aktiviti Developer MCP</h4><p class="eng-hint">50 rekod terkini. Cadangan perubahan dan semakan release masih memerlukan keputusan pemilik. Tiada deploy automatik.</p><button type="button" data-mgr-activity class="rm-cancel">Semak aktiviti</button><div class="eng-activity" data-mgr-records aria-live="polite"></div>'+
+  (a.length?a.map(x=>'<div class="eng-line"><strong>'+esc(x.label)+'</strong><span>ID agent '+esc(x.id)+'</span><span>'+esc(x.enabled?(x.busy?'Ada kerja berdaftar':'Credential aktif; bukan bukti sesi berjalan'):'Tidak aktif')+' · tamat '+esc(showTime(x.expires_at))+'</span><span>'+esc(arr(x.resources).join(', '))+'</span>'+scopeEditor(x)+'<button type="button" class="rm-cancel" data-mgr-revoke="'+esc(x.id)+'" '+(x.revoked_at?'disabled':'')+'>Revoke credential</button></div>').join(''):'<p class="eng-empty">Belum ada agent berdaftar.</p>')+
+  (scopeEditAvailable?'':'<p class="eng-hint">Edit Permission belum tersedia pada backend ini. Daftar/revoke sedia ada kekal.</p>')+'<h4>Aktiviti Developer MCP</h4><p class="eng-hint">50 rekod terkini. Cadangan perubahan dan semakan release masih memerlukan keputusan pemilik. Tiada deploy automatik.</p><button type="button" data-mgr-activity class="rm-cancel">Semak aktiviti</button><div class="eng-activity" data-mgr-records aria-live="polite"></div>'+
   developerQuickStart()+'<h4>Daftar credential engineering</h4><p class="eng-hint">Token raw dijana dalam browser dan dipaparkan sekali sahaja. Simpan terus dalam secret configuration client; jangan tampal dalam chat, repo atau log.</p><form data-mgr-enroll class="eng-manager-form"><label>Nama agent<input name="label" required maxlength="120" placeholder="Roi / Codex / Work"></label><label>Resource exact (satu setiap baris)<textarea name="resources" required rows="3" placeholder="module:autodraft"></textarea></label><label>Tempoh (hari, 1–30)<input name="days" required type="number" min="1" max="30" value="1"></label>'+developerEnrollment()+'<button type="submit" class="rm-btn">Daftar credential</button></form>'+
   '<div data-mgr-token hidden><strong data-mgr-new-id></strong><p>Salin token sekali ini ke secret configuration agent. Selepas tutup, token tidak boleh dibaca semula.</p><input data-mgr-secret type="password" readonly autocomplete="off" spellcheck="false" aria-label="Credential sekali sahaja"><button type="button" class="rm-cancel" data-mgr-copy>Salin token</button><button type="button" class="rm-cancel" data-mgr-clear>Padam paparan token</button></div>'+
   '<h4>Handoff task tersekat</h4><form data-mgr-assign class="eng-manager-form"><label>Task<select name="task" required><option value="">Pilih task</option>'+tasks.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.title||x.id)+' · '+esc(x.status)+'</option>').join('')+'</select></label><label>Agent penerima<select name="agent" required><option value="">Pilih agent</option>'+a.filter(x=>x.enabled).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.label)+'</option>').join('')+'</select></label><button type="submit" class="rm-btn">Assign handoff</button></form>'+
@@ -43,8 +46,26 @@ export function mountEngineeringManager(host:HTMLElement){
   if(!host.isConnected||!opened)return;
   oneTime=token;const field=body.querySelector<HTMLInputElement>('[data-mgr-secret]')!,panel=body.querySelector<HTMLElement>('[data-mgr-token]')!;panel.querySelector<HTMLElement>('[data-mgr-new-id]')!.textContent=label+' · ID agent '+id;field.value=token;panel.hidden=false;form.reset();panel.scrollIntoView({block:'nearest'});status('Credential didaftarkan. Salin token sebelum refresh atau tutup.');
  }
+ async function editScope(form:HTMLFormElement){
+  if(snapshot?.scope_edit_version!==1)throw Error('Backend Edit Permission belum tersedia.');
+  if(oneTime)throw Error('Simpan token terdahulu dan padam paparannya dahulu.');
+  const f=new FormData(form),id=String(f.get('agent')||'');
+  const old=arr(snapshot?.agents).find(a=>a.id===id);
+  if(!old?.enabled||old.busy)throw Error('Agent mesti aktif dan idle.');
+  const expected=validateResources(arr(old.resources).slice());
+  const resources=validateResources(String(f.get('resources')||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean));
+  const added=resources.filter(x=>!expected.includes(x)),removed=expected.filter(x=>!resources.includes(x));
+  if(!added.length&&!removed.length){status('Tiada perubahan permission.');return;}
+  if(!window.confirm('Ubah permission '+old.label+'?\nTambah: '+(added.join(', ')||'—')+'\nBuang: '+(removed.join(', ')||'—')+'\nCredential kekal; tiada release atau deploy automatik.'))return;
+  const fresh=await rpc('icetak_engineering_manager_context');
+  const current=arr(fresh?.agents).find(a=>a.id===id);
+  if(fresh?.scope_edit_version!==1||fresh?.complete!==true||!current?.enabled||current.busy||JSON.stringify(arr(current.resources).slice().sort())!==JSON.stringify(expected.slice().sort()))throw Error('Roster atau grant berubah. Refresh dan semak semula.');
+  const changed=await rpc('icetak_engineering_update_agent_resources',{p_agent:id,p_expected_resources:expected,p_resources:resources});
+  if(changed?.id!==id||JSON.stringify(arr(changed.resources).slice().sort())!==JSON.stringify(resources.slice().sort()))throw Error('Perubahan tidak dapat disahkan. Semak roster dahulu.');
+  await load();status('Permission dikemas kini. Semak scope baharu melalui MCP bootstrap.');
+ }
  async function mutate(work:()=>Promise<void>){if(busy)return;busy=true;try{await work();}catch(e){status(String(e));}finally{busy=false;}}
- host.addEventListener('submit',e=>{const form=e.target as HTMLFormElement;if(!form.matches('[data-mgr-enroll],[data-mgr-assign]'))return;e.preventDefault();void mutate(async()=>{if(form.matches('[data-mgr-enroll]'))return enroll(form);
+ host.addEventListener('submit',e=>{const form=e.target as HTMLFormElement;if(!form.matches('[data-mgr-enroll],[data-mgr-assign],[data-mgr-edit-scope]'))return;e.preventDefault();void mutate(async()=>{if(form.matches('[data-mgr-edit-scope]'))return editScope(form);if(form.matches('[data-mgr-enroll]'))return enroll(form);
   const f=new FormData(form),task=String(f.get('task')||''),agent=String(f.get('agent')||'');
   if(!task||!agent||!window.confirm('Assign task stopped kepada agent ini? Ini tidak melancarkan agent.'))return;
   await rpc('icetak_engineering_agent_admin',{p_action:'assign',p_agent:agent,p_task:task});await load();status('Handoff direkodkan. Agent mesti resume melalui MCP.');});});
