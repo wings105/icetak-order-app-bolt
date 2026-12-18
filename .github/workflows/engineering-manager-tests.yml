@@ -1,0 +1,71 @@
+name: Engineering Manager Tests
+on:
+  pull_request:
+    branches: [production]
+    paths:
+      - 'ops/engineering-hub-phase7/**'
+      - 'src/engineering-manager*'
+      - 'src/engineering-developer*'
+      - 'src/engineering-monitor*'
+      - '.github/workflows/engineering-manager-tests.yml'
+  push:
+    branches: [feat/engineering-manager-phase7-20261216]
+permissions:
+  contents: read
+jobs:
+  monitor-sql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: engineering_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d engineering_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Isolated owner read and ACL tests
+        env:
+          PGPASSWORD: isolated-fixture-only
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGDATABASE: engineering_test
+        run: |
+          set -euo pipefail
+          cmp ops/engineering-hub-phase6/agent_access.sql supabase/migrations/20261216150806_icetak_engineering_scoped_agents_phase6.sql
+          for f in ops/engineering-hub-phase2/fixture.sql ops/engineering-hub-phase2/registry.sql ops/engineering-hub-phase3/leases.sql ops/engineering-hub-phase4/release.sql ops/engineering-hub-phase5/monitor.sql ops/engineering-hub-phase6/agent_access.sql ops/engineering-hub-phase7/manager.sql ops/engineering-hub-phase7/test_manager.sql; do psql -X -v ON_ERROR_STOP=1 -f "$f"; done
+  monitor-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --include=dev
+      - run: python3 -m pip install --user playwright==1.51.0
+      - run: python3 -m playwright install --with-deps chromium
+      - name: Render actual route with isolated API fixture
+        env:
+          VITE_SUPABASE_URL: https://fixture.supabase.co
+          VITE_SUPABASE_ANON_KEY: fixture-publishable-key
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 > /tmp/engineering-vite.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:5173/roadmap/ >/dev/null; then break; fi; sleep 1; done
+          python3 ops/engineering-hub-phase7/test_browser.py
+  planner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
+      - run: deno test ops/engineering-hub-phase7/plan_test.ts

@@ -1,0 +1,28 @@
+name: Engineering PR Preflight
+on:
+  pull_request:
+    branches: [production]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      # Trusted base code only. No execution of PR source with token.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Inspect baseline and open PR overlap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f ops/engineering-hub-phase4/pr_guard.py ]; then
+            echo "Bootstrap: trusted base does not yet contain guard; not enforced"
+            exit 0
+          fi
+          python3 ops/engineering-hub-phase4/pr_guard.py

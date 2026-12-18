@@ -26,6 +26,9 @@ globalThis.fetch=async(input,init={})=>{
   if(n==='customer_design_review_jobs')return Response.json(previous);
   if(n==='icetak_project_clickup_work')return Response.json({});
  }
+ if(u.hostname==='api.clickup.com'&&u.pathname.endsWith('/field/'+noticeId)&&method==='POST'){
+  routeWrites.push(body);current.custom_fields[1].value=body.value;return new Response(null,{status:204});
+ }
  if(u.hostname==='api.clickup.com'&&u.pathname.endsWith('/task/'+id)){
   if(method==='GET')return Response.json(current);
   if(method==='PUT'){writes.push(body);current.status.status=body.status;return Response.json(current);}
@@ -37,6 +40,23 @@ const post=async(body,auth=true)=>{
  const r=await handle(new Request('https://fixture.supabase.co',{method:'POST',headers:{'content-type':'application/json',...(auth?{authorization:'Bearer staff'}:{})},body:JSON.stringify({task_id:id,...body})}));
  return {status:r.status,data:await r.json()};
 };
+const noticeId='a8d00473-0010-4310-a0f0-aea2cf1a2f67',routeWrites=[];
+current.date_updated='100';
+current.custom_fields.push({id:noticeId,type:'labels',type_config:{options:[{id:'wa',label:'REVIEW-WA'},{id:'shop',label:'Review ke ShopeeChat'},{id:'stop',label:'No Review'}]},value:['other','wa']});
+current.custom_fields.push({name:'Job',type:'labels',type_config:{options:[{id:'job',label:'Acrylic cake topper'}]},value:['job']});
+const inspect={action:'workspace_info'};
+assert.equal((await post(inspect,false)).status,403);
+const info=(await post(inspect)).data;
+assert.equal(info.images[0].id,'art');assert.equal(info.route,'whatsapp');
+const change={action:'set_route',channel:'shopee',updated:'100',previous:'whatsapp'};
+assert.equal((await post(change,false)).status,403);
+assert.equal((await post({...change,updated:'99'})).status,409);
+current.custom_fields[1].value.push('stop');
+assert.equal((await post(change)).status,409);current.custom_fields[1].value.pop();
+assert.equal((await post(change)).data.route,'shopee');
+assert.equal((await post(change)).status,409);
+assert.deepEqual(routeWrites,[{value:['other','shop']}]);
+assert.equal((await post({action:'move_to_review',channel:'whatsapp'})).status,409);
 const handoff={action:'move_to_review',source_attachment_id:'art'};
 assert.equal((await post(handoff,false)).status,403);
 assert.equal((await post({action:'send',channel:'shopee'})).status,409);

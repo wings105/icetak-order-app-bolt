@@ -2,10 +2,10 @@ import {useEffect,useRef,useState} from 'react';
 import {supabase} from '../lib/supabase';
 import './CustomerConversationTest.css';
 
-type Input={role:'customer'|'staff';text:string;ref?:string;choice?:string;sample?:boolean};
-type Wording={kind:'prompt'|'faq';original:string;answer:string;version:number;channels:string[];id?:string};
+type Input={more?:boolean;role:'customer'|'staff';text:string;ref?:string;choice?:string;sample?:boolean};
+type Wording={kind:'prompt'|'faq';original:string;answer:string;version:number;channels:string[];id?:string;sampleLinks?:string[]};
 type Edit={index:number;target:Wording;value:string};
-type Result={wording?:Wording;buttons?:boolean;action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
+type Result={mayUseGPT?:boolean;ack?:string;wording?:Wording;buttons?:boolean;action:string;text:string;reason:string;source:string;policy:string;faq?:{title:string;version:number;reference:string}};
 type Entry={role:'customer'|'staff'|'assistant'|'notice';text:string;index:number;result?:Result};
 type Session={transcript:Entry[];waitingForStaff:boolean;complete:boolean;remaining:number;policy:string};
 function encode(file:File){
@@ -60,7 +60,10 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
    if((file||turns.length)&&!window.confirm('Mulakan conversation baharu? Perbualan ujian ini akan dikosongkan.'))return;
    remove();setEdit(undefined);setSavedAt(undefined);setNotice('');setChannel(next);if(next!=='whatsapp')setScenario('');setTurns([]);setSession(undefined);setText('');setRole('customer');setError('');
  };
- const send=async(paid=false,choice='',label='')=>{
+ const lines=text.split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
+ const allowGroup=role==='customer'&&!file&&!session?.waitingForStaff;
+ const send=async(paid=false,choice='',label='',group=false)=>{
+   if(group&&(!allowGroup||lines.length<2||lines.length>(session?.remaining??20)))return;
    if(edit||lock.current||(!text.trim()&&!file&&!label)||(file&&(!paid||!canUpload||!available||role!=='customer'||session?.waitingForStaff))||session?.complete||session?.remaining===0)return;
    lock.current=true;setBusy(true);setError('');
    const turn:Input=label?{role:'customer',text:label,...(choice?{choice}:{sample:true})}:{role,text:text.trim()};
@@ -74,7 +77,8 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
        setNotice(result.data.cached?'Bacaan terdahulu digunakan. Tiada panggilan baharu.':'Bacaan Vision direkod. Semak fail asal untuk ejaan dan ukuran.');
        onRead?.();
      }
-     const next=[...turns,turn];
+     const additions:Input[]=group?lines.map((value,i)=>({role:'customer',text:value,...(i<lines.length-1?{more:true}:{})})):[turn];
+     const next=[...turns,...additions];
      const {data,error:problem}=await supabase.functions.invoke('customer-agent',{body:{action:'conversation',payload:sessionInput(next)}});
      if(problem||!data?.ok)throw Error(data?.error||'Ujian gagal. Mesej belum dimasukkan. Cuba lagi.');
      remove();setSavedAt(undefined);setSession(data.session);setTurns(next);setText('');setRole('customer');
@@ -84,7 +88,7 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
  const done=session?.complete||session?.remaining===0;
  return <section className="ca-conversation">
    <div className="ca-row"><h3>Uji conversation penuh</h3><span className="ca-pill">Simulasi</span></div>
-   <p>Jadi customer dan sambung chat sampai confirmation. Guna SOP, FAQ dan katalog semasa. Teks tanpa GPT. Tiada mesej kepada pelanggan atau order sebenar.</p>
+   <p>Jadi customer dan sambung chat sampai confirmation. Guna SOP, FAQ dan katalog semasa. Ujian teks terus memaparkan jawapan tanpa menunggu atau menggunakan GPT. Tiada mesej kepada pelanggan atau order sebenar.</p>
    <div className="ca-row">
      <label>Saluran ujian<select value={channel} disabled={busy||!!edit} onChange={e=>reset(e.target.value)}>
        <option value="whatsapp">WhatsApp</option><option value="shopee">Shopee</option>
@@ -92,7 +96,7 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
      {manage&&turns.length>0&&!edit&&<button type="button" disabled={busy} onClick={()=>void apply(true)}>Muat semula sesi</button>}
      <button disabled={busy||!!edit||(!turns.length&&!file)} onClick={()=>reset()}>Conversation baharu</button>
    </div>
-   {manage&&<small>Betulkan ayat pada balasan admin. Harga, pautan dan pengesahan order dikawal sistem.</small>}
+   {manage&&<small>Betulkan ayat pada balasan admin. Untuk contoh acrylic di WhatsApp, boleh masukkan pautan Galeri dan Mockup. Harga dan pengesahan order dikawal sistem.</small>}
    {channel==='whatsapp'&&<label>Profil ujian WhatsApp<select value={scenario} disabled={busy||!!turns.length} onChange={e=>setScenario(e.target.value)}>
     <option value="">SOP biasa</option><option value="trusted">Pickup dipercayai</option><option value="regular">Pelanggan biasa</option>
     <option value="prepaid">Prepaid sahaja</option><option value="manual">Staf sahaja</option>
@@ -100,11 +104,14 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
    {scenario&&<p>Profil rekaan · edible 6 inci bulat · 4 pickup · had contoh RM100. Cuba “nak repeat macam biasa” atau “nak acrylic A6 gold 1 pc nama "Aina" pickup” dan beri tarikh. Tiada order atau caj untuk gambar contoh.</p>}
    {!turns.length&&<div className="ca-row ca-examples"><span>Cuba mula dengan</span>
      {['Nak order edible','Nak order acrylic','Nak order printed topper'].map(q=><button key={q} disabled={busy} onClick={()=>{setText(q);input.current?.focus();}}>{q}</button>)}
+     <button type="button" disabled={busy} onClick={()=>{setText('Salam kak\nNak order edible\n6 inch\nBulat');input.current?.focus();}}>Contoh 4 mesej</button>
    </div>}
    <div className="ca-chatlog" ref={log} role="log" aria-label="Conversation ujian" aria-live="polite" aria-busy={busy}>
      {!session&&<p className="ca-chat-empty">Taip mesej pertama sebagai customer.</p>}
      {session?.transcript.map((entry,i)=><div key={i} className={'ca-bubble ca-bubble-'+entry.role}>
        <small>{entry.role==='customer'?'Customer':entry.role==='staff'?'Staf · balasan manual dalam simulasi':entry.role==='assistant'?'Admin Pelanggan':'Status simulasi'}</small>
+       {entry.role==='notice'&&entry.result?.mayUseGPT&&<p>Dalam Auto, GPT boleh bantu faham soalan ini jika akses dan kuota tersedia. Ujian teks ini guna SOP sahaja.</p>}
+       {entry.role==='notice'&&entry.result?.ack&&<div className="ca-ack"><small>Jika masih perlu staf dan Auto dibenarkan · sekali sahaja</small>{entry.result.ack}</div>}
        <div>{entry.text}</div>
        {manage&&entry.role==='assistant'&&entry.result?.wording&&<>
          <div className="ca-word-row" data-saved={savedAt===entry.index?'yes':undefined}>
@@ -118,7 +125,17 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
          {edit?.index===entry.index&&<div className="ca-word-editor">
            <label>Ayat balasan<textarea ref={editor} rows={3} maxLength={600} value={edit.value} disabled={busy}
              onChange={e=>{setEditError('');setEdit({...edit,value:e.target.value});}}/></label>
-           <small>{edit.target.kind==='faq'?'Kemas kini FAQ dan semua soalan sepadannya':'Guna untuk semua soalan dengan ayat panduan yang sama'} di {edit.target.channels.map(c=>c==='whatsapp'?'WhatsApp':'Shopee').join(' dan ')}. Berkuat kuasa bila disimpan. Tiada mesej dihantar.</small>
+           <small>{edit.target.sampleLinks?'Guna untuk permintaan contoh design acrylic sahaja':edit.target.kind==='faq'?'Kemas kini FAQ dan semua soalan sepadannya':'Guna untuk semua soalan dengan ayat panduan yang sama'} di {edit.target.channels.map(c=>c==='whatsapp'?'WhatsApp':'Shopee').join(' dan ')}. Berkuat kuasa bila disimpan. Tiada mesej dihantar.</small>
+           {edit.target.sampleLinks&&<>
+             <small>Boleh tampal link kedai dengan atau tanpa https:// atau tambah di bawah.</small>
+             <div className="ca-row">{edit.target.sampleLinks.map(url=>{
+               const value=[edit.value.trimEnd(),url].filter(Boolean).join('\n');
+               const present=edit.value.includes(url.replace(/^https:\/\//,'').replace(/\/$/,''));
+               return <button key={url} type="button" disabled={busy||present||value.length>600} onClick={()=>{
+                 setEditError('');setEdit({...edit,value});editor.current?.focus();
+               }}>{url.endsWith('/mockup/')?'Mockup kek':'Galeri acrylic'}{present?' ✓':' +'}</button>;
+             })}</div>
+           </>}
            {edit.target.kind==='faq'&&entry.text.trim()!==edit.target.answer.trim()&&<small>Pautan katalog kekal automatik.</small>}
            {editError&&<p role="alert">{editError}</p>}
            <div className="ca-row">
@@ -138,7 +155,7 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
      </div>)}
      {busy&&!edit&&<p role="status">Admin sedang menyemak…</p>}
    </div>
-   {session?.waitingForStaff&&<p className="ca-chat-handoff">Kes ini perlu staf. Pilih Balasan staf untuk menyambung sebagai staf. Teks ini hanya digunakan dalam sesi ujian.</p>}
+   {session?.waitingForStaff&&<p className="ca-chat-handoff">Kes ini perlu staf. Dalam Auto, semak notifikasi di bahagian atas admin. Pilih Balasan staf untuk sambung ujian. Tiada mesej sebenar dihantar.</p>}
    {!edit&&scenario&&!session?.waitingForStaff&&!session?.complete&&session?.remaining!==0&&<div className="ca-row">
      {session?.transcript.slice(-1)[0]?.result?.buttons&&[['ok','Betul'],['edit','Ubah'],['staff','Tanya admin']].map(([cmd,label])=>
        <button key={cmd} disabled={busy||!!file||!!text} onClick={()=>void send(false,cmd,label)}>{label}</button>)}
@@ -170,7 +187,9 @@ export default function CustomerConversationTest({manage,canUpload,available,onR
      </div>}
      <div className="ca-row">{file?<button className="ca-main" disabled={busy||!available} type="button" onClick={()=>void send(true)}>{busy?'Menyemak…':'Hantar ujian & baca dengan Vision (bercaj)'}</button>:
        <button className="ca-main" disabled={busy||!text.trim()} type="submit">{busy?'Menyemak…':'Hantar mesej ujian'}</button>}
+       {allowGroup&&lines.length>1&&<button type="button" disabled={busy||lines.length>(session?.remaining??20)} onClick={()=>void send(false,'','',true)}>Hantar sebagai {lines.length} mesej</button>}
        <small>{session?session.remaining:20} mesej berbaki{!file&&' · Enter untuk hantar, Shift+Enter untuk baris baharu'}</small></div>
+     {allowGroup&&lines.length>1&&<small>{lines.length>(session?.remaining??20)?'Bilangan baris melebihi baki mesej ujian.':'Setiap baris berisi jadi satu mesej pelanggan. Agent semak semuanya sekali selepas baris terakhir.'}</small>}
    </form>}
    {notice&&<p role="status">{notice}</p>}
    {error&&<p role="alert">{error}</p>}

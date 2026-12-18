@@ -1,1 +1,5 @@
-body{margin:0}.acp-standalone{min-height:100dvh;padding:30px 36px;background:#f3f4f8}.acp-standalone .acp-page{max-width:1680px}.acp-standalone .acp-header{margin-top:0}.acp-standalone .acp-eyebrow:before{content:'iCetak · ';letter-spacing:1px}.acp-standalone .acp-footnote{margin-bottom:0}@media(max-width:700px){.acp-standalone{padding:20px 14px}}
+body{margin:0}
+.acp-standalone{min-height:100dvh;background:#f2f6f6}
+.acp-standalone .acp-page{max-width:none;--shell:0px;--gutter:clamp(14px,2vw,44px)}
+.acp-standalone .acp-page>.acp-header{border-radius:0}
+.acp-standalone .acp-footnote{padding-bottom:20px}

@@ -8,6 +8,16 @@ type Ports={
  checkout?:(data:Data)=>Promise<Data>;
  draft:(data:Data)=>Promise<Data>;
 };
+// Only exact device/platform notifications and known review responses are
+// routed away from staff. A customer question in a review chat stays visible.
+export function notice(channel:string,last:Data){
+ const text=String(last.text_content||last.caption||'').trim();
+ if(last.message_type==='system'&&/^(lulus design|ubah design|request edit|approve design)$/i.test(text))return 'REVIEW_FLOW';
+ if(channel==='shopee'&&last.source==='shopee_webhook'&&(last.message_type==='system'||
+   /^thank you for your shopping and comment\. feel free to visit our shop again\.$/i.test(text)))return 'SYSTEM_NOTICE';
+ if(last.sender_type==='system'||['notification','reaction','protocol'].includes(last.message_type))return 'SYSTEM_NOTICE';
+ return '';
+}
 export async function work(job:Data,p:Ports){
  const ticket={id:job.id,lease:job.lease};
  const finish=(state:string,reason='',extra:Data={})=>p.rpc('finish',{...ticket,state,reason,...extra});
@@ -19,15 +29,20 @@ export async function work(job:Data,p:Ports){
    const last=c?.messages?.at(-1);
    if(!c?.revision||c.id!==job.conversation_id||c.channel!==job.channel||last?.id!==job.message_id||
      !['auto','draft'].includes(read.mode))return await finish('staff','INVALID_CHAT');
+   const route=notice(c.channel,last);
+   if(route)return await finish('skipped',route,{result:{action:'ignore',source:'Inbox',text:''}});
    // Only current conversation data crosses this internal bridge. Media is fetched separately under the live job lease.
    const conversation={...c,messages:c.messages.slice(-20).map((m:Data)=>({...m,media_url:null}))};
-   const {result}=await p.plan({conversation,shop:read.shop,job:ticket,
+   const {result}=await p.plan({conversation,shop:read.shop,job:ticket,draftOnly:read.mode==='draft',
      flow:{options:read.options,cart:read.cart,offered:read.offered,choice:read.choice}});
    if(!result||!['reply','ignore','staff','pickup','prepaid','checkout'].includes(result.action))throw Error();
+   if(result.reason==='Review design sedang dikendalikan oleh aliran review'&&
+     /^(?:lulus design|approve design|ubah design|request edit|minta ubah|edit design|approved?|lulus)[!. ]*$/i.test(String(last.text_content||'').trim()))
+     return await finish('skipped','REVIEW_FLOW',{result:{action:'ignore',source:'Review design',text:''}});
+   if(read.mode==='draft')result.messageRevision=c.revision;
    if(result.action==='ignore')return await finish('skipped',result.reason,{result});
    if(result.action==='staff'){
-     await finish('staff',result.reason,{result});
-     if(result.pause&&read.mode==='auto')await p.rpc('pause',{conversation_id:c.id,paused:true});
+     await handoff(p,ticket,read,result);
      return;
    }
    const accepting=result.action==='checkout';
@@ -98,4 +113,41 @@ export async function work(job:Data,p:Ports){
    // A timeout after a send may mean the provider accepted it. Never retry it automatically.
    return await finish(reserved?'uncertain':'failed',reserved?'CHECK_RECEIPT':'CHECK_CONNECTION');
  }
+}
+
+// The customer only receives the fixed acknowledgement. A staff suggestion,
+// internal reason or generated text must never be copied into the send body.
+async function handoff(p:Ports,ticket:Data,read:Data,result:Data){
+ const c=read.conversation,wa=c.channel==='whatsapp';
+ const hold=(ready:boolean)=>p.rpc('hold',{...ticket,revision:c.revision,result,ready});
+ const ack=result.ack;
+ if(read.mode!=='auto'||!ack)return await hold(false);
+ let body:Data;
+ try{
+   if(wa){
+     const ids=c.identities.filter((i:Data)=>i.channel==='whatsapp'&&(i.phone||i.external_id));
+     if(ids.length!==1)return await hold(false);
+     const policy=await p.policy({conversation_id:c.id});
+     if(policy.ok!==true||policy.can_send!==true)return await hold(false);
+     body={request_id:'agent:'+ticket.id,type:'text',phone:ids[0].phone,bsuid:ids[0].external_id,message:ack};
+     const dry=await p.whatsapp({...body,dry_run:true});
+     if(dry.ok!==true||dry.dry_run!==true||dry.can_send!==true||dry.has_24h_window!==true||dry.conversation_id!==c.id)return await hold(false);
+   }else{
+     if(c.channel!=='shopee'||!read.shop||!c.external_customer_id)return await hold(false);
+     body={action:'send_text',approved:true,actor:'iCetak Customer Agent',conversation_id:c.id,request_id:ticket.id,revision:c.revision,text:ack};
+   }
+   const fresh=await p.rpc('read',ticket);
+   if(fresh.error)return;
+   if(fresh.mode!=='auto'||fresh.conversation?.revision!==c.revision||fresh.conversation.id!==c.id||
+      fresh.shop!==read.shop||fresh.conversation.external_customer_id!==c.external_customer_id||
+      JSON.stringify(fresh.conversation.identities)!==JSON.stringify(c.identities))return await hold(false);
+ }catch{return await hold(false);}
+ const claim=await hold(true);
+ if(claim.reserved!==true)return;
+ let receipt:string|undefined;
+ try{
+   const res=await (wa?p.whatsapp(body):p.shopee(body));
+   if(res.ok===true&&res.provider_message_id&&(!wa||res.conversation_id===c.id))receipt=String(res.provider_message_id);
+ }catch{/* Never retry an uncertain send. The staff queue is already open. */}
+ await p.rpc('hold_done',{...ticket,receipt}).catch(()=>{});
 }

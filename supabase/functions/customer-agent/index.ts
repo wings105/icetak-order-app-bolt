@@ -1,14 +1,19 @@
 import {correction,renderReply,restorePrompts,wordingPath} from './wording.ts';
+import {assistDraft} from './draft-assist.ts';
+import {orderContext} from './order-context.ts';
+import {fingerprint,mediaFacts,orderAnswer,propose,type Proposal} from './order-reply.ts';
 import {analyse,eligible,maxRequest,mediaError,protectedMedia,summary} from './media.ts';
 import { whatsappRules } from './dialogue.ts';
 import { canTeach, previewCorrection, publishedPath, revision, simulate, simulateConversation, validConversation } from './simulator.ts';
 import { installOpenAiTelemetry } from '../_shared/openai-telemetry.mjs';
 import { identity } from '../admin-ai-dashboard/analysis.ts';
-import { decide, history, manualBuyer, instructions, products, rules, staff, type Data, type Kind } from './policy.ts';
+import { decide, helpReply, history, manualBuyer, products, rules, staff, type Data, type Kind } from './policy.ts';
+import {classifyPrompt,contextForGPT,intents,needsHelp} from './help.ts';
 
 const base=Deno.env.get('SUPABASE_URL')!;
 const key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const model=Deno.env.get('ICETAK_CUSTOMER_MODEL')||'gpt-4.1-mini';
+const fallbackModel=Deno.env.get('ICETAK_CUSTOMER_MODEL')||'gpt-4.1-mini';
+const models=['gpt-4.1-mini','gpt-6-luna'];
 const aiKey=Deno.env.get('OPENAI_API_KEY');
 const inbox='https://uujcqcsfghqkukaydruc.supabase.co/functions/v1/customer-agent-inbox';
 const cors={'access-control-allow-origin':'*','access-control-allow-headers':'authorization,apikey,content-type,x-client-info','access-control-allow-methods':'POST,OPTIONS','cache-control':'no-store'};
@@ -20,16 +25,32 @@ async function request(url:string,headers:Record<string,string>,data?:Data) {
  const res=await fetch(url,{headers:{...headers,'content-type':'application/json'},method:data?'POST':'GET',
    body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(14000),redirect:'error'});
  if(!res.ok)throw Error('UPSTREAM_'+res.status);
+ // Void PostgREST RPCs (including reply_suggestion_remember) return HTTP 204.
+ if(res.status===204)return null;
  return res.json();
 }
 const db=(path:string,data?:Data)=>request(base+'/rest/v1/'+path,{apikey:key,authorization:'Bearer '+key},data);
 const qa='00000000-0000-4000-8000-000000000001';
+const selected=async(token:string)=>{
+ const {data}=await request(inbox,{'x-admin-window-token':token},{action:'models'});
+ if(!Number.isInteger(data?.version))throw Error('MODEL_CONFIG');
+ return {chat:data.chat||fallbackModel,vision:data.vision||fallbackModel,version:data.version};
+};
+async function modelAvailable(name:string){
+ if(!aiKey||!models.includes(name))return false;
+ try{return (await request('https://api.openai.com/v1/models/'+name,{authorization:'Bearer '+aiKey})).id===name;}
+ catch{return false;}
+}
 const mediaAPI=(token:string)=>({
- model,
+ model:fallbackModel,
  access:async()=>!!aiKey&&(await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'})).allowed===true,
  countPages:async(bytes:Uint8Array)=>(await import('./pdf.ts')).countPages(bytes),
  bridge:async(action:string,payload:Data)=>(await request(inbox,{'x-admin-window-token':token},{action,payload})).data,
- provider:(body:Data)=>request('https://api.openai.com/v1/responses',{authorization:'Bearer '+aiKey},body)
+ provider:async(body:Data)=>{
+   const {vision}=await selected(token);
+   return request('https://api.openai.com/v1/responses',{authorization:'Bearer '+aiKey},{
+     ...body,model:vision,...(vision==='gpt-6-luna'?{reasoning:{effort:'none'}}:{})});
+ }
 });
 async function uploadTest(payload:Data,token:string,tester:string){
  if(payload?.confirm_cost!==true||typeof payload?.caption!=='string'||payload.caption.length>800||
@@ -52,13 +73,17 @@ async function boundedBody(req:Request,limit:number){
    raw+=decoder.decode(value,{stream:true});
  }
 }
-async function infer(messages:Data[],whatsapp:boolean){
- const transcript=messages.filter(m=>m.direction==='inbound').slice(-5).map(m=>
-   String(m.text_content||'').replace(/(?:alamat|address|e-?mail|no tel|phone|nama penuh|akaun)\s*[:=-]?.*/gi,'[…]').replace(/\+?\d(?:[\s-]?\d){6,}/g,'[…]').replace(/https?:\/\/\S+|\S+@\S+|\d{7,}/gi,'[…]').slice(0,280));
+async function infer(transcript:Data[],model:string){
  const data=await request('https://api.openai.com/v1/chat/completions',{authorization:'Bearer '+aiKey},{
-    model,store:false,max_completion_tokens:220,response_format:{type:'json_object'},
-    messages:[{role:'system',content:instructions(whatsapp)},{role:'user',content:JSON.stringify(transcript)}]});
- return JSON.parse(data.choices[0].message.content);
+    model,store:false,max_completion_tokens:100,...(model==='gpt-6-luna'?{reasoning_effort:'none'}:{}),
+    response_format:{type:'json_schema',json_schema:{name:'shop_intent',strict:true,schema:{
+      type:'object',additionalProperties:false,properties:{intent:{type:'string',enum:intents},language:{type:'string',enum:['ms','en']}},required:['intent','language']}}},
+    messages:[{role:'system',content:classifyPrompt},{role:'user',content:JSON.stringify(transcript)}]});
+ const choice=data.choices?.[0];
+ if(choice?.finish_reason!=='stop'||choice?.message?.refusal)throw Error('NO_HINT');
+ const h=JSON.parse(choice.message.content);
+ if(!intents.includes(h?.intent)||!['ms','en'].includes(h.language))throw Error('INVALID_HINT');
+ return {intent:h.intent,language:h.language};
 }
 async function productLink(k:Kind,marketplace:boolean,shop:string){
  const product=products[k];
@@ -89,6 +114,27 @@ async function orderStatus(ref:string,c:Data,ctx:Data,shop:string) {
  if(row.fulfillment_stage==='shipped'&&/^[a-z0-9-]{6,35}$/i.test(row.tracking||''))return 'Order '+ref+' dah dipos. Nombor tracking '+row.tracking+'.';
  return '';
 }
+// OpenAI receives no buyer text, IDs, artwork, notes or amounts here.
+// Each allowed sentence is grounded in the same checked facts. Insert the
+// verified variant locally, after the model returns an allowed template.
+async function phrase(p:Proposal,token:string,job:Data){
+ const gate=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
+ if(!gate?.allowed)return;
+ const {chat}=await selected(token);
+ const budget=await request(inbox,{'x-admin-window-token':token},{action:'budget',payload:job});
+ if(!budget.data?.allowed)return;
+ const payload=await request('https://api.openai.com/v1/chat/completions',{authorization:'Bearer '+aiKey},{
+   model:chat,store:false,max_completion_tokens:220,...(chat==='gpt-6-luna'?{reasoning_effort:'none'}:{}),
+   response_format:{type:'json_schema',json_schema:{name:'grounded_reply',strict:true,schema:{
+     type:'object',properties:{reply:{type:'string',enum:p.choices}},required:['reply'],additionalProperties:false}}},
+   messages:[{role:'system',content:'Write a warm, natural and concise shop reply using only one of the provided factual phrasings. Keep placeholders unchanged.'},
+     {role:'user',content:JSON.stringify({language:p.language,intent:p.intent,options:p.choices})}]});
+ const choice=payload.choices?.[0];
+ if(choice?.finish_reason!=='stop'||choice.message?.refusal)return;
+ const n=p.choices.indexOf(JSON.parse(choice.message.content).reply);
+ return n>=0?n:undefined;
+}
+
 async function plan(b:Data,token:string) {
  const c=b.conversation;
  if(!c||!uuid.test(c.id)||!['whatsapp','shopee'].includes(c.channel)||!Array.isArray(c.messages)||c.messages.length>100)
@@ -104,8 +150,9 @@ async function plan(b:Data,token:string) {
  const api=mediaAPI(token);
  const files:Data[]=messages.filter(eligible);
  for(const file of files)delete file.vision;
- const previous=files.filter(file=>messages.indexOf(file)<messages.findLastIndex((m:Data)=>m.direction==='outbound'));
- if(previous.length&&b.job?.lease){
+ const desk=b.action==='desk',draft=desk||b.draftOnly===true;
+ const previous=files.filter(file=>desk&&uuid.test(file.id||'')||messages.indexOf(file)<messages.findLastIndex((m:Data)=>m.direction==='outbound'));
+ if(previous.length&&(b.job?.lease||desk)){
    const cached=await api.bridge('lookup',{conversation_id:c.id,ids:previous.map(m=>m.id)}).catch(()=>({}));
    for(const m of previous)m.vision=cached?.[m.id];
  }
@@ -126,32 +173,75 @@ async function plan(b:Data,token:string) {
    link:(k:Kind,marketplace:boolean)=>productLink(k,marketplace,c.channel==='shopee'?String(b.shop||''):'188218638'),
    price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
      p_kind:k,p_process:'Pre-order',p_size:size,p_style:style,p_review:'No Review'}))};
- let result=await decide(facts);
+ const [decision,evidence]=await Promise.all([decide(facts),draft?orderContext(facts,{db,bridge:api.bridge,shop:String(b.shop||''),pick:b.pick}).catch(()=>{
+   console.warn('DRAFT_CONTEXT_UNAVAILABLE');
+   return {order:undefined,match:'error',reason:'Rujukan order tak dapat disemak. Cuba semula sebelum sahkan butiran.',missing:[],choices:[],media:[],review:facts.activeReview};
+ }):null]);
+ let result=decision;
  let engine=visual?'Vision + SOP':'SOP';
- if(!files.length&&result.reason==='Semak soalan pelanggan'&&aiKey&&b.job?.id&&b.job?.lease){
+ if(evidence)mediaFacts(evidence,messages);
+ const grounded=evidence?propose(facts,result,evidence):undefined;
+ let phrasing=0;
+ if(grounded){
+   if(grounded.intent==='logistics'&&evidence?.order&&
+       (c.channel==='whatsapp'&&evidence.order.kind==='icetak'||c.channel==='shopee'&&evidence.order.kind==='shopee')){
+     const status=await facts.status(evidence.order.ref).catch(()=>'');
+     if(status){grounded.choices=[status];grounded.reason='Status disemak pada rekod order pelanggan.';}
+   }
+   if(desk&&b.phrasing===1)phrasing=1;
+   if(!desk&&grounded.choices.length>1&&!files.length&&aiKey&&b.job?.id&&b.job?.lease){
+     const n=await phrase(grounded,token,b.job).catch(()=>undefined);
+     if(n!==undefined){phrasing=n;engine='GPT + rekod';}
+   }
+   result=orderAnswer(grounded,phrasing);
+ }else if(!files.length&&needsHelp(facts,result)&&aiKey&&b.job?.id&&b.job?.lease){
    try {
      const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
-     if(access.allowed){
+     const transcript=contextForGPT(messages);
+     if(access.allowed&&transcript.at(-1)?.role==='customer'){
+       const {chat}=await selected(token);
        const budget=await request(inbox,{'x-admin-window-token':token},{action:'budget',payload:b.job});
        if(budget.data?.allowed){
-         const recommendation=await infer(messages,c.channel==='whatsapp');
-         result=await decide({...facts,recommendation});
+         const recommendation=await infer(transcript,chat);
+         result=await helpReply(facts,result,recommendation);
          engine='GPT + SOP';
        }
      }
    }catch{engine='Fallback staf';}
  }
+ // Only the authenticated Inbox worker or the desk can request staff suggestions.
+ if(draft&&!grounded)result=assistDraft(facts,result);
  const display=renderReply(result,c.channel,words,articles);
  result={...result,text:display.text};
- if(result.action==='reply'&&c.channel==='shopee'&&/whatsapp|wasap|decocake\.my|wa\.me|https?:\/\/(?!shopee\.com\.my\/product\/)/i.test(result.text))
+ if((result.action==='reply'||result.source==='Panduan draf')&&c.channel==='shopee'&&/whatsapp|wasap|decocake\.my|wa\.me|https?:\/\/(?!shopee\.com\.my\/product\/)/i.test(result.text))
    result=staff('Semak saluran');
  if(result.cart||['prepaid','pickup','checkout'].includes(result.action)){
    const pending=await db('qrpay_order_drafts?conversation_id=eq.'+c.id+'&status=in.(pending_admin,ready_customer,change_requested,awaiting_payment)&select=id&limit=1');
    if(pending.length)result=staff('Draf aktif ditemui');
  }
+ // Inbox staff can replay the current SOP without reserving GPT, sending,
+ // changing an order or writing a new learning snapshot.
+ const w=(result.action==='reply'||result.source==='Panduan draf')&&result.text===display.text?display.wording:undefined;
+ const scope=evidence&&(grounded||evidence.order||'product' in evidence||evidence.choices.length||evidence.review)?
+   {contextKey:await fingerprint(evidence),phrasing,...(evidence.match==='staff'?{pick:b.pick}:{})}:{};
+ if(b.action==='desk'){
+   if(b.lesson){
+     if(!w||!b.actor||w.answer!==b.lesson.before||w.version!==b.lesson.version)
+       return output({ok:false,error:'Cadangan berubah. Jana semula dahulu.'});
+     const change=correction({transcript:[{role:'assistant',index:0,result:display}]},
+       {...w,index:0,before:w.answer,answer:b.lesson.answer},c.channel);
+     if(!change.data)return output({ok:false,error:change.error});
+     const saved=await db('rpc/icetak_agent_wording_save',{p_actor:b.actor,p_data:change.data});
+     if(!saved?.version)return output({ok:false,error:'Versi, draf FAQ atau padanan berubah. Semak Knowledge.'});
+     return output({ok:true,saved:saved.version,answer:change.data.answer});
+   }
+   return output({ok:true,...(b.references?{evidence:{...evidence,checkedAt:new Date().toISOString(),decision:result.reason||result.source}}:{}),
+     result:{...result,...scope,engine,policy:revision,teachable:!!w,
+     channels:w?.channels,wordingVersion:w?.version}});
+ }
  if(result.action==='reply'&&!result.cart&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
    conversation_id:c.id,inbound_revision:c.inbound_revision,text:result.text,article_id:result.faq?.id??null,article_version:result.faq?.version??null}});
- return output({ok:true,result:{...result,visual,engine,policy:revision,wordingVersion:display.wording?.version}});
+ return output({ok:true,result:{...result,...scope,visual,engine,policy:revision,teachable:!!w,channels:w?.channels,wordingVersion:w?.version}});
 }
 
 async function conversationTest(payload:Data,token:string,tester:string,save?:{actor:string;edit:Data}) {
@@ -205,6 +295,7 @@ Deno.serve(async req=>{
      const raw=await boundedBody(req,maxRequest);
      if(!raw)return output({ok:false},413);
      const body=JSON.parse(raw);
+     if(body.action==='desk')return await plan({...body,job:undefined},token);
      if(body.action==='save_wording')return output({ok:false},403);
      if(body.action==='analyse_media')return await uploadTest(body.payload,token,qa);
      if(body.action==='conversation'){
@@ -220,7 +311,9 @@ Deno.serve(async req=>{
      if(body.action==='health'){
        const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
        const data=await request(inbox,{'x-admin-window-token':token},{action:'snapshot',payload:{state:'health'}});
-       return output({ok:true,gpt_configured:!!aiKey&&access.allowed===true,model,order_options:data.data?.settings?.order_options,vision_enabled:data.data?.settings?.vision_enabled,enabled:data.data?.settings?.enabled,channels:[data.data?.settings?.shopee,data.data?.settings?.whatsapp]});
+       const settings=data.data?.settings;
+       const available=body.verify_models&&access.allowed?await Promise.all(models.map(async m=>[m,await modelAvailable(m)])):undefined;
+       return output({ok:true,gpt_configured:!!aiKey&&access.allowed===true,model:settings.chat_model||fallbackModel,visionModel:settings.vision_model||fallbackModel,available,order_options:settings.order_options,vision_enabled:settings.vision_enabled,enabled:settings.enabled,channels:[settings.shopee,settings.whatsapp]});
      }
      return await plan(body,token);
    }
@@ -243,6 +336,21 @@ Deno.serve(async req=>{
      return await conversationTest(payload.session,token,user.id,{actor:admin.username,edit:payload.edit});
    }
    if(raw.length>24000)return output({ok:false},413);
+   if(action==='models'||action==='set_models'){
+     if(!manage)return output({ok:false},403);
+     if(action==='set_models'){
+       const picks=[...new Set<string>([payload.chat,payload.vision])];
+       if(!Number.isInteger(payload.version)||picks.some(m=>!models.includes(m))||
+          !(await Promise.all(picks.map(modelAvailable))).every(Boolean))return output({ok:false,error:'Akses model belum dapat disahkan. Tetapan asal dikekalkan.'});
+       const saved=await request(inbox,{'x-admin-window-token':token},{action,payload,actor:admin.username});
+       if(saved.data?.error)return output({ok:false,error:'Tetapan berubah. Muat semula dahulu.'});
+     }
+     return output({ok:true,data:await selected(token),models});
+   }
+   if(action==='alerts'||action==='waiting'){
+     const data=await request(inbox,{'x-admin-window-token':token},{action,payload:{offset:payload.offset},actor:admin.username});
+     return output({...data,takeover});
+   }
    if(action==='profile'&&uuid.test(payload.id))return output({ok:true,manage,profile:await db('rpc/icetak_agent_history',{p_master:payload.id})});
    if(action==='candidates'&&manage)return output({ok:true,rows:await db('rpc/icetak_agent_candidates',{})});
    if(action==='preferences'&&manage){
@@ -280,6 +388,7 @@ Deno.serve(async req=>{
    }
    const result=await request(inbox,{'x-admin-window-token':token},{action,payload,actor:admin.username});
    const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'}).catch(()=>({allowed:false}));
-   return output({...result,manage,takeover,ai:!!aiKey&&access.allowed,model,rules:[...rules,...whatsappRules],products});
+   return output({...result,manage,takeover,ai:!!aiKey&&access.allowed,model:result.data?.settings?.chat_model||fallbackModel,
+      visionModel:result.data?.settings?.vision_model||fallbackModel,rules:[...rules,...whatsappRules],products});
  }catch{return output({ok:false,error:'Semakan gagal. Muat semula tetapan.'},503);}
 });

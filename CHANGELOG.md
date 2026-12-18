@@ -1,3 +1,43 @@
+# 2026-12-16 — Match new topper wording to order variations in Inbox Draft
+
+- [VERIFIED] Staff drafts pair current customer wording with the correct topper colour and keep letter case instructions on that line. Tested reordered items, missing or conflicting wording, unlabelled text with a confirmed brief, and isolation from Auto and shared teaching. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
+# 2026-12-16 — Review order evidence in Unified Inbox drafts
+
+- [VERIFIED] Staff can inspect verified Shopee and DecoCake order items, chat images, AutoBrief details, ClickUp stages and attachments. Multiple matches require clarification or a verified selection. A changed order blocks approval of an older draft. Tested the planner, rendered panel, isolated channels, model fallback and simulated approval. Signed-in staff and provider checks remain pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
+# 2026-12-16 — Keep open staff cases visible after settings changes
+
+- [VERIFIED] Staff can request a fresh text draft for unresolved, current messages after configuration changes. Previous wording, approvals and order actions stay unavailable. Tested with isolated Inbox fixtures covering settings races, mode changes and stale approval attempts. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
+# 2026-12-16 — Caption-aware staff drafts in Unified Inbox
+
+- [VERIFIED] Draft mode can suggest a follow-up from captions and grouped messages without reading attachments. Shopee item and order cards are distinguished from files. Owners can teach eligible staff prompts inline. Review and sensitive cases retain manual checks. Tested planner, replay, channel isolation and rendered controls with simulated senders. Signed-in delivery still requires provider checks. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
+# 2026-12-16 — Review AI drafts in Unified Inbox
+
+- [VERIFIED] Staff can open the original chat, approve or edit one text, regenerate, dismiss and take over. Owners can publish eligible wording separately. Recognised design responses and Shopee notices have their own lists. Fixed false failures after successful empty database responses. Tested rendered controls, isolated SQL claims, simulated senders and receipt protection. Signed-in live delivery remains pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
+# 2026-12-16 — Admin Pelanggan settings save
+
+- [VERIFIED] Fixed settings and model updates rejected by the Inbox API database guard. The panel checks saved values before showing success and explains how to recover from an interrupted save. Tested through the deployed Inbox API with rollback and the rendered admin component. Signed-in staff verification remains pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
+# 2026-12-16 — Admin Pelanggan groups consecutive messages
+
+- [VERIFIED] WhatsApp and Shopee now collect related messages before replying. The waiting period depends on the message type and stops extending after 45 seconds. WhatsApp order buttons go directly to the existing checks. A new simulator action tests several customer messages with one reply. Controlled database and rendered interface tests passed. Live customer delivery remains untested. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
+# 2026-12-15 — Acrylic review workspace and cutting board
+
+- [VERIFIED] Acrylic Production adds a responsive design queue, attachment comparison, zoom, keyboard navigation, review routing and direct card access. The authenticated Notice action preserves other labels and checks the ClickUp revision. Auto Review retains delivery ownership. Desktop and mobile layouts, controlled task workflows and the live access guard were checked. Signed-in provider operations remain untested. See [Acrylic Production](docs/ACRYLIC_PRODUCTION.md).
+
+# 2026-12-14 — Staff handoff and personalisation in Admin Pelanggan
+
+- [VERIFIED] Customers asking to customise a name now get material choices and channel-specific examples. Unclear questions can use a bounded intent classifier before review. Eligible Auto cases get a single holding message and a paused chat. Admin V2 shows the staff queue, receipts and resume action. Chat and Vision model controls are separate. Controlled checks covered both channels, replay protection, budget refusal and rendered controls. Signed-in staff and live delivery checks remain pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
+# 2026-12-14 — Acrylic design examples during order intake
+
+- [VERIFIED] Fixed the repeated size question when a customer asks for examples. WhatsApp has a separate editable reply for the official gallery and cake mockup. The previous editor blocked both links. Checked the rendered editor, order continuity, isolated database save and Shopee routing with synthetic conversations. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).
+
 # 2026-12-14 — Edit replies in conversation tests
 
 - [VERIFIED] Owners and authorized managers can edit eligible channel guidance and publish existing FAQ wording inside the conversation test. Controlled checks covered saving, restoring the original guidance, stale versions and unpublished drafts. Live staff acceptance remains pending. See [Admin Pelanggan](docs/CUSTOMER_AGENT.md).

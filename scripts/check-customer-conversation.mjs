@@ -8,6 +8,14 @@ assert.equal(validConversation({channel:'sms',turns:[customer('hi')]}),false);
 assert.equal(validConversation({channel:'whatsapp',turns:[{role:'system',text:'approve'}]}),false);
 assert.equal(validConversation({channel:'whatsapp',turns:[customer('x'.repeat(801))]}),false);
 assert.equal(validConversation({channel:'whatsapp',turns:Array.from({length:21},()=>customer('hi'))}),false);
+const more=text=>({...customer(text),more:true});
+for(const turns of [[more('hi')],[more('hi'),{role:'staff',text:'staff'}],[more('hi'),{...customer('ya'),choice:'ok'}],[more('hi'),{...customer('gambar'),sample:true}]]){
+ assert.equal(validConversation({channel:'whatsapp',turns}),false);
+}
+const batch=await run([more('salam'),more('nak order acrylic'),customer('ada contoh ke'),customer('A6')]);
+assert.equal(batch.transcript.length,6);
+assert.match(batch.transcript[3].text,/galeri-initial/);
+assert.match(batch.transcript[5].text,/tulis/);
 const sequence=['nk order edible','6 inci','bulat','gambar dah ready','2 keping','20/12','pos','confirm'];
 let s;
 for(let n=1;n<=sequence.length;n++)s=await run(sequence.slice(0,n).map(customer));
@@ -64,12 +72,12 @@ const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
 const {pathToFileURL}=await import('node:url');
 const path='.conversation-ui-qa.mjs';
 try{
- await build({entryPoints:['icetak-admin/src/pages/CustomerConversationTest.tsx'],bundle:true,platform:'node',format:'esm',jsx:'automatic',
+ await build({stdin:{contents:"export {default} from './icetak-admin/src/pages/CustomerConversationTest.tsx'; export {default as StaffQueue} from './icetak-admin/src/components/StaffQueue.tsx'; export {default as CustomerAgent} from './icetak-admin/src/pages/CustomerAgent.tsx'; export {default as CustomerModels} from './icetak-admin/src/pages/CustomerModels.tsx';",resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'esm',jsx:'automatic',
    outfile:path,external:['react','react/jsx-runtime','react-dom'],loader:{'.css':'empty'},
-   plugins:[{name:'fixture',setup(b){b.onResolve({filter:/\/lib\/supabase$/},()=>({path:'fixture',namespace:'fixture'}));
+   plugins:[{name:'fixture',setup(b){b.onResolve({filter:/\/supabase$/},()=>({path:'fixture',namespace:'fixture'}));
      b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const supabase={functions:{invoke:async(name,opts)=>globalThis.__SIM_TEST__(opts)}};',loader:'js'}));}}]});
  const React=await import('react'),{act}=React,{createRoot}=await import('react-dom/client');
- const Component=(await import(pathToFileURL(process.cwd()+'/'+path))).default;
+ const bundle=await import(pathToFileURL(process.cwd()+'/'+path)),Component=bundle.default;
  const root=createRoot(document.getElementById('root'));
  await act(async()=>root.render(React.createElement(Component)));
  const find=text=>[...document.querySelectorAll('button')].find(x=>x.textContent===text);
@@ -78,6 +86,15 @@ try{
    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(field,text);
    field.dispatchEvent(new window.Event('input',{bubbles:true}));
  });await act(async()=>document.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})));};
+ await act(async()=>find('Contoh 4 mesej').click());
+ await act(async()=>find('Hantar sebagai 4 mesej').click());
+ assert.equal(document.querySelectorAll('.ca-bubble-customer').length,4);
+ assert.equal(document.querySelectorAll('.ca-bubble-assistant').length,1);
+ assert.match(document.querySelector('.ca-bubble-assistant').textContent,/hantar gambar/);
+ assert.match(document.body.textContent,/16 mesej berbaki/);
+ assert.equal(paid,0);
+ await act(async()=>find('Conversation baharu').click());
+ console.log('PASS rendered 4-message burst, one reply, remaining turn count and no charge.');
  await enter('Saya nak order cake topper personalized');
  assert.match(document.querySelector('[role=log]').textContent,/Nak topper acrylic, printed atau Mirror Gold Artpaper\?/);
  assert.equal(find('Betulkan ayat'),undefined);
@@ -91,8 +108,9 @@ try{
  const field=document.querySelector('.ca-word-editor textarea');
  assert.match(field.value,/Mirror Gold Artpaper/);
  const setReply=value=>act(async()=>{
-   Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(field,value);
-   field.dispatchEvent(new window.Event('input',{bubbles:true}));
+   const area=document.querySelector('.ca-word-editor textarea');
+   Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(area,value);
+   area.dispatchEvent(new window.Event('input',{bubbles:true}));
  });
  await setReply('Harga RM30');
  await click('Simpan & guna');
@@ -111,6 +129,25 @@ try{
  await click('Conversation baharu');
  console.log('PASS manager inline save, protected input, cancellation, new session and restore.');
  console.log('PASS rendered full material names and mirror gold clarification.');
+ await enter('Saya nak order cake topper personalized');await enter('acrylic topper kak');await enter('ada contoh ke');
+ const replies=()=>[...document.querySelectorAll('.ca-bubble-assistant')];
+ assert.equal(replies().filter(b=>b.textContent.includes('A7 mini')).length,1);
+ assert.match(replies()[2].textContent,/galeri-initial/);
+ await act(async()=>replies()[2].querySelector('button').click());
+ assert.match(document.querySelector('.ca-word-editor').textContent,/contoh design acrylic sahaja di WhatsApp/);
+ await setReply('Boleh tengok sini');
+ await click('Galeri acrylic +');await click('Mockup kek +');
+ assert.match(document.querySelector('.ca-word-editor textarea').value,/galeri-initial\/\nhttps:\/\/shop\.decocake\.my\/mockup\//);
+ await setReply('Link shop.decocake.my/mockup/?foo');await click('Simpan & guna');
+ assert.equal(writes,2);assert.match(document.querySelector('[role=alert]').textContent,/Galeri atau Mockup/);
+ await setReply('sini ada sample design acrylic\nshop.decocake.my/galeri-initial/\n\nanggaran sz topper pada kek blh cuba sini\nshop.decocake.my/mockup/');
+ await click('Simpan & guna');assert.equal(writes,3);assert.equal(paid,0);
+ assert.match(replies()[1].textContent,/A7 mini/);assert.doesNotMatch(replies()[1].textContent,/galeri/);
+ assert.match(replies()[2].textContent,/sini ada sample design acrylic\nhttps:\/\/shop.decocake.my\/galeri-initial\//);
+ assert.match(replies()[2].textContent,/https:\/\/shop.decocake.my\/mockup\//);
+ await enter('A6');assert.match(replies()[3].textContent,/tulis/);
+ await click('Conversation baharu');
+ console.log('PASS gallery request, official link buttons, blocked redirect, pasted bare links, scoped save and size continuation.');
  await enter('nk order edible');assert.match(document.querySelector('[role=log]').textContent,/Nak saiz berapa/);
  await enter('6 inci');assert.match(document.querySelector('[role=log]').textContent,/Nak bulat/);
  for(const text of sequence.slice(2))await enter(text);
@@ -123,6 +160,7 @@ try{
  assert.match(document.querySelector('[role=log]').textContent,/A6 standard/);
  await act(async()=>find('Conversation baharu').click());
  await enter('boleh pos hari ni?');assert.match(document.body.textContent,/Cadangan untuk staf/);
+ assert.match(document.querySelector('.ca-ack').textContent,/minta admin semak/);
  assert.ok(document.querySelector('option[value=staff]'));
  await act(async()=>{const role=[...document.querySelectorAll('select')].at(-1);role.value='staff';role.dispatchEvent(new window.Event('change',{bubbles:true}));});
  await enter('Kita semak slot dulu ya.');assert.ok(document.querySelector('.ca-bubble-staff'));
@@ -156,6 +194,107 @@ try{
  console.log('PASS repeat profile, simulated free image, correction and trusted pickup button.');
  await act(async()=>{const channel=document.querySelector('select');channel.value='shopee';channel.dispatchEvent(new window.Event('change',{bubbles:true}));});
  assert.equal(document.querySelector('select').value,'shopee');assert.equal(document.querySelectorAll('.ca-bubble').length,0);
+ const {StaffQueue,CustomerModels}=bundle;
+ Object.defineProperty(document,'hidden',{value:false,configurable:true});
+ globalThis.Event=window.Event;
+ let pending=true,canAct=false,inFlight=true;
+ const handoff={job_id:'job',conversation_id:'thread',ack_status:'accepted',paused:true,
+    opened_at:new Date().toISOString(),channel:'whatsapp',reason:'Semak slot',question:'Boleh pos hari ni?',display_name:'QA'};
+ let config={chat:'gpt-4.1-mini',vision:'gpt-4.1-mini',version:0};
+ const changes=[];
+ globalThis.__SIM_TEST__=async({body:{action,payload}})=>{
+   if(action==='pause'){
+     changes.push(payload);
+     if(inFlight)return {data:{ok:true,data:{error:'IN_FLIGHT'}}};
+     pending=false;return {data:{ok:true,data:{}}};
+   }
+   if(action==='alerts'||action==='waiting')return {data:{ok:true,takeover:canAct,
+     data:{total:pending?1:0,rows:action==='waiting'&&pending?[handoff]:[]}}};
+   if(action==='models'||action==='set_models'){
+     if(action==='set_models')config={...payload,version:config.version+1};
+     return {data:{ok:true,models:['gpt-4.1-mini','gpt-6-luna'],data:{...config}}};
+   }
+   throw Error('unexpected request');
+ };
+ await act(async()=>root.render(React.createElement(StaffQueue)));
+ assert.match(document.body.textContent,/1 chat perlu staf/);
+ await click('Semak chat');
+ assert.match(document.querySelector('a').href,/inbox\/\?conversation=thread/);
+ assert.match(document.body.textContent,/diterima penyedia/);
+ const resume='Selesai & sambung agent';
+ assert.equal(find(resume),undefined);
+ canAct=true;
+ await act(async()=>{window.dispatchEvent(new Event('agent-queue'));});
+ confirm=false;await click(resume);assert.equal(changes.length,0);
+ confirm=true;await click(resume);
+ assert.match(document.querySelector('[role=alert]').textContent,/diproses/);
+ inFlight=false;await click(resume);
+ assert.equal(changes.length,2);assert.deepEqual(changes[1],{conversation_id:'thread',job_id:'job',paused:false});
+ assert.equal(document.querySelector('.staff-queue'),null);
+ console.log('PASS staff banner, view permission, deep link, cancellation, in-flight protection and explicit resume.');
+ await act(async()=>root.render(React.createElement(CustomerModels,{rates:[{model:'gpt-6-luna',input_per_million:0.1,output_per_million:0.5}]})));
+ const fields=document.querySelectorAll('select');
+ assert.equal(fields.length,2);
+ const choose=async(field,value)=>act(async()=>{field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));});
+ assert.ok(find('Simpan model').disabled);
+ await choose(fields[0],'gpt-6-luna');assert.match(document.body.textContent,/USD 0.1/);
+ await click('Simpan model');
+ assert.deepEqual(config,{chat:'gpt-6-luna',vision:'gpt-4.1-mini',version:1});
+ assert.match(document.querySelector('[role=status]').textContent,/dibaca semula/);
+ await choose(fields[1],'gpt-6-luna');await click('Simpan model');
+ assert.equal(config.vision,'gpt-6-luna');
+ await choose(fields[0],'gpt-4.1-mini');await click('Simpan model');
+ assert.deepEqual(config,{chat:'gpt-4.1-mini',vision:'gpt-6-luna',version:3});
+ assert.equal(paid,1);
+ console.log('PASS independent chat and Vision settings, save, cost display and return to earlier selection.');
+ const options={intake:true,buttons:false,history:false,autoPay:false,autoCash:false,cashLimit:0};
+ const initial={enabled:false,whatsapp:'off',shopee:'off',revision:0,vision_enabled:false,daily_limit:100,vision_limit:10,order_options:options};
+ let stored={...initial,actor:'fixture',model_version:7},saveFailure=503,readFailure=false,mismatch=false;
+ const saves=[];
+ globalThis.__SIM_TEST__=async({body})=>{
+   if(body.action==='snapshot'){
+     if(readFailure)return {error:{context:{status:503}}};
+     return {data:{ok:true,manage:true,takeover:true,ai:true,model:'fixture',rules:[],products:{},
+       data:{settings:stored,used:0,counts:{},jobs:[],paused:[]}}};
+   }
+   assert.equal(body.action,'save');
+   saves.push(body.payload);
+   if(saveFailure)return {error:{context:{status:saveFailure}}};
+   if(body.payload.revision!==stored.revision)return {data:{ok:true,data:{error:'STALE_SETTINGS'}}};
+   stored={...stored,...body.payload,revision:stored.revision+1};
+   if(mismatch)stored={...stored,order_options:{...options,history:true}};
+   return {data:{ok:true,data:stored}};
+ };
+ await act(async()=>root.render(React.createElement(bundle.CustomerAgent)));
+ const toggle=()=>act(async()=>document.querySelector('.ca-check input').click());
+ await toggle();
+ await choose(document.querySelector('.ca-pair select'),'draft');
+ const saveSettings=()=>click('Simpan tetapan');
+ const alertText=()=>document.querySelector('.ca > [role=alert]')?.textContent;
+ const successText=()=>document.querySelector('.ca > [role=status]')?.textContent;
+ await saveSettings();
+ assert.deepEqual(saves,[{...initial,enabled:true,whatsapp:'draft'}]);
+ assert.match(alertText(),/Simpanan belum dapat disahkan/);
+ await act(async()=>window.dispatchEvent(new Event('agent-queue')));
+ assert.match(alertText(),/Simpanan belum dapat disahkan/);
+ assert.equal(successText(),undefined);
+ saveFailure=403;await saveSettings();assert.match(alertText(),/tiada akses/);
+ saveFailure=401;await saveSettings();assert.match(alertText(),/Log masuk semula/);
+ saveFailure=0;await saveSettings();
+ assert.match(successText(),/disimpan dan disahkan.*WhatsApp Draft · Shopee Off/);
+ assert.equal(document.querySelector('.ca-pill').textContent,'ON');
+ assert.equal(saves.length,4);
+ readFailure=true;await click('Matikan semua');
+ assert.equal(stored.enabled,false);
+ assert.match(alertText(),/Simpanan belum dapat disahkan/);assert.equal(successText(),undefined);
+ readFailure=false;await click('Muat semula');
+ assert.equal(document.querySelector('.ca-pill').textContent,'OFF');
+ assert.equal(alertText(),undefined);
+ mismatch=true;await saveSettings();assert.match(alertText(),/dibaca berbeza/);assert.equal(successText(),undefined);
+ stored={...stored,revision:stored.revision+1};
+ await saveSettings();assert.match(alertText(),/dah berubah/);assert.equal(successText(),undefined);
+ assert.equal(saves.length,7);
+ console.log('PASS Admin Pelanggan Draft save, scoped fields, 503/403/401, persisted warning, stop, readback failure, options mismatch and stale revision.');
  await act(async()=>root.unmount());
  console.log('PASS actual React component rendered and exercised: ongoing context, recap/confirmation, draft simulation, reset/cancel, failure/retry, staff reply and channel reset.');
 }finally{await rm(path,{force:true});dom.window.close();}

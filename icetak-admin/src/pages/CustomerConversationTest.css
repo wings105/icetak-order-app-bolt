@@ -36,3 +36,4 @@
 .ca .ca-word-editor small{line-height:1.45}
 .ca .ca-word-editor [role=alert]{margin:6px 0;color:#912e24}
 .ca .ca-word-editor .ca-row{gap:6px;flex-wrap:wrap;margin:8px 0}
+.ca .ca-ack{padding:10px 12px;margin-bottom:10px;border:1px solid #c5e2dc;border-radius:10px;background:#effaf6;color:#10574e}

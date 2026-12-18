@@ -1,3 +1,6 @@
+export const nameMenu='Boleh kak 😊 Untuk custom nama ada acrylic, printed dan Mirror Gold Artpaper. Nak tengok contoh yang mana ya?';
+export const nameEnglish='Yes, we can add a name to acrylic, printed and Mirror Gold Artpaper toppers. Which samples would you like to see?';
+export const namePrompt=(s:string)=>s===nameMenu||s===nameEnglish;
 // Mirror gold is a finish shared by two products. Keep SKU keys and prices separate.
 export const acrylic=/\b(?:acr[yie]lic|akrilik)\b/i;
 export const artpaper=/\bart[\s-]*paper\b/i;
@@ -12,4 +15,4 @@ export const topperChoice=/^(?:acrylic|akrilik|acrilic|printed|art ?paper|(?:acr
 // Resolve a short answer only after our own material menu. Printed toppers
 // can also be paper, so other mentions of paper must not pick this product.
 export const selectedPaper=(prompt:string,answer:string)=>
- (materialPrompt(prompt)||prompt===topperType||prompt===topperEnglish)&&/^(?:art[ -]?paper)(?:[ .,!]|$)/i.test(answer)&&!/(?:glossy|printed|acrylic|akrilik)/i.test(answer);
+ (materialPrompt(prompt)||namePrompt(prompt)||prompt===topperType||prompt===topperEnglish)&&/^(?:art[ -]?paper)(?:[ .,!]|$)/i.test(answer)&&!/(?:glossy|printed|acrylic|akrilik)/i.test(answer);
