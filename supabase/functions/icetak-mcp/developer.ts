@@ -125,8 +125,13 @@ export const developerTools = [
   ),
   tool("changelog", "Read recent canonical production changelog with source commit.", {}, [], true, true),
   write(
+    "request_scope",
+    "Request Additional Scope. Propose up to 30 exact engineering resources for this identity. Only the signed-in owner can decide. Check bootstrap again after approval. Never include secrets or customer data.",
+    { request_id: uuid, resources: { ...list, maxItems: 30, items: resource }, reason: text(400) },
+  ),
+  write(
     "checkin",
-    "Atomic start (version 0) or assigned resume (current version and new session) with exact resource claims. Read SOP first. Supply title, objective, module, branch, base_sha and resources for start, current_base_sha only for resume. Reuse request UUID on retries.",
+    "Full Developer uses exact work keys across modules without per-key enrollment. Atomic start (version 0) or assigned resume (current version and new session) with exact resource claims. Read SOP first. Supply title, objective, module, branch, base_sha and resources for start, current_base_sha only for resume. Reuse request UUID on retries.",
     {
       ...id,
       ttl,
@@ -255,7 +260,16 @@ export async function runDeveloper(
   const sop = () =>
     grants.includes("module:sop") ? api.sop() : Promise.reject(new SourceError("SOP_GRANT_REQUIRED"));
   const operation = name.slice(4);
-  if (a.resource && !grants.includes(a.resource)) throw new SourceError("RESOURCE_NOT_GRANTED");
+  if (!def.annotations.readOnlyHint && ctx.permission_profile === "read_only" && operation !== "request_scope") {
+    throw new SourceError("READ_ONLY");
+  }
+  if (a.resource && !grants.includes(a.resource)) {
+    if (ctx.permission_profile !== "full_developer") throw new SourceError("RESOURCE_NOT_GRANTED");
+    // The server evaluates canonical keys. Never infer access from a client-supplied profile.
+    if (/^(edge|worker):/.test(a.resource) && operation === "inspect") {
+      await call("context", { resource: a.resource });
+    }
+  }
   if (!def.annotations.readOnlyHint) {
     const observed = name === "dev_checkin"
       ? await api.preflight(grants, true)
@@ -321,7 +335,11 @@ export async function runDeveloper(
   ]);
   return {
     ...data,
-    identity: { id: ctx.agent_id, label: ctx.agent, resources: grants, expires_at: ctx.expires_at },
+    identity: {
+      id: ctx.agent_id, label: ctx.agent, resources: grants, expires_at: ctx.expires_at,
+      permission_profile: ctx.permission_profile ?? "custom",
+      permission_revision: ctx.permission_revision ?? 0,
+    },
     assigned: ctx.tasks?.filter((t: Dict) => t.status !== "finished").slice(0, 5),
     production: ref,
     guide,
