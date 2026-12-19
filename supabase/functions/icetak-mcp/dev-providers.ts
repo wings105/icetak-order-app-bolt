@@ -137,11 +137,22 @@ export const sources = (fetcher: Reader = fetch, env = (key: string) => Deno.env
       p.base?.repo?.full_name !== repo || p.head?.repo?.full_name !== repo || p.base.ref !== "production" ||
       !hex.test(p.head.sha) || !hex.test(p.base.sha)
     ) fail("UNTRUSTED_PR");
+    // Only GitHub's identity and request metadata can establish this route.
+    // A caller, title, branch name or client assertion cannot opt into it.
+    const owner = p.base.repo.owner;
+    const ownerPrNoRequests = owner?.type === "User" && owner.login === repo.split("/")[0] &&
+      Number.isSafeInteger(owner.id) && owner.id > 0 &&
+      p.user?.type === "User" && p.user.id === owner.id && p.user.login === owner.login &&
+      Number.isSafeInteger(p.base.repo.id) && p.base.repo.id > 0 && p.base.repo.id === p.head.repo.id &&
+      (p.requested_reviewers === undefined ||
+        (Array.isArray(p.requested_reviewers) && p.requested_reviewers.length === 0)) &&
+      (p.requested_teams === undefined || (Array.isArray(p.requested_teams) && p.requested_teams.length === 0));
     return {
       pr,
       head: p.head.sha,
       branch: p.head.ref,
       author: p.user?.id,
+      owner_pr_no_requests: ownerPrNoRequests,
       base_sha: p.base.sha,
       open: p.state === "open",
       draft: p.draft,
@@ -188,6 +199,15 @@ export const sources = (fetcher: Reader = fetch, env = (key: string) => Deno.env
       "sql-hardening-test",
     ]);
     const trusted = (r: Dict) => r.app?.slug === "github-actions" && passed(r);
+    if (!Array.isArray(reviews)) fail("CI_OR_REVIEW_REQUIRED");
+    const independent = reviews.some((r: Dict) =>
+      r.state === "APPROVED" && Number.isSafeInteger(p.author) && Number.isSafeInteger(r.user?.id) &&
+      r.user.id !== p.author && r.commit_id === p.head &&
+      ["MEMBER", "OWNER", "COLLABORATOR"].includes(r.author_association)
+    );
+    // A clean owner PR may go to the existing owner decision. Never create
+    // an approval or override an existing review, including a dismissed one.
+    const ownerPr = p.owner_pr_no_requests && reviews.length === 0;
     if (
       !runs.length || runs.length !== checks.total_count || runs.length >= 100 ||
       runs.some((r: Dict) => !passed(r)) ||
@@ -195,16 +215,23 @@ export const sources = (fetcher: Reader = fetch, env = (key: string) => Deno.env
       !runs.some((r: Dict) => trusted(r) && technical.has(r.name)) ||
       status.total_count !== status.statuses?.length || (status.total_count && status.state !== "success") ||
       reviews.length >= 100 || reviews.some((r: Dict) => r.state === "CHANGES_REQUESTED") ||
-      !reviews.some((r: Dict) =>
-        r.state === "APPROVED" && Number.isSafeInteger(p.author) && Number.isSafeInteger(r.user?.id) &&
-        r.user.id !== p.author && r.commit_id === p.head &&
-        ["MEMBER", "OWNER", "COLLABORATOR"].includes(r.author_association)
-      )
+      !(independent || ownerPr)
     ) {
       fail("CI_OR_REVIEW_REQUIRED");
     }
     if ((await head()) !== baseline.base_sha || JSON.stringify(await pull(pr)) !== JSON.stringify(p)) {
       fail("PR_DRIFT");
+    }
+    if (ownerPr) {
+      // Verify outstanding requests separately, even when the PR payload
+      // omits those fields. A submitted request moves into the reviews list.
+      const requests = await gh("/pulls/" + pr + "/requested_reviewers");
+      if (
+        !Array.isArray(requests?.users) || requests.users.length !== 0 ||
+        !Array.isArray(requests?.teams) || requests.teams.length !== 0
+      ) fail("CI_OR_REVIEW_REQUIRED");
+      const latest = await gh("/pulls/" + pr + "/reviews?per_page=100");
+      if (!Array.isArray(latest) || latest.length !== 0) fail("PR_DRIFT");
     }
     return {
       ...baseline,
@@ -212,6 +239,7 @@ export const sources = (fetcher: Reader = fetch, env = (key: string) => Deno.env
       branch: p.branch,
       head: p.head,
       files,
+      review_mode: ownerPr ? "owner_pr_ci" : "independent",
       passed: true,
       check_ids: runs.map((r: Dict) => r.id),
       checked_at: new Date().toISOString(),
