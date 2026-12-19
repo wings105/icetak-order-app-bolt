@@ -2,6 +2,23 @@ import { reviewNotice } from '../_shared/review-route.ts';
 
 type Message = { id?: string; timestamp?: string; text?: string; type?: string; button?: string; reply_to?: string };
 
+const printingByJob = new Map([
+  ['acrylic cake topper', 'cake topper - printing'],
+  ['artpaper', 'cake topper - printing'],
+  ['glossy topper', 'cake topper - printing'],
+  ['cake topper', 'cake topper - printing'],
+  ['edible image', 'edible image -printing'],
+  ['print-edible', 'edible image -printing'],
+  ['wafer paper', 'wafer - printing'],
+  ['wafer', 'wafer - printing'],
+  ['print-wafer', 'wafer - printing'],
+]);
+
+export function cutoffPrintingStatus(products: string[]) {
+  const statuses = new Set(products.map(product => printingByJob.get(product.trim().toLowerCase())));
+  return statuses.size === 1 ? [...statuses][0] || null : null;
+}
+
 export function dispatchChannel(task: { status?: { status?: string }; custom_fields?: unknown[] }) {
   if (String(task.status?.status ?? '').trim().toLowerCase() !== 'review') {
     throw Error('review_task_not_ready');
@@ -14,6 +31,23 @@ export function dispatchChannel(task: { status?: { status?: string }; custom_fie
   if (whatsapp) return 'whatsapp';
   if (shopee) return 'shopee';
   throw Error('review_route_missing');
+}
+
+export function productSizes(text: string) {
+  const sizes = [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:[×x]\s*\d+(?:[.,]\d+)?\s*)?(?:inch(?:es)?|inci|in\b|″|")/gi)];
+  return [...new Set(sizes.map(size => size[1].replace(',','.')))];
+}
+
+export function combinedMarketplaceSizes(title: string, sku: string, lines: {variation_name?: string; variation_sku?: string}[]) {
+  const sizes = productSizes(title);
+  const prefix = sku.trim().toLowerCase() + ' -';
+  if (!sku.trim() || sizes.length < 2 || sizes.length !== lines.length) return [];
+  const variants = lines.map(line => {
+    if (!line.variation_sku?.trim().toLowerCase().startsWith(prefix)) return null;
+    const options = productSizes(line.variation_name || '');
+    return options.length === 1 ? options[0] : null;
+  });
+  return sizes.every(size => variants.includes(size)) ? sizes : [];
 }
 
 export function previewUploadedAt(value: unknown) {
