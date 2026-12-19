@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { lookupLegacyCrmAddress, normalizeCrmOrderPhone } from '../lib/crmOrderLookup';
 import {
   ADMIN_PRODUCTS,
   DELIVERY,
@@ -37,6 +38,7 @@ export type LinkedQrPayment = {
 
 type PaymentChoice = 'prepaid' | 'cash_counter' | 'already_paid' | 'linked_qrpay';
 type CustomerMatch = {
+  crm_legacy?: boolean;
   id: string;
   name: string;
   phone: string;
@@ -140,7 +142,10 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
 
   const setCustomerField = (field: keyof ComposerCustomer, value: string) => {
     setCustomer((previous) => ({ ...previous, [field]: value }));
-    if (field === 'phone') setAddressStatus(null);
+    if (field === 'phone') {
+      setAddressStatus(null);
+      setCustomerMatches([]);
+    }
   };
 
   const choosePayment = (mode: PaymentChoice) => {
@@ -158,15 +163,30 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
     if (!customer.phone.trim()) return setError('Masukkan nombor WhatsApp dahulu.');
     setBusy('lookup');
     setError('');
-    const { data, error: lookupError } = await supabase.rpc('icetak_admin_customer_lookup', { p_query: customer.phone.trim() });
-    setBusy(null);
-    if (lookupError) return setError(lookupError.message);
-    const matches = ((data as { matches?: CustomerMatch[] })?.matches || []);
-    if (!matches.length) return setAddressStatus({ text: 'Customer belum ada dalam CRM.', error: true });
-    setCustomerMatches(matches);
+    const query = customer.phone.trim();
+    setCustomerMatches([]);
+    try {
+      const { data, error: lookupError } = await supabase.rpc('icetak_admin_customer_lookup', { p_query: query });
+      if (lookupError) return setError(lookupError.message);
+      const matches = ((data as { matches?: CustomerMatch[] })?.matches || []);
+      if (matches.length) return setCustomerMatches(matches);
+      if (permissions.some((p) => ['view_customers', 'manage_customers', 'manage_admins'].includes(p))) {
+        const legacy = await lookupLegacyCrmAddress(query, (name, args) => supabase.rpc(name, args));
+        if (legacy) return setCustomerMatches([legacy]);
+      }
+      setAddressStatus({ text: 'Tiada padanan CRM yang boleh digunakan. Semak nombor atau isi alamat manual.', error: true });
+    } catch {
+      setAddressStatus({ text: 'Carian CRM tak dapat diselesaikan. Cuba lagi.', error: true });
+    } finally {
+      setBusy(null);
+    }
   };
 
   const selectCustomerMatch = (match: CustomerMatch) => {
+    if (match.crm_legacy && normalizeCrmOrderPhone(customer.phone) !== match.phone) {
+      setCustomerMatches([]);
+      return setAddressStatus({ text: 'Nombor WhatsApp dah berubah. Cari semula sebelum guna alamat.', error: true });
+    }
     const address = [...(match.addresses || [])].sort((left, right) => Number(Boolean(right.is_default)) - Number(Boolean(left.is_default)))[0];
     setCustomer((previous) => ({
       ...previous,
@@ -179,7 +199,10 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
       state: address?.state || previous.state,
     }));
     setCustomerMatches([]);
-    setAddressStatus({ text: 'Maklumat customer CRM dimasukkan.', error: false });
+    setAddressStatus({
+      text: match.crm_legacy ? 'Alamat lama dari ClickUp dimasukkan sebagai cadangan. Pelanggan perlu semak sebelum bayar.' : 'Maklumat customer CRM dimasukkan.',
+      error: false,
+    });
   };
 
   const fetchClickupAddress = async () => {
