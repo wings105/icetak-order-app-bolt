@@ -262,7 +262,8 @@ Deno.test("discovery, exact grants, provider data minimization and scoped catalo
     const list = (await (await handleEngineering(request(token, "tools/list", {}), db)).json()).result.tools
       .map((t: Dict) => t.name);
     assert(
-      list.length === 22 && list.includes("dev_bootstrap") && !list.includes("engineering_finish") &&
+      list.length === 23 && list.includes("dev_request_scope") && list.includes("dev_bootstrap") &&
+        !list.includes("engineering_finish") &&
         !list.includes("get_order_brief"),
       "developer tool list",
     );
@@ -595,6 +596,11 @@ Deno.test("OAuth discovery, consent, PKCE, single-use codes, bound refresh, revo
         !JSON.stringify(listed).includes("get_order_brief"),
       "wrong audience list",
     );
+    const before = await asOwner("icetak_engineering_manager_context()");
+    const rev = before.agents.find((agent: Dict) => agent.id === actor.agent).permission_revision;
+    await edit(actor.agent, rev, "read_only");
+    assert((await tools(pair.access_token)).status === 200, "profile update invalidated active OAuth");
+    await edit(actor.agent, rev + 1, "custom", grants);
     const refresh = { client_id, grant_type: "refresh_token", refresh_token: pair.refresh_token, resource };
     const next = await (await token(refresh)).json();
     assert(
@@ -908,3 +914,194 @@ Deno.test("Operator checks migration absence and quarantines uncertain Worker re
     "unsafe retry or duplicate migration",
   );
 });
+
+const acl = ["module:developer-mcp", "module:roadmap", "module:sop"];
+const edit = (agent: string, rev: number, profile: string, keys = acl) =>
+  asOwner(
+    "icetak_engineering_update_agent_resources(" +
+      [quote(agent), rev, "'edit'", quote(profile), "ARRAY[" + keys.map(quote) + "]"].join() + ")",
+  );
+const decide = (agent: string, rev: number, req: string, choice: string) =>
+  asOwner(
+    "icetak_engineering_update_agent_resources(" +
+      [quote(agent), rev, quote(choice), "null", "null", quote(req)].join() + ")",
+  );
+Deno.test("Owner edits are atomic, scope requests never confer authority, same credential sees changes", () =>
+  controlled(async () => {
+    const a = await enroll(), b = await enroll();
+    const read = await edit(a.agent, 0, "read_only");
+    assert(read.permission_revision === 1, "missing revision");
+    const ctx = await rpc(a.token, "dev_bootstrap");
+    assert(ctx.identity.permission_profile === "read_only" && ctx.identity.id === a.agent, "read profile");
+    await rpc(a.token, "dev_checkin", start(["module:roadmap"]), true);
+    await rejected(
+      db("rpc/icetak_engineering_dev", {
+        p_hash: a.hash,
+        p_action: "checkin",
+        p_args: start(["module:roadmap"]),
+        p_observed: {},
+      }),
+      "42501",
+    );
+    await rejected(
+      db("rpc/icetak_engineering_agent_call", {
+        p_hash: a.hash,
+        p_action: "start",
+        p_args: start(["module:roadmap"]),
+      }),
+      "42501",
+    );
+    const proposal = { request_id: id(), resources: [key], reason: "Review exact project file" };
+    for (
+      const k of [
+        "release:production",
+        "file:src/.env.local",
+        "file:../oops",
+        "file:*",
+        "module:sop",
+        "api:owner",
+      ]
+    ) {
+      await rpc(a.token, "dev_request_scope", { ...proposal, resources: [k] }, true);
+    }
+    await rpc(a.token, "dev_request_scope", { ...proposal, agent_id: b.agent }, true);
+    const pending = await rpc(a.token, "dev_request_scope", proposal);
+    assert(pending.state === "pending" && !pending.authorized, "request caused grant");
+    assert((await rpc(a.token, "dev_request_scope", proposal)).replayed, "request not idempotent");
+    await rpc(a.token, "dev_request_scope", { ...proposal, reason: "changed" }, true);
+    const list = await asOwner("icetak_engineering_manager_context()");
+    assert(
+      list.scope_requests.filter((r: Dict) => r.agent_id === a.agent).length === 1,
+      "missing or duplicate",
+    );
+    await rejected(decide(b.agent, 0, proposal.request_id, "approve"));
+    await decide(a.agent, 1, proposal.request_id, "reject");
+    await rejected(decide(a.agent, 1, proposal.request_id, "approve"));
+    await rpc(a.token, "dev_checkin", start(), true);
+    const next = { ...proposal, request_id: id() };
+    await rpc(a.token, "dev_request_scope", next);
+    await decide(a.agent, 1, next.request_id, "approve");
+    const permitted = await rpc(a.token, "dev_bootstrap");
+    assert(
+      permitted.identity.permission_profile === "custom" && permitted.identity.resources.includes(key),
+      "scope not applied",
+    );
+    assert(permitted.identity.expires_at === ctx.identity.expires_at, "expiry changed");
+    await rejected(edit(a.agent, 1, "full_developer"));
+    await rejected(edit(a.agent, 2, "custom", [...acl, "release:production"]));
+    await rejected(edit(a.agent, 2, "custom", [...acl, key, key]));
+    await rejected(edit(a.agent, 2, "read_only", [...acl, key]));
+    const job = await rpc(a.token, "dev_checkin", start());
+    await rejected(edit(a.agent, 2, "read_only"), "55000");
+    await rpc(
+      a.token,
+      "dev_checkout",
+      current(job, { outcome: "blocked", payload: { ...summary, blocker: "End fixture" } }),
+    );
+    await edit(a.agent, 2, "read_only");
+    await rpc(a.token, "dev_checkin", start(), true);
+    assert(!(await rpc(a.token, "dev_bootstrap")).assigned.length, "removed scope still visible");
+    assert(
+      await sql("select count(*) from icetak_engineering.scope_events where agent_id=" + quote(a.agent)) ===
+        "4",
+      "audit count",
+    );
+    await rejected(sql("delete from icetak_engineering.scope_events where agent_id=" + quote(a.agent)));
+    const expr = "select public.icetak_engineering_update_agent_resources(" + quote(a.agent) +
+      ",3,'edit','full_developer',array[" + acl.map(quote) + "])";
+    for (const role of ["anon", "service_role", "authenticated"]) {
+      await rejected(
+        sql(
+          "begin;set local role " + role +
+            ";set local request.jwt.claim.sub='22222222-2222-4222-8222-222222222222';" + expr + ";commit;",
+        ),
+        "42501",
+      );
+    }
+    await admin("'revoke'," + quote(a.agent));
+    await rejected(edit(a.agent, 3, "full_developer"), "42501");
+  }));
+Deno.test("Full Developer locks distinct exact paths, enforces SOP and blocks stale work and scope tickets", () =>
+  controlled(async () => {
+    const a = await enroll(), b = await enroll();
+    const requested = { request_id: id(), resources: ["file:docs/one.md"], reason: "Review docs" };
+    await rpc(a.token, "dev_request_scope", requested);
+    await edit(a.agent, 0, "full_developer");
+    await rejected(decide(a.agent, 1, requested.request_id, "approve"));
+    await edit(b.agent, 0, "full_developer");
+    const work = [
+      "file:src/unlisted.ts",
+      "file:icetak-admin/src/pages/payment.tsx",
+      "db:rpc:other",
+      "edge:finance-admin",
+      "module:other",
+    ];
+    for (
+      const k of [
+        "release:production",
+        "file:src/../escape",
+        "file:src/.env",
+        "module:sop",
+        "api:owner",
+        "db:*",
+      ]
+    ) {
+      await rpc(a.token, "dev_checkin", start([k]), true);
+    }
+    const stale = start(work);
+    stale.payload.sop_checked_at = "2020-01-01T00:00:00Z";
+    await rpc(a.token, "dev_checkin", stale, true);
+    const held = await rpc(a.token, "dev_checkin", start(work));
+    assert(Object.keys(held.tokens).length === work.length, "missing claim");
+    await rpc(b.token, "dev_checkin", start([work[0]]), true);
+    const renewed = await rpc(a.token, "dev_heartbeat", current(held));
+    await rpc(a.token, "dev_verify", current(renewed, tests), true);
+    await rpc(
+      a.token,
+      "dev_checkout",
+      current(renewed, { outcome: "blocked", payload: { ...summary, blocker: "End fixture" } }),
+    );
+    const race = await Promise.allSettled([
+      edit(b.agent, 1, "read_only"),
+      rpc(b.token, "dev_checkin", start(work)),
+    ]);
+    assert(
+      race.filter((r) => r.status === "fulfilled").length === 1,
+      "grant and conflicting admission both won",
+    );
+    const winner = race[1];
+    if (winner.status === "fulfilled") {
+      await rpc(
+        b.token,
+        "dev_checkout",
+        current(winner.value, { outcome: "blocked", payload: { ...summary, blocker: "End fixture" } }),
+      );
+    }
+  }));
+
+Deno.test("An old provider intent cannot return after downgrade and restore", () =>
+  controlled(async () => {
+    const a = await enroll(), s = start([key, "api:github"]);
+    s.payload.branch = "dev/" + s.task_id;
+    const held = await rpc(a.token, "dev_checkin", s);
+    const d = await describe(s.task_id, { operation: "branch", base });
+    const args = current(held, d);
+    await rpc(a.token, "dev_prepare_change", args);
+    await rpc(
+      a.token,
+      "dev_checkout",
+      current(held, { outcome: "blocked", payload: { ...summary, blocker: "Stop for review" } }),
+    );
+    await edit(a.agent, 0, "read_only");
+    await edit(a.agent, 1, "custom", grants);
+    await rejected(
+      claim({
+        p_agent: a.agent,
+        p_request: args.request_id,
+        p_digest: d.digest,
+        p_release: null,
+        p_step: null,
+      }),
+      "provider request invalid",
+    );
+  }));

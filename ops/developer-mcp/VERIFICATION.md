@@ -1,5 +1,12 @@
 # Developer MCP verification and release handoff
 
+## 18 December 2026 · permission change candidate #311
+
+- [VERIFIED] Isolated PostgreSQL 17.10 restored the phase fixtures and accepted the new migration. The seven pre-change routine bodies matched live catalog fingerprints before replacement. 24 legacy agent cases and 13 Deno integration tests passed, including same OAuth access after profile edits, staff/service denials, server-side Read Only, request replay/rejection, optimistic revision checks, busy-agent refusal, two competing claims, stale tickets, release controls and protected scope keys. Local tests used a SQL adapter over fresh connections. CI uses psql.
+- [VERIFIED] Chromium at 1366 and 390 pixels rendered the actual Manager with synthetic authenticated RPC calls against the isolated database. The queue escaped request text. Cancel, stale roster, approval, rejection, switching both profiles, expiry preservation, readback and non-owner denial passed. TypeScript and Deno checks passed.
+- Pending independent review, live SOP and provider gate, confirmed owner release and hosted acceptance. No permission or credential was changed on the live service. Install the migration once on the Order System after authorizing the reviewed merge. Deploy the matching Edge bundle with current JWT settings, retain the operational endpoint and verify owner UI, refusal, scope request and a controlled claim. Never repeat an uncertain step.
+- Recovery requires a reviewed correction. Halt new profile edits by revoking execution of the new public and private decision functions, keep the SQL denial checks and audit history, and return the UI and Edge to the last confirmed compatible builds. Have the owner restrict affected identities before restoring older code. Do not drop audit history or roll back the original grants automatically.
+
 ## 18 December 2026 · release of PR #307
 
 - [PRODUCTION] Production commit `13bd3e8a9a97d5cd29e0c02ab21a635781e47805` has the same tree as the reviewed PR head. All eight GitHub runs and the preview passed. The production application build `4d61ca05-25f9-4894-a3b7-bb3721220b9b` succeeded. The hosted owner opened the Manager, read the roster and Developer MCP activity, and checked the endpoint. No credentials were created.
