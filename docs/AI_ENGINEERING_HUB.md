@@ -1,6 +1,10 @@
 # iCetak AI Engineering Hub
 
-Status: Phase 1 governance candidate (ATTEMPTED until policy is accepted on the canonical branch). The owner requested phased implementation on 16 December 2026. This is a design and work handoff, not a release claim.
+## Operating policy • KB-ENG-001 • 19 December 2026
+
+Follow [AGENTS.md](../AGENTS.md) for the current release process and the [shared memory protocol](engineering/SHARED_MEMORY_PROTOCOL.md) for handoffs. Use authorized GitHub, Supabase and Cloudflare connections directly by default. Read the SOP from Drive. Routine work uses the branch, PR and owner-visible handoff as its audit trail. Missing MCP enrollment or an absent registry entry alone is not a blocker. Observe existing locks and stop conflicting writes.
+
+Use iCetak Developer MCP when the owner requests it or a managed assignment or coordination operation needs it. Only these jobs require its lifecycle. Registry phases below describe the Hub design. They do not add a prerequisite to direct work.
 
 ## Source and boundaries
 
@@ -11,10 +15,10 @@ Status: Phase 1 governance candidate (ATTEMPTED until policy is accepted on the 
 - SOP Gate audit is an operational acknowledgement monitor, not a coding admission or release gate. Preserve its current operational behavior.
 - Google Drive remains the authoritative operating SOP. AGENTS.md is the repository engineering entry point. Never expose private details in the public repository.
 
-## Interim protocol (before Hub enforcement)
+## Direct work and release evidence
 
 1. Read AGENTS.md, required docs and current SOP. Record actual revision/time, latest production SHA and relevant runtime versions.
-2. Log a sanitized task claim and declared resource set (paths, API contracts, database objects, functions, jobs, deploy targets) in an existing owner-visible handoff/draft PR before edits. Inspect current relevant PRs and commits; unregistered activity remains possible.
+2. Record the sanitized task scope and resource set (paths, API contracts, database objects, functions, jobs, deploy targets) in an existing owner-visible handoff/draft PR before edits. Inspect current relevant PRs and commits; unregistered activity remains possible.
 3. Work in an isolated branch/checkout. Maintain durable checkpoint and next action. Report blocks instead of guessing. Do not write to live resources for testing.
 4. Update branch against current production and verify dependency/behavior compatibility before merge. One production release at a time, with explicit permitted release path, tests, live readback and rollback. Never treat an unmerged PR or successful upload as an authoritative deployed version.
 5. Record release/verification evidence. Preserve incomplete work in PR/handoff rather than optimistic changelog.
@@ -31,7 +35,7 @@ Suggested handoff fields: task ID; agent and authorization scope; SOP version/ru
 | 4 | Release gates | Validate actual diff/resource scope, fresh base and tests; serialize merges and migrations/releases; verify correct project and source/live runtime; enforce via CI/restricted credentials, test drift, stale lease, failure and rollback paths; no bypass claim without evidence |
 | 5 | Owner Engineering Monitor | Integrate in existing Roadmap, list active/blocked/stale/review/release/finished, history and PR references, filters, privacy/auth and hosted UI acceptance |
 | 6 | MCP | Authenticated context, list/start/checkpoint/block/resume/finish/deploy-check endpoints wrapping same RPCs; explicit idempotency, least privilege and failure tests; no secret or arbitrary SQL endpoint |
-| 7 | Roi Manager | Direct and delegated assignments use same registry; dependency ordering, scoped dispatch and recovery; demonstrate actual parallel session capability before claiming it works |
+| 7 | Roi Manager | Hub-managed assignments share the registry; dependency ordering, scoped dispatch and recovery; demonstrate actual parallel session capability before claiming it works |
 
 ## Design decisions to validate in Phase 2
 
