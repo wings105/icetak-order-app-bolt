@@ -1,5 +1,7 @@
 import {correction,renderReply,restorePrompts,wordingPath} from './wording.ts';
+import {available,hasReferences} from './sales.ts';
 import {assistDraft} from './draft-assist.ts';
+import {attachProduct} from './draft-timing.ts';
 import {orderContext} from './order-context.ts';
 import {fingerprint,mediaFacts,orderAnswer,propose,type Proposal} from './order-reply.ts';
 import {analyse,eligible,maxRequest,mediaError,protectedMedia,summary} from './media.ts';
@@ -85,8 +87,9 @@ async function infer(transcript:Data[],model:string){
  if(!intents.includes(h?.intent)||!['ms','en'].includes(h.language))throw Error('INVALID_HINT');
  return {intent:h.intent,language:h.language};
 }
-async function productLink(k:Kind,marketplace:boolean,shop:string){
- const product=products[k];
+async function productLink(k:Kind,marketplace:boolean,shop:string,insideShopee=false){
+ // The wafer-only listing is distinct from the two-layer combo.
+ const product=k==='wafer'&&marketplace&&insideShopee?{...products[k],listing:'25664013325'}:products[k];
  if(marketplace&&(!product.listing||shop!=='188218638'))return '';
  const slug=marketplace?'shopee-'+shop+'-'+product.listing:product.slug;
  const [row]=await db('products?is_published=eq.true&status=eq.active&slug=eq.'+slug+'&select=slug,shopee_url&limit=1');
@@ -170,17 +173,35 @@ async function plan(b:Data,token:string) {
  const orderFlow={...b.flow,profile};
  const facts={orderFlow,quote:(cart:Data)=>db('rpc/icetak_agent_quote',{p_cart:cart}),readFile,conversation:c,messages,context:ctx,articles,activeReview:reviews.length>0,
    status:(ref:string)=>orderStatus(ref,c,ctx,String(b.shop||'')),
-   link:(k:Kind,marketplace:boolean)=>productLink(k,marketplace,c.channel==='shopee'?String(b.shop||''):'188218638'),
+   link:(k:Kind,marketplace:boolean)=>productLink(k,marketplace,c.channel==='shopee'?String(b.shop||''):'188218638',c.channel==='shopee'),
    price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
      p_kind:k,p_process:'Pre-order',p_size:size,p_style:style,p_review:'No Review'}))};
- const [decision,evidence]=await Promise.all([decide(facts),draft?orderContext(facts,{db,bridge:api.bridge,shop:String(b.shop||''),pick:b.pick}).catch(()=>{
+ // Read pre-purchase evidence before collecting sales details. Only Draft
+ // may use order records to compose a post-purchase answer.
+ const shop=String(b.shop||'');
+ let checked:Data|null=draft?await orderContext(facts,{db,bridge:api.bridge,shop,pick:b.pick}).catch(()=>{
    console.warn('DRAFT_CONTEXT_UNAVAILABLE');
    return {order:undefined,match:'error',reason:'Rujukan order tak dapat disemak. Cuba semula sebelum sahkan butiran.',missing:[],choices:[],media:[],review:facts.activeReview};
- }):null]);
- let result=decision;
+ }):null;
+ const evidence=checked;
+ if(!draft&&c.channel==='shopee'&&shop&&c.external_customer_id&&!ctx.marketplace_orders?.length&&!ctx.case_order){
+   checked={match:'none',review:facts.activeReview};
+   await attachProduct(checked,facts,{db,bridge:api.bridge,shop});
+ }
+ // A first-time WhatsApp contact can obtain a read-only preview without
+ // granting CRM access or manufacturing a profile for the acceptance RPC.
+ const firstContact=draft&&c.channel==='whatsapp'&&checked?.match==='blocked'&&ctx.identity_status==='unmatched'&&
+   !ctx.customer&&!c.master_id&&phone&&!ctx.orders?.length&&!ctx.marketplace_orders?.length&&!ctx.drafts?.length;
+ if(checked?.product&&!checked.product.kind&&shop==='188218638'&&checked.product.id===products.printed.listing)
+   checked.product.kind='printed';
+ const eligibleSale=checked?.match==='none'&&!checked.review&&!checked.drafts?.length&&!checked.choices?.length;
+ const sales=firstContact||eligibleSale?
+   {draft,shop,product:checked?.product,listing:(url:string,item:Data)=>available(db,url,item)}:undefined;
+ let result=await decide({...facts,sales});
  let engine=visual?'Vision + SOP':'SOP';
  if(evidence)mediaFacts(evidence,messages);
- const grounded=evidence?propose(facts,result,evidence):undefined;
+ const collecting=['Detail Shopee','Draf WhatsApp'].includes(result.source);
+ const grounded=evidence&&!collecting?propose(facts,result,evidence):undefined;
  let phrasing=0;
  if(grounded){
    if(grounded.intent==='logistics'&&evidence?.order&&
@@ -194,7 +215,7 @@ async function plan(b:Data,token:string) {
      if(n!==undefined){phrasing=n;engine='GPT + rekod';}
    }
    result=orderAnswer(grounded,phrasing);
- }else if(!files.length&&needsHelp(facts,result)&&aiKey&&b.job?.id&&b.job?.lease){
+ }else if(!collecting&&!files.length&&needsHelp(facts,result)&&aiKey&&b.job?.id&&b.job?.lease){
    try {
      const access=await db('rpc/icetak_openai_access',{p_module_id:'customer-agent'});
      const transcript=contextForGPT(messages);
@@ -210,20 +231,20 @@ async function plan(b:Data,token:string) {
    }catch{engine='Fallback staf';}
  }
  // Only the authenticated Inbox worker or the desk can request staff suggestions.
- if(draft&&!grounded)result=assistDraft(facts,result);
+ if(draft&&!grounded&&!collecting)result=assistDraft(facts,result);
  const display=renderReply(result,c.channel,words,articles);
  result={...result,text:display.text};
  if((result.action==='reply'||result.source==='Panduan draf')&&c.channel==='shopee'&&/whatsapp|wasap|decocake\.my|wa\.me|https?:\/\/(?!shopee\.com\.my\/product\/)/i.test(result.text))
    result=staff('Semak saluran');
- if(result.cart||['prepaid','pickup','checkout'].includes(result.action)){
+ if(result.cart||(collecting&&c.channel==='whatsapp')||['prepaid','pickup','checkout'].includes(result.action)){
    const pending=await db('qrpay_order_drafts?conversation_id=eq.'+c.id+'&status=in.(pending_admin,ready_customer,change_requested,awaiting_payment)&select=id&limit=1');
    if(pending.length)result=staff('Draf aktif ditemui');
  }
  // Inbox staff can replay the current SOP without reserving GPT, sending,
  // changing an order or writing a new learning snapshot.
  const w=(result.action==='reply'||result.source==='Panduan draf')&&result.text===display.text?display.wording:undefined;
- const scope=evidence&&(grounded||evidence.order||'product' in evidence||evidence.choices.length||evidence.review)?
-   {contextKey:await fingerprint(evidence),phrasing,...(evidence.match==='staff'?{pick:b.pick}:{})}:{};
+ const scope=evidence&&(collecting||grounded||evidence.order||'product' in evidence||evidence.choices.length||evidence.review)?
+   {contextKey:await fingerprint(collecting?{evidence,preview:result.text}:evidence),phrasing,...(evidence.match==='staff'?{pick:b.pick}:{})}:{};
  if(b.action==='desk'){
    if(b.lesson){
      if(!w||!b.actor||w.answer!==b.lesson.before||w.version!==b.lesson.version)
@@ -239,7 +260,7 @@ async function plan(b:Data,token:string) {
      result:{...result,...scope,engine,policy:revision,teachable:!!w,
      channels:w?.channels,wordingVersion:w?.version}});
  }
- if(result.action==='reply'&&!result.cart&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
+ if(result.action==='reply'&&!collecting&&!result.cart&&b.job?.id&&b.job?.lease)await db('rpc/reply_suggestion_remember',{p_data:{
    conversation_id:c.id,inbound_revision:c.inbound_revision,text:result.text,article_id:result.faq?.id??null,article_version:result.faq?.version??null}});
  return output({ok:true,result:{...result,...scope,visual,engine,policy:revision,teachable:!!w,channels:w?.channels,wordingVersion:w?.version}});
 }
@@ -253,8 +274,8 @@ async function conversationTest(payload:Data,token:string,tester:string,save?:{a
  const replay=async()=>{
    const [articles,words]=await Promise.all([db(publishedPath),db(wordingPath(payload.channel))]);
    return simulateConversation(payload,articles,{
-     words,quote:(cart:Data)=>db('rpc/icetak_agent_quote',{p_cart:cart}),
-     link:(k:Kind,m:boolean)=>productLink(k,m,'188218638'),
+     words,listing:(url:string,item:Data)=>available(db,url,item),quote:(cart:Data)=>db('rpc/icetak_agent_quote',{p_cart:cart}),
+     link:(k:Kind,m:boolean)=>productLink(k,m,'188218638',payload.channel==='shopee'),
      price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
        p_kind:k,p_size:size,p_style:style,p_process:'Pre-order',p_review:'No Review'}))
    },refs);
@@ -304,7 +325,7 @@ Deno.serve(async req=>{
      }
      if(body.action==='complete_order'){
        const event=await mediaAPI(token).bridge('accept',{id:body.job?.id,lease:body.job?.lease});
-       if(!event?.offer)return output({ok:false});
+       if(!hasReferences(event))return output({ok:false});
        const saved=await db('rpc/icetak_agent_accept',{p_event:event});
        return saved?.draft_id?output({ok:true,saved}):output({ok:false});
      }
@@ -366,7 +387,7 @@ Deno.serve(async req=>{
      if(!message||message.length>800||!['whatsapp','shopee'].includes(channel))return output({ok:false,error:'Semak mesej ujian.'},400);
      const [articles,words]=await Promise.all([db(publishedPath),db(wordingPath(channel))]);
      const read={words,
-       link:(k:Kind,m:boolean)=>productLink(k,m,'188218638'),
+       link:(k:Kind,m:boolean)=>productLink(k,m,'188218638',payload.channel==='shopee'),
        price:async(k:Kind,size:string,style:string)=>Number(await db('rpc/icetak_quick_order_price',{
          p_kind:k,p_size:size,p_style:style,p_process:'Pre-order',p_review:'No Review'}))};
      if(action==='preview')return output(await previewCorrection({...payload,message},articles,read));

@@ -1,4 +1,5 @@
 import { nameMenu,nameEnglish,namePrompt,acrylic, selectedPaper, materialPrompt, materialQuestion, mirrorFinish, mirrorPaper, topperChoice, topperEnglish, topperType } from './topper.ts';
+import {salesReply,type Sales} from './sales.ts';
 import {checkout as collectOrder} from './checkout.mjs';
 import {caption,eligible,mediaError,protectedMedia} from './media.ts';
 import { askOrderId, asksPrice, continueQuote, enquiry, nextDetail, orderRef, priceQuestion, purchased, timing, timingDraft, wrapQuestion } from './dialogue.ts';
@@ -64,7 +65,7 @@ export function spec(k:Kind,text:string) {
 }
 
 export type Facts = {
- orderFlow?:Data;quote?:(cart:Data)=>Promise<Data>;
+ sales?:Sales;orderFlow?:Data;quote?:(cart:Data)=>Promise<Data>;
  conversation:Data; messages:Data[]; context:Data; articles:Data[]; activeReview:boolean;
  readFile?:(m:Data)=>Promise<Data>; recommendation?:Data; link:(kind:Kind,shopee:boolean)=>Promise<string>;
  price:(kind:Kind,size:string,style:string)=>Promise<number>;
@@ -139,6 +140,10 @@ async function decideTurn(f:Facts):Promise<Answer>{
    (sampleChoice||asksForSamples(request)||lastReply===sampleProduct&&/^(?:(?:cake )?topper )?(?:acrylic|akrilik|acrilic|edible|printed|wafer)(?: topper)?(?: kak)?$/i.test(clean));
  const flow=f.orderFlow;
  const nameAck=named&&plain&&/^(ya|ye|ok|okay|nak|boleh|yes|nak tengok|nak tgk)$/.test(clean);
+ if(f.sales&&(!sample||f.sales.product)&&!nameQuery&&!nameAck){
+   const sale=await salesReply(f,f.sales);
+   if(sale)return sale;
+ }
  if(whatsapp&&flow&&(!(sample||nameQuery||nameAck)||flow.choice||flow.profile?.blocked||flow.profile?.policy==='manual')){
    const step=await collectOrder(f,pending.map(m=>({...m,inputText:caption(m)})));
    if(step)return step as Answer;
