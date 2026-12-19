@@ -37,6 +37,8 @@ Run `node --test scripts/check-customer-design-review.mjs` and the Edible/Wafer 
 
 ## Reusable CRM permission for design review
 
+For the current order, [checkout notification permission](DIRECT_CHECKOUT_WHATSAPP.md) already covers design review. Use the verified order choice without a new message, form or per-task confirmation. Outside the open conversation window an approved review template is still required. A valid reusable CRM grant is another source of permission where applicable. A recorded withdrawal takes precedence. Keep the selected review channel and never replay previous jobs.
+
 This change is scoped to review messages. It does not change Review-WA routing, reopen existing review jobs, or add any bulk send. A single explicit permission covering future design reviews may be recorded against the verified WhatsApp identity in Unified Inbox. Do not migrate per-order approvals, existing contacts, or routine chat history as consent. Record and preserve the actual inbound evidence, and explicitly record withdrawals. A withdrawal blocks that identity even if there is an older order-specific approval. A later grant must be newer, separately evidenced, and manually verified.
 
 The trusted CRM admin path can call the service-role-only `icetak_set_crm_design_review_consent` with the verified identity and exact inbound evidence ID; the function is not a consent classifier. Table access is denied to public clients. Normal active conversation rules, provider template validation and delivery dedup remain in place. A later order must independently match the CRM recipient through an exact WhatsApp binding or a canonical Shopee thread belonging to that same customer. A ClickUp phone field cannot independently qualify.
