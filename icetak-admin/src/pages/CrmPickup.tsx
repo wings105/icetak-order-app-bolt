@@ -31,7 +31,7 @@ export function PickupFilters({group,counts,onSelect}:{
     pickup:'Sekurang-kurangnya 1 pickup dibayar dan diambil dalam 90 hari.',
     trusted:'Profil sudah diluluskan. Kelayakan semasa dan had setiap order masih disemak sebelum proses.',
     eligible:'Polisi Biasa dengan 3 atau lebih pickup dibayar dan diambil dalam 90 hari, tanpa tunggakan atau sekatan.',
-    unsettled:'Ada pickup yang belum dijelaskan, termasuk rekod lebih 90 hari. Semak order sebelum lulus.'
+    unsettled:'Barang sudah diambil tetapi bayaran belum dijelaskan. Order yang masih tunggu pickup tak dikira.'
   };
   return <section className="crm-segments" aria-label="Pelanggan tetap dan pickup">
     <div role="group" aria-label="Tapis pelanggan">

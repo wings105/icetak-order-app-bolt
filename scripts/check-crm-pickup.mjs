@@ -105,11 +105,17 @@ try{
  await page.locator('.crm-mobile-close').click();
  await search.fill('');await filter('Semua').click();await row('Contoh C').waitFor();
  await screenshot('mobile');
+ await row('Contoh D').click();
+ const trusted=page.locator('.crm-habits option[value="trusted"]');
+ await trusted.waitFor({state:'attached'});
+ assert.equal(await trusted.isDisabled(),false);
+ await page.locator('.crm-mobile-close').click();
  const fits=()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth);
  assert.ok(await fits(),'mobile list overflow');
  await page.evaluate(()=>{window.allow=false});
  await row('Contoh C').click();await page.locator('.crm-habits select').first().waitFor();
  assert.ok(await page.locator('.crm-habits select').first().isDisabled());
+ assert.equal(await trusted.getAttribute('disabled')!==null,true);
  await screenshot('mobile-profile');
  assert.ok(await fits(),'mobile profile overflow');
  assert.deepEqual(errors,[]);

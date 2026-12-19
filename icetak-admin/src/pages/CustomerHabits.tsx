@@ -19,7 +19,7 @@ function status(p:Profile){
  if(p.counts.unsettled)return 'Ada tunggakan pickup';
  if(p.policy==='trusted')return eligible(p)?'Pickup dipercayai':'Pickup dipercayai · perlu semakan';
  if(p.policy!=='normal')return policyLabel[p.policy as keyof typeof policyLabel];
- return eligible(p)?'Layak diluluskan':'Belum layak';
+ return eligible(p)?'Layak diluluskan':'Boleh diluluskan secara manual';
 }
 export default function CustomerHabits({masterId,onSaved}:{masterId?:string;onSaved?:()=>void}){
  const [rows,setRows]=useState<Profile[]>([]),[selected,select]=useState<string[]>([]);
@@ -42,7 +42,7 @@ export default function CustomerHabits({masterId,onSaved}:{masterId?:string;onSa
    onToggle={e=>{if(!masterId&&e.currentTarget.open&&!rows.length)void refresh();}}>
    <summary>{masterId?'Kebiasaan dan polisi WhatsApp':'Pelanggan tetap · calon pickup dipercayai'}</summary>
    {!masterId&&<p><a href="/?admin=v2&view=customers&crm_group=trusted">Lihat dan tapis pelanggan dalam CRM</a></p>}
-   <p>Minimum 3 pickup dibayar dan diambil dalam 90 hari, tanpa tunggakan pickup. Pengurus pilih siapa yang layak. Kiraan 90 / 180 hari berdasarkan order siap.</p>
+   <p>Cadangan automatik ikut 3 pickup berbayar dalam 90 hari. Pengurus boleh luluskan satu profil lebih awal. Bayar masa pickup tak dikira tunggakan selagi barang belum diambil.</p>
    <button className={masterId?'crm-link':undefined} type="button" disabled={busy} onClick={()=>void refresh()}>{busy?'Memuatkan…':'Muat semula profil'}</button>
    {!masterId&&<button type="button" disabled={busy||!selected.length||selected.length>50} onClick={()=>void refresh(rows.filter(p=>selected.includes(p.id)).map(p=>({...p,policy:'trusted'})))}>Lulus pickup terpilih ({selected.length}/50)</button>}
    {note&&<p role="status">{note}</p>}
@@ -56,7 +56,7 @@ export default function CustomerHabits({masterId,onSaved}:{masterId?:string;onSa
      <p>Terakhir · {p.last.map(label).join(', ')||'—'}</p>
      <fieldset disabled={!manage||busy}>
        <label>Polisi <select value={p.policy} onChange={e=>void refresh([{...p,policy:e.target.value}])}>
-         <option value="normal">Biasa</option><option value="trusted" disabled={!eligible(p)}>Pickup dipercayai</option>
+         <option value="normal">Biasa</option><option value="trusted" disabled={p.blocked||p.counts.unsettled}>Pickup dipercayai</option>
          <option value="prepaid">Prepaid sahaja</option><option value="manual">Staf sahaja</option>
        </select></label>
        <label>Cadangan <select value={p.preferred} onChange={e=>void refresh([{...p,preferred:e.target.value}])}>
