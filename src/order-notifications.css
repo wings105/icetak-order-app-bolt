@@ -1,0 +1,45 @@
+.checkout .order-notice-summary {
+  display: block;
+  margin: 0 auto 6px;
+  max-width: 58ch;
+  color: #43525c;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.modal .whatsapp-consent.order-notice,
+.ca-dialog .ca-notify.order-notice {
+  display: grid !important;
+  grid-template-columns: 20px 1fr !important;
+  gap: 10px;
+  align-items: start;
+  text-align: left;
+  margin: 14px 0;
+  padding: 12px;
+  background: #f2faf6;
+  border: 1px solid #c6e3d5;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.order-notice input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #087650;
+}
+
+.order-notice > span { display: grid; gap: 5px; }
+.order-notice > span b { font-size: 14px; line-height: 18px; color: #12583f; }
+.order-notice > span small, .order-notice-terms p {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: #253d36;
+}
+.order-notice [lang="en"], .order-notice-terms [lang="en"] p { color: #495962; }
+.order-notice [data-notifications="false"] b { color: #394653; }
+.order-notice-terms { margin: 18px 0; text-align: left; }
+
+/* Long carts must show the notice before the sticky checkout actions. */
+.modal .order-notice ~ button.confirm { position: static; }

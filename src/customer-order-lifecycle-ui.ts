@@ -1,4 +1,5 @@
 import { api, supabase } from './appdeploy-client';
+import { enhanceOrderNotifications } from './order-notifications';
 
 type PreviewComponent = {
   label: string;
@@ -463,6 +464,7 @@ function enhanceShipmentCard(detail: HTMLElement) {
 }
 
 function enhanceOrderLifecycleUi() {
+  enhanceOrderNotifications();
   const detail = document.querySelector<HTMLElement>('.order-detail-page');
   if (!detail) return;
   enhanceDesignPreviews(detail);
