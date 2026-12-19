@@ -8,6 +8,13 @@ Implemented 2026-08-13 for the iCetak Order System.
 
 The core safety rule is **Draft != Order**. Before admin confirmation there is no real order number, no sales order, no `payment_transactions` allocation, no production release, and no ClickUp create outbox.
 
+## QRPay Daily Summary candidate review (PR #310)
+
+- [VERIFIED] In controlled tests, the finance-only range response returns a maximum of three saved suggestions for an eligible unmatched transaction. Rank numbers follow the stored ordering even after exclusions. Only the name, normalized phone, rank, message time and selected reason codes leave the handler. No raw messages, conversation identifiers or fabricated fallback contacts. On an unavailable suggestion source the normal bank review remains open with a warning.
+- The WhatsApp link opens the listed phone without an automatic send. The admin must inspect the original evidence, tick the identity check and submit the confirmation. The handler rechecks rank and phone against the current unlinked transaction. This operation calls the existing identity RPC with order contact changes disabled. It never allocates money or creates orders. New-order and linked add-on actions receive canonical row values only.
+- Run `node supabase/tests/qrpay-suggestions.mjs` with Node 24. The test runs the Edge handler against synthetic providers. The rendered page and handler were also exercised together on 1440 and 390 pixel fixtures and a view-only fixture. Hosted owner review, provider release and production smoke remain pending.
+- The shared dashboard accepts the add-on callback from #293. Preserve the waiting remark, Match Order, Create Order and linked add-on actions. Keep the #293 composer and packing work under separate review. Deploy only through the reviewed release process. Restore a verified compatible finance function and Admin build for recovery and preserve finance control history.
+
 ## QRPay manual match candidates
 
 Admin V2 → QRPay → Match Order shows each candidate's `created_at` below the customer contact, formatted as day/month/year and time in `Asia/Kuala_Lumpur`. This applies to draft and existing-order candidates; missing timestamps show `—`.

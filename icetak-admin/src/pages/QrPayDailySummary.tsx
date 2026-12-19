@@ -29,7 +29,9 @@ type BundleOrder = {
   id:string; orderNo:string; publicToken?:string|null; amount:number|string;
   status?:string|null; ready:boolean; collected:boolean;
 };
+type SuggestedCustomer = {rank:number; name:string; phone:string; message_at:string|null; reasons:string[]};
 type Row = {
+  suggested_customers?:SuggestedCustomer[];
   source:'matched'|'unmatched'; transaction_id:string; amount:number|string; paid_at:string; sender_name:string|null;
   provider:string; workflow_status:'matched_order'|'needs_review'|'processing'|'pending'|'missed'|'ignored';
   order_id:string|null; order_no:string|null; phone:string|null; whatsapp_link:string|null; order_link:string|null;
@@ -46,6 +48,7 @@ type Row = {
 };
 type Delivery = { slot:string; status:string; attempts:number; scheduled_at:string; sent_at:string|null; recipient_phone:string|null; last_error:string|null };
 type Summary = {
+  suggestions_unavailable?:boolean;
   date:string; from_date?:string; to_date?:string; is_single_day?:boolean; day_count?:number;
   timezone:string; generated_at:string; totals:Totals; rows:Row[]; delivery:Delivery|null;
 };
@@ -96,6 +99,7 @@ export type QrPayCreatePayload = {
 type Props = {
   onOpenOrder?:(orderNo:string)=>void; canManage?:boolean;
   onCreateOrder?:(payment:QrPayCreatePayload)=>void;
+  onCreateAddon?:(payment:QrPayCreatePayload)=>void;
 };
 
 const money=(value:number|string|null|undefined)=>`RM ${Number(value||0).toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
@@ -128,10 +132,19 @@ async function invokeFinance<T>(body:Record<string,unknown>):Promise<T>{
 }
 
 const loadRange=(from:string|null,to:string)=>invokeFinance<Summary>({action:'qrpay_range',from,to});
+const suggestionsFor=(row:Row):SuggestedCustomer[]=>row.source==='unmatched'&&!row.identity_confirmed&&!row.phone&&!row.order_id&&!row.order_no&&!row.draft_id&&!row.bundle_checkout_id&&row.workflow_state!=='ignored'&&!Number(row.bundle_order_count||0)&&row.workflow_status!=='ignored'&&row.workflow_status!=='matched_order'?(row.suggested_customers||[]):[];
+const hasSuggestion=(row:Row)=>suggestionsFor(row).length>0;
+const reasonLabel=(reason:string)=>{
+  const minutes=reason.match(/^closest_message_(\d+)m$/);
+  if(minutes)return 'Mesej terdekat '+minutes[1]+' minit';
+  const labels:Record<string,string>={receipt_near_payment:'Resit berhampiran masa bayaran',customer_payment_claim:'Customer maklum sudah bayar',exact_amount_quote:'Sebutharga amaun sama',amaun_sama_dengan_baki:'Amaun sama dengan baki order',bayaran_sebahagian_atau_berbeza:'Bayaran separa / berbeza',calon_order_berdasarkan_amaun_baki:'Calon berdasarkan baki order',tiada_mesej_berhampiran:'Tiada mesej berhampiran'};
+  return labels[reason]||'';
+};
 const statusInfo=(row:Row)=>{
   if(row.draft_id)return {label:`Draft linked · ${row.draft_payment_status==='paid'?'Paid':row.draft_status||'Pending'}`,cls:'badge-success'};
   if(Number(row.bundle_order_count||0)>0)return {label:`Bulk matched · ${row.bundle_order_count} orders`,cls:'badge-success'};
   if(row.workflow_status==='matched_order')return {label:row.provider==='qrpay_ai'?'Order auto-created':'Matched to order',cls:'badge-success'};
+  if(hasSuggestion(row))return {label:'AI Suggested Match',cls:'badge-warning'};
   if(row.workflow_status==='needs_review')return {label:'Needs review',cls:'badge-warning'};
   if(row.workflow_status==='missed')return {label:'Missed / failed',cls:'badge-error'};
   if(row.workflow_status==='ignored')return {label:'Ignored for order',cls:'badge-neutral'};
@@ -151,9 +164,9 @@ const categoryLabels:Record<string,string>={
 };
 const filterMatches=(row:Row,filter:FilterStatus)=>filter==='all'
   ||(filter==='matched'&&row.workflow_status==='matched_order')
-  ||(filter==='review'&&row.workflow_status==='needs_review')
-  ||(filter==='processing'&&(row.workflow_status==='processing'||row.workflow_status==='pending'))
-  ||(filter==='missed'&&row.workflow_status==='missed')
+  ||(filter==='review'&&(row.workflow_status==='needs_review'||hasSuggestion(row)))
+  ||(filter==='processing'&&!hasSuggestion(row)&&(row.workflow_status==='processing'||row.workflow_status==='pending'))
+  ||(filter==='missed'&&!hasSuggestion(row)&&row.workflow_status==='missed')
   ||(filter==='ignored'&&row.workflow_status==='ignored');
 const progressFilterOptions:[ProgressFilter,string][]=[
   ['all','All Progress'],['approval','Need Approval'],['design','Design / Review'],['production','Production'],
@@ -183,7 +196,7 @@ const progressCategory=(row:Row):Exclude<ProgressFilter,'all'>=>{
 };
 const progressMatches=(row:Row,filter:ProgressFilter)=>filter==='all'||progressCategory(row)===filter;
 
-export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateOrder}:Props){
+export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateOrder,onCreateAddon}:Props){
   const params=new URLSearchParams(window.location.search);
   const today=malaysiaDate();
   const periodValues:PeriodPreset[]=['day','week','month','3months','6months','year','calendar_month','custom','all'];
@@ -222,6 +235,8 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
   const [reviewRemark,setReviewRemark]=useState('');
   const [reviewLoading,setReviewLoading]=useState(false);
   const [reviewError,setReviewError]=useState<string|null>(null);
+  const [suggestion,setSuggestion]=useState<SuggestedCustomer|null>(null);
+  const [identityReviewed,setIdentityReviewed]=useState(false);
   const [identityRow,setIdentityRow]=useState<Row|null>(null);
   const [identityName,setIdentityName]=useState('');
   const [identityPhone,setIdentityPhone]=useState('');
@@ -339,8 +354,8 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
     finally{setMatchLoading(false);}
   };
 
-  const openReview=(row:Row)=>{
-    setReviewRow(row);setReviewCategory(row.review_category||'');setReviewRemark(row.review_remark||'');setReviewError(null);
+  const openReview=(row:Row, addon=false)=>{
+    setReviewRow(row);setReviewCategory(row.review_category||'');setReviewRemark(row.review_remark||(addon?'Menunggu padanan · Tambahan order. Catat Order ID asal selepas dikenal pasti.':''));setReviewError(null);
   };
   const closeReview=()=>{if(!reviewLoading){setReviewRow(null);setReviewError(null);}};
   const submitReview=async(action:ReviewAction)=>{
@@ -360,19 +375,22 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
     finally{setReviewLoading(false);}
   };
 
-  const openIdentity=(row:Row)=>{
-    setIdentityRow(row);setIdentityName(row.sender_name||'');setIdentityPhone(row.phone||'');
+  const openIdentity=(row:Row,candidate?:SuggestedCustomer)=>{
+    setSuggestion(candidate??null);setIdentityReviewed(false);
+    setIdentityRow(row);setIdentityName(candidate?candidate.name:(row.sender_name||''));setIdentityPhone(candidate?candidate.phone:(row.phone||''));
     setIdentityUpdateOrder(Boolean(row.order_id));setIdentityError(null);
   };
   const closeIdentity=()=>{if(!identityLoading){setIdentityRow(null);setIdentityError(null);}};
   const submitIdentity=async(event:FormEvent)=>{
     event.preventDefault();
-    if(!identityRow)return;
+    if(!identityRow||!canManage||identityLoading||(suggestion&&!identityReviewed))return;
     setIdentityLoading(true);setIdentityError(null);
     try{
       const data=await invokeFinance<IdentityUpdateData>({
         action:'qrpay_identity_update',transaction_id:identityRow.transaction_id,
-        name:identityName,phone:identityPhone,update_order:identityUpdateOrder,
+        name:identityName,phone:identityPhone,update_order:suggestion?false:identityUpdateOrder,
+        ...(suggestion?{suggestion_rank:suggestion.rank,identity_reviewed:identityReviewed,
+          suggestion_date:new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kuala_Lumpur'}).format(new Date(identityRow.paid_at))}:{}),
       });
       setSuccess(`${data.transaction_id}: ${data.name} · ${data.phone} disahkan oleh admin${data.updated_order&&data.order_no?` dan dikemas kini pada ${data.order_no}`:''}.`);
       setIdentityRow(null);await load();
@@ -411,7 +429,7 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
     const query=search.trim().toLowerCase();
     const rows=(summary?.rows||[]).filter((row)=>filterMatches(row,statusFilter)&&progressMatches(row,progressFilter)).filter((row)=>{
       if(!query)return true;
-      return [row.transaction_id,row.order_no,row.bundle_checkout_no,...(row.bundle_orders||[]).map((order)=>order.orderNo),row.phone,row.sender_name,row.identity_original_name,row.identity_original_phone,row.provider,row.review_remark,
+      return [row.transaction_id,row.order_no,row.bundle_checkout_no,...(row.bundle_orders||[]).map((order)=>order.orderNo),row.phone,row.sender_name,row.identity_original_name,row.identity_original_phone,row.provider,row.review_remark,...suggestionsFor(row).flatMap(candidate=>[candidate.name,candidate.phone]),
         row.order_progress?.overall_label,row.order_progress?.shipment_status,
         ...(row.order_progress?.components||[]).flatMap((component)=>[component.label,component.customer_label,component.clickup_status]),
         row.review_category?categoryLabels[row.review_category]||row.review_category:'']
@@ -422,7 +440,7 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
       if(sortMode==='oldest')return new Date(left.paid_at).getTime()-new Date(right.paid_at).getTime();
       if(sortMode==='amount_high')return Number(right.amount)-Number(left.amount);
       if(sortMode==='amount_low')return Number(left.amount)-Number(right.amount);
-      if(sortMode==='status')return statusRank[left.workflow_status]-statusRank[right.workflow_status]||new Date(right.paid_at).getTime()-new Date(left.paid_at).getTime();
+      if(sortMode==='status')return (hasSuggestion(left)?1:statusRank[left.workflow_status])-(hasSuggestion(right)?1:statusRank[right.workflow_status])||new Date(right.paid_at).getTime()-new Date(left.paid_at).getTime();
       return new Date(right.paid_at).getTime()-new Date(left.paid_at).getTime();
     });
   },[progressFilter,search,sortMode,statusFilter,summary]);
@@ -448,12 +466,13 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
     </section>
     {success&&<div className="finance-alert qrpay-match-success"><b>QRPay updated</b><span>{success}</span></div>}
     {error&&<div className="finance-alert"><b>QRPay error</b><span>{error}</span></div>}
+    {summary?.suggestions_unavailable&&<div className="finance-alert" role="status">Cadangan pelanggan tidak dapat dimuatkan. Rekod QRPay masih boleh disemak secara manual.</div>}
     {loading&&!summary?<div className="loading"><span className="spinner"/> Loading QRPay summary…</div>:summary&&<>
       <div className="qrpay-summary-metrics">
         <Metric label="Jumlah QRPay Masuk" value={money(totals?.total_amount)} hint={`${totals?.total_count||0} transaksi`} cls="green"/>
         <Metric label="Sudah Masuk Order" value={money(totals?.matched_amount)} hint={`${totals?.matched_count||0} matched / auto-created`} cls="blue"/>
-        <Metric label="Perlu Semakan" value={money(totals?.review_amount)} hint={`${totals?.review_count||0} tunggu tindakan`} cls="amber"/>
-        <Metric label="Terlepas / Failed" value={money(totals?.missed_amount)} hint={`${totals?.missed_count||0} perlu diperiksa`} cls="red"/>
+        <Metric label="Perlu Semakan" value={money(filterStats.review.amount)} hint={`${filterStats.review.count} tunggu tindakan`} cls="amber"/>
+        <Metric label="Terlepas / Failed" value={money(filterStats.missed.amount)} hint={`${filterStats.missed.count} perlu diperiksa`} cls="red"/>
         <Metric label="Ignored for Order" value={money(totals?.ignored_amount)} hint={`${totals?.ignored_count||0} bukan order baru`} cls="slate"/>
       </div>
       <div className="qrpay-summary-note"><div><b>Automation 10:00 AM & 10:00 PM</b><span>{singleDay?'WhatsApp dihantar ke nombor admin order. Setiap slot mempunyai idempotency dan retry.':`Paparan ini gabungan ${displayedDays} hari. WhatsApp automation kekal dihantar sebagai summary harian.`}</span></div><div><b>{singleDay?(summary.delivery?.status?summary.delivery.status.toUpperCase():'WAITING'):'PERIOD VIEW'}</b><span>{singleDay?(summary.delivery?.sent_at?`Last sent ${dateTime(summary.delivery.sent_at)}`:'Belum dihantar untuk tarikh ini'):`${displayDate(summaryFrom)} hingga ${displayDate(summaryTo)}`}</span></div></div>
@@ -474,10 +493,20 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
               <tbody>{visibleRows.map((row)=>{
                 const status=statusInfo(row);
                 const progress=row.order_progress;
-                return <tr key={row.transaction_id} className={row.workflow_status==='missed'?'qrpay-row-missed':row.workflow_status==='ignored'?'qrpay-row-ignored':'row-hover'}>
+                return <tr key={row.transaction_id} className={row.workflow_status==='missed'&&!hasSuggestion(row)?'qrpay-row-missed':row.workflow_status==='ignored'?'qrpay-row-ignored':'row-hover'}>
                   <td className="cell-sub qrpay-payment-date">{singleDay?time(row.paid_at):paymentDateTime(row.paid_at)}</td>
                   <td><div className="cell-id">{row.transaction_id}</div><div className="cell-sub">{row.provider}</div></td>
-                  <td><div className="cell-name">{row.sender_name||'Customer belum dikenal pasti'}</div>{row.phone?<a className="qrpay-phone" href={row.whatsapp_link||undefined}>{row.phone}</a>:<div className="cell-sub">Phone belum jumpa</div>}<div className="qrpay-identity-meta">{row.identity_confirmed&&<span className="qrpay-confirmed-badge" title={`${row.identity_confirmed_by||'admin'} · ${dateTime(row.identity_confirmed_at)}`}>Admin confirmed</span>}{canManage&&<button type="button" className="qrpay-edit-contact" onClick={()=>openIdentity(row)}>{row.identity_confirmed?'Edit confirmed contact':'Edit customer'}</button>}</div></td>
+                  <td><div className="cell-name">{row.sender_name||'Customer belum dikenal pasti'}</div>{row.phone?<a className="qrpay-phone" href={row.whatsapp_link||undefined}>{row.phone}</a>:<div className="cell-sub">{hasSuggestion(row)?'Phone belum disahkan':'Phone belum jumpa'}</div>}
+                    {suggestionsFor(row).map(candidate=>
+                      <div className="qrpay-identity-original" key={candidate.rank}>
+                        <span>Calon AI · Rank #{candidate.rank} · Belum disahkan</span>
+                        <b>{candidate.name||'Nama belum dikenal pasti'}</b>
+                        <a className="qrpay-phone" href={'https://wa.me/'+candidate.phone} target="_blank" rel="noreferrer">WhatsApp · {candidate.phone}</a>
+                        {candidate.message_at&&<small className="cell-sub">{dateTime(candidate.message_at)} · MYT</small>}
+                        <small className="cell-sub">{candidate.reasons.map(reasonLabel).filter(Boolean).join(' · ')||'Sebab padanan tidak tersedia. Semak rekod asal.'}</small>
+                        {canManage&&<button type="button" className="qrpay-edit-contact" onClick={()=>openIdentity(row,candidate)}>Semak dan sahkan pelanggan</button>}
+                      </div>)}
+                    <div className="qrpay-identity-meta">{row.identity_confirmed&&<span className="qrpay-confirmed-badge" title={`${row.identity_confirmed_by||'admin'} · ${dateTime(row.identity_confirmed_at)}`}>Admin confirmed</span>}{canManage&&<button type="button" className="qrpay-edit-contact" onClick={()=>openIdentity(row)}>{row.identity_confirmed?'Edit confirmed contact':'Edit customer'}</button>}</div></td>
                   <td className="cell-amount">{money(row.amount)}</td>
                   <td><span className={`badge ${status.cls}`}>{status.label}</span>{row.job_status&&<div className="cell-sub">AI: {row.job_status.replaceAll('_',' ')}</div>}{row.review_category&&<div className="cell-sub">{categoryLabels[row.review_category]||row.review_category}</div>}</td>
                   <td>{Number(row.bundle_order_count||0)>0
@@ -494,7 +523,7 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
                         :row.workflow_status==='ignored'
                         ?canManage&&<button className="btn btn-outline btn-sm" onClick={()=>openReview(row)}>Review / Reopen</button>
                         :canManage
-                          ?<><button className="btn btn-primary btn-sm" onClick={()=>openMatch(row)}>Match Order</button>{onCreateOrder&&<button className="btn btn-outline btn-sm" onClick={()=>onCreateOrder({transactionId:row.transaction_id,amount:Number(row.amount),phone:row.phone||'',customerName:row.sender_name||'',paidAt:row.paid_at})}>Create Order</button>}</>
+                          ?<><button className="btn btn-primary btn-sm" onClick={()=>openMatch(row)}>Match Order</button>{onCreateOrder&&<button className="btn btn-outline btn-sm" onClick={()=>onCreateOrder({transactionId:row.transaction_id,amount:Number(row.amount),phone:row.phone||'',customerName:row.sender_name||'',paidAt:row.paid_at})}>Create Order</button>}{onCreateAddon&&<button className="btn btn-outline btn-sm" onClick={()=>onCreateAddon({transactionId:row.transaction_id,amount:Number(row.amount),phone:row.phone||'',customerName:row.sender_name||'',paidAt:row.paid_at})}>Guna untuk tambahan order</button>}{canManage&&<button className="btn btn-outline btn-sm" onClick={()=>openReview(row,true)}>Catat menunggu padanan</button>}</>
                           :row.whatsapp_link?<a className="btn btn-outline btn-sm" href={row.whatsapp_link}>Call</a>:<span className="cell-sub">Semak payment</span>}
                     {canManage&&!row.bundle_order_count&&row.workflow_status!=='ignored'&&<button className="btn btn-outline btn-sm" onClick={()=>openReview(row)}>{row.review_remark?'Edit Remark':'Remark / Ignore'}</button>}
                     {!row.order_no&&row.workflow_status!=='ignored'&&canManage&&row.whatsapp_link&&<a className="btn btn-outline btn-sm" href={row.whatsapp_link}>Call</a>}
@@ -536,13 +565,18 @@ export default function QrPayDailySummary({onOpenOrder,canManage=false,onCreateO
     {identityRow&&<div className="qrpay-match-backdrop" role="presentation" onMouseDown={(event)=>{if(event.target===event.currentTarget)closeIdentity();}}><section className="qrpay-match-dialog qrpay-identity-dialog" role="dialog" aria-modal="true" aria-labelledby="qrpay-identity-title">
       <div className="qrpay-match-head"><div><h2 id="qrpay-identity-title">Confirm QRPay Customer</h2><p>{identityRow.transaction_id} · {money(identityRow.amount)}{identityRow.order_no?` · ${identityRow.order_no}`:''}</p></div><button className="qrpay-match-close" onClick={closeIdentity} aria-label="Close">×</button></div>
       <form className="qrpay-identity-form" onSubmit={submitIdentity}>
+        {suggestion&&<label className="qrpay-check qrpay-check-warning">
+          <input type="checkbox" required checked={identityReviewed} onChange={e=>setIdentityReviewed(e.target.checked)}/>
+          <span><b>Saya telah semak identiti calon Rank #{suggestion.rank} dengan rekod asal.</b>
+            <small>Hanya identiti pelanggan disimpan. Pembayaran dan padanan order memerlukan semakan berasingan.</small></span>
+        </label>}
         <div className="qrpay-review-policy"><b>Admin override untuk transaksi ini sahaja</b><span>Rekod asal bank dan hasil AI tidak diubah. Match Order, Create Order dan WhatsApp selepas ini akan guna contact yang admin sahkan.</span></div>
         {(identityRow.identity_original_name||identityRow.identity_original_phone)&&<div className="qrpay-identity-original"><span>Rekod asal / AI</span><b>{identityRow.identity_original_name||'Nama tidak dikenal pasti'} · {identityRow.identity_original_phone||'phone tiada'}</b></div>}
-        <label><span>Customer name</span><input type="text" autoFocus required maxLength={200} value={identityName} onChange={(event)=>setIdentityName(event.target.value)} placeholder="Nama sebenar customer"/></label>
-        <label><span>WhatsApp / phone</span><input required inputMode="tel" maxLength={30} value={identityPhone} onChange={(event)=>setIdentityPhone(event.target.value)} placeholder="Contoh: 60123456789"/><small>Format 01…, +601… atau 601… diterima.</small></label>
+        <label><span>Customer name</span><input type="text" autoFocus required maxLength={200} value={identityName} onChange={(event)=>{setIdentityName(event.target.value);setIdentityReviewed(false);}} placeholder="Nama sebenar customer"/></label>
+        <label><span>WhatsApp / phone</span><input required inputMode="tel" maxLength={30} readOnly={!!suggestion} value={identityPhone} onChange={(event)=>setIdentityPhone(event.target.value)} placeholder="Contoh: 60123456789"/><small>Format 01…, +601… atau 601… diterima.</small></label>
         {identityRow.order_no&&<label className="qrpay-check"><input type="checkbox" checked={identityUpdateOrder} onChange={(event)=>setIdentityUpdateOrder(event.target.checked)}/><span><b>Update contact pada {identityRow.order_no}</b><small>Nama dan telefon delivery order ini turut dibetulkan. Customer master tidak diubah.</small></span></label>}
         {identityError&&<div className="finance-alert"><b>Update error</b><span>{identityError}</span></div>}
-        <div className="qrpay-review-actions"><button type="button" className="btn btn-outline" disabled={identityLoading} onClick={closeIdentity}>Cancel</button><button className="btn btn-primary" disabled={identityLoading||!identityName.trim()||!identityPhone.trim()}>{identityLoading?'Saving…':'Save Admin Confirmation'}</button></div>
+        <div className="qrpay-review-actions"><button type="button" className="btn btn-outline" disabled={identityLoading} onClick={closeIdentity}>Cancel</button><button className="btn btn-primary" disabled={identityLoading||(!!suggestion&&!identityReviewed)||!identityName.trim()||!identityPhone.trim()}>{identityLoading?'Saving…':'Save Admin Confirmation'}</button></div>
       </form>
     </section></div>}
   </div>;

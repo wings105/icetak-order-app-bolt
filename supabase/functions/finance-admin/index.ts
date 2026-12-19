@@ -63,6 +63,65 @@ async function currentFinanceAdmin(req: Request): Promise<FinanceAdmin | null> {
   return { username: admin.username, role: admin.role, permissions };
 }
 
+
+function needsSuggestion(row: JsonObject) {
+  return row.source === "unmatched" && !!row.transaction_id && !!row.provider &&
+    !row.phone && !row.identity_confirmed && !row.order_id && !row.order_no &&
+    !row.draft_id && !row.bundle_checkout_id && !Number(row.bundle_order_count || 0) &&
+    row.workflow_state !== "ignored" &&
+    ["needs_review","missed","processing","pending"].includes(String(row.workflow_status));
+}
+
+// Preserve original ranking. Never move an excluded lower candidate up to Rank #1.
+function qrpaySuggestions(row: JsonObject, job: any) {
+  if (!job || !needsSuggestion(row) || job.order_id || job.matched_phone || job.mode !== "live" ||
+      job.transaction_id !== row.transaction_id || job.provider !== row.provider ||
+      job.match_reason !== "awaiting_admin_confirmation" ||
+      !["retry","unmatched","needs_review"].includes(job.status) ||
+      job.evidence?.requires_admin_confirmation !== true) return [];
+  const raw=job.evidence.review_candidates;
+  if (!Array.isArray(raw) || (job.evidence.excluded_conversation_ids != null &&
+      !Array.isArray(job.evidence.excluded_conversation_ids))) return [];
+  const excluded=Array.isArray(job.evidence.excluded_conversation_ids)?job.evidence.excluded_conversation_ids:[];
+  return raw.slice(0,3).flatMap((candidate,index)=>{
+    if(!candidate || typeof candidate!=="object" || candidate.requires_admin_confirmation!==true ||
+       !candidate.conversation_id || excluded.includes(candidate.conversation_id))return [];
+    let phone=typeof candidate.phone==="string"?candidate.phone.replace(/[ +()-]/g,""):"";
+    if (phone.startsWith("0")) phone="6"+phone;
+    if (!/^60[1-9]\d{7,10}$/.test(phone)) return [];
+    const name=typeof candidate.name==="string"?candidate.name.trim().slice(0,200):"";
+    const message_at=typeof candidate.message_at==="string"&&Number.isFinite(Date.parse(candidate.message_at))?new Date(candidate.message_at).toISOString():null;
+    const reasons=Array.isArray(candidate.reasons)?candidate.reasons.filter((reason: unknown)=>typeof reason==="string"&&(/^(receipt_near_payment|customer_payment_claim|exact_amount_quote|amaun_sama_dengan_baki|bayaran_sebahagian_atau_berbeza|calon_order_berdasarkan_amaun_baki|tiada_mesej_berhampiran)$/.test(reason)||/^closest_message_\d{1,5}m$/.test(reason))).slice(0,8):[];
+    return [{rank:index+1,name,phone,message_at,reasons}];
+  });
+}
+
+async function addQrpaySuggestions(rows: JsonObject[]) {
+  const eligible = rows.filter(needsSuggestion);
+  const ids = [...new Set(eligible.map(row => String(row.transaction_id || "")).filter(Boolean))];
+  const jobs = new Map<string, any>();
+  for (let i = 0; i < ids.length; i += 40) {
+    // Canonical transaction IDs from the authenticated summary, not raw request inputs.
+    const values = ids.slice(i, i + 40).map(value => '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"');
+    const query = new URLSearchParams({
+      select: "transaction_id,provider,status,mode,match_reason,matched_phone,order_id,evidence",
+      transaction_id: "in.(" + values.join(",") + ")",
+      match_reason: "eq.awaiting_admin_confirmation",
+    });
+    const found = await rest("qrpay_ai_jobs?" + query.toString());
+    if (!Array.isArray(found)) throw new Error("Invalid QRPay suggestions response");
+    for (const job of found) {
+      const key=String(job.transaction_id);
+      // A conflicting result must never silently replace the first result.
+      jobs.set(key, jobs.has(key) ? null : job);
+    }
+  }
+  return rows.map(row => {
+    const suggestions = qrpaySuggestions(row, jobs.get(String(row.transaction_id || "")));
+    return suggestions.length ? { ...row, suggested_customers: suggestions } : row;
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ success: false, error: "Method not allowed" }, 405);
@@ -145,13 +204,16 @@ Deno.serve(async (req) => {
       const rows = Array.isArray(summary?.rows) ? summary.rows : [];
       const transactionIds = [...new Set(rows.map((row: JsonObject) => String(row.transaction_id || "")).filter(Boolean))];
       const linkedDrafts = transactionIds.length ? await rpc("finance_admin_qrpay_linked_drafts", { p_transaction_ids: transactionIds }) : {};
-      return json({ success: true, data: {
-        ...summary,
-        rows: rows.map((row: JsonObject) => {
-          const linked = linkedDrafts?.[String(row.transaction_id || "")];
-          return linked ? { ...row, draft_id: linked.draft_id, draft_status: linked.draft_status, draft_payment_status: linked.payment_status } : row;
-        }),
-      } });
+      const linkedRows = rows.map((row: JsonObject) => {
+        const linked = linkedDrafts?.[String(row.transaction_id || "")];
+        return linked ? { ...row, draft_id: linked.draft_id, draft_status: linked.draft_status, draft_payment_status: linked.payment_status } : row;
+      });
+      try {
+        return json({ success: true, data: { ...summary, rows: await addQrpaySuggestions(linkedRows) } });
+      } catch {
+        // A failed optional read must not take down the bank reconciliation view.
+        return json({ success: true, data: { ...summary, rows: linkedRows, suggestions_unavailable: true } });
+      }
     }
     if (action === "qrpay_bulk_candidates") {
       const transactionId = String(body.transaction_id || "").trim();
@@ -315,6 +377,22 @@ Deno.serve(async (req) => {
       const transactionId = String(body.transaction_id || "").trim(), name = String(body.name || "").trim(), phone = String(body.phone || "").trim();
       if (!transactionId || !name || !phone) return json({ success: false, error: "Transaction, customer name and phone are required" }, 400);
       if (name.length > 200 || phone.length > 30) return json({ success: false, error: "Customer contact is too long" }, 400);
+      if (body.suggestion_rank !== undefined) {
+        // Manual contact overrides keep their existing path. A proposed identity must
+        // still belong to this live, unlinked bank row at the point of admin review.
+        const day=String(body.suggestion_date || "");
+        if (body.identity_reviewed !== true || body.update_order !== false ||
+            ![1,2,3].includes(Number(body.suggestion_rank)) || !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+            day > malaysiaToday()) return json({success:false,error:"Semak identiti calon dahulu"},400);
+        const range=await rpc("finance_admin_qrpay_range_with_progress",{p_from:day,p_to:day});
+        const matches=Array.isArray(range?.rows)
+          ? range.rows.filter((row:JsonObject)=>row.transaction_id===transactionId && needsSuggestion(row)) : [];
+        const drafts=await rpc("finance_admin_qrpay_linked_drafts",{p_transaction_ids:[transactionId]});
+        const fresh=matches.length===1 && drafts && !drafts[transactionId] ? (await addQrpaySuggestions(matches))[0] : null;
+        const candidates=fresh && "suggested_customers" in fresh ? fresh.suggested_customers : null;
+        if (!Array.isArray(candidates) || !candidates.some(x=>x.rank===body.suggestion_rank && x.phone===phone))
+          return json({success:false,error:"Calon sudah berubah. Muat semula dan semak identiti."},409);
+      }
       return json({ success: true, data: await rpc("finance_admin_qrpay_identity_update", { p_transaction_id: transactionId, p_name: name, p_phone: phone, p_update_order: body.update_order === true, p_actor: admin.username }) });
     }
     if (action === "qrpay_bulk_unmatch") {
