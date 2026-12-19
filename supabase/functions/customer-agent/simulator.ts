@@ -4,8 +4,8 @@ import {summary} from './media.ts';
 import { decide, identify, type Data, type Facts } from './policy.ts';
 import { asksShopee, exactArticles, usableAnswer } from './questions.ts';
 
-type ReadOnly = Pick<Facts,'price'|'link'|'quote'>&{words?:Data[]};
-export const revision='2026-12-16.6';
+type ReadOnly = Pick<Facts,'price'|'link'|'quote'>&{words?:Data[];listing?:(url:string,item:Data)=>Promise<boolean>};
+export const revision='2026-12-19.1';
 export const articleFields='id,published,published_version';
 export const publishedPath='reply_knowledge?published=not.is.null&select='+articleFields+'&order=updated_at.desc,id&limit=200';
 
@@ -96,7 +96,8 @@ export async function simulateConversation(payload:{channel:string;scenario?:str
    }
    const orderFlow=scenario?{profile,options:{intake:true,history:true,buttons:true,autoCash:true,autoPay:true,cashLimit:100},
      choice:turn.choice,offered:prior?.buttons,cart:prior?.cart}:undefined;
-   const facts={orderFlow,conversation:{channel:payload.channel},messages,context:{},articles,activeReview:false,status:async()=>'',...read};
+   const sales=payload.channel==='shopee'?{draft:true,shop:'188218638',listing:read.listing}:undefined;
+   const facts={orderFlow,sales,conversation:{channel:payload.channel},messages,context:{},articles,activeReview:false,status:async()=>'',...read};
    const result=await decide(facts);
    const answer={mayUseGPT:!messages.some(m=>m.vision)&&needsHelp(facts,result),...renderReply(result,payload.channel,read.words||[],articles),engine:vision?'Vision + SOP':'SOP',policy:revision};
    if(result.action==='checkout'){
