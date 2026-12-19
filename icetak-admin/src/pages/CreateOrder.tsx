@@ -193,7 +193,7 @@ export default function CreateOrder({ permissions = [], onOpenOrder, onOpenDraft
       name: match.name || previous.name,
       phone: match.phone || previous.phone,
       addressLine1: address?.address_line1 || previous.addressLine1,
-      addressLine2: address?.address_line2 || previous.addressLine2,
+      addressLine2: match.crm_legacy ? (address?.address_line2 ?? '') : (address?.address_line2 || previous.addressLine2),
       city: address?.city || previous.city,
       postcode: address?.postcode || previous.postcode,
       state: address?.state || previous.state,
