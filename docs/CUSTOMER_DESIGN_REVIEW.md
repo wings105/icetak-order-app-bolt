@@ -34,3 +34,11 @@ The customer order portal records Approve and Request Edit for the selected prod
 ## Verification
 
 Run `node --test scripts/check-customer-design-review.mjs` and the Edible/Wafer AutoBrief fixture in `supabase/functions/clickup-order-brief/print-brief.test.ts`. Verify event ingestion, exact route selection, provider receipts, reply context and ClickUp readback. For WhatsApp, cover both an open window and an eligible approved template outside the window.
+
+## Reusable CRM permission for design review
+
+This change is scoped to review messages. It does not change Review-WA routing, reopen existing review jobs, or add any bulk send. A single explicit permission covering future design reviews may be recorded against the verified WhatsApp identity in Unified Inbox. Do not migrate per-order approvals, existing contacts, or routine chat history as consent. Record and preserve the actual inbound evidence, and explicitly record withdrawals. A withdrawal blocks that identity even if there is an older order-specific approval. A later grant must be newer, separately evidenced, and manually verified.
+
+The trusted CRM admin path can call the service-role-only `icetak_set_crm_design_review_consent` with the verified identity and exact inbound evidence ID; the function is not a consent classifier. Table access is denied to public clients. Normal active conversation rules, provider template validation and delivery dedup remain in place. A later order must independently match the CRM recipient through an exact WhatsApp binding or a canonical Shopee thread belonging to that same customer. A ClickUp phone field cannot independently qualify.
+
+Rollout: apply the CRM migration first (no grants are created), deploy the reconciled Inbox function preserving the live bundle, and verify the mock/no-send cases. Rollback: restore the previous Inbox bundle; retain CRM records for audit. Order System does not need redeployment for this change; automated transfer of a sent review to another channel remains out of scope.
