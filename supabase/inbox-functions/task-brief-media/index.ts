@@ -1,5 +1,8 @@
+import { priorForReview } from './prior-review.mjs';
+import { loadExactWhatsAppBsuid, supplementAcrylicWhatsApp } from './exact-whatsapp-order.mjs';
 // Read-only cached media signing for the Order project's exact task/session brief gateway.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
+import {selectApprovedPreview} from './approved-preview.mjs';
 const base=Deno.env.get('SUPABASE_URL')||'',key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')||'';
 const headers={apikey:key,authorization:`Bearer ${key}`,'content-type':'application/json'};
 const out=(data:unknown,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
@@ -83,6 +86,11 @@ Deno.serve(async req=>{
    const placedMs=Date.parse(placed);
    if(!/^[A-Z0-9]{10,24}$/.test(order)||!Number.isFinite(placedMs))
     return out({ok:false,error:'INVALID_ORDER_PROOF_INPUT'},400);
+   const wa=Date.parse(placed)>=Date.parse("2026-12-16T00:17:14Z")?await loadExactWhatsAppBsuid(call,{order_no:order,buyer_user_id:buyer,placed_at:placed}):{matched:false,reason:"BEFORE_BSUID_ROLLOUT"};
+   const scope={provider:"shopee",order_no:order,placed_at:placed,buyer_user_id:buyer};
+   if(wa.matched)return out({ok:true,...await priorForReview(call,scope,wa)});
+   if(['MULTIPLE_EXACT_WHATSAPP_ORDER_LINKS','MULTIPLE_LINKED_ORDERS','EXACT_WHATSAPP_CONTEXT_TRUNCATED','WHATSAPP_BSUID_CONVERSATION_MISMATCH','WHATSAPP_BSUID_IDENTITY_UNVERIFIED'].includes(wa.reason))
+    return out({ok:true,...wa});
    const linked=await call('/rest/v1/conversation_order_links?order_no=eq.'+encodeURIComponent(order)+
      '&unlinked_at=is.null&select=conversation_id,match_method,match_confidence&limit=3');
    if(linked.length!==1||!['exact_order_id','buyer_id'].includes(String(linked[0].match_method))||Number(linked[0].match_confidence)<0.99)
@@ -110,13 +118,39 @@ Deno.serve(async req=>{
      '&direction=eq.inbound&is_history=eq.false&created_at=gte.'+encodeURIComponent(from)+
      '&select=id,conversation_id,channel,direction,text_content,caption,created_at,message_type,media_url,is_history'+
      '&order=created_at.asc&limit=100');
-   return out({ok:true,matched:true,match_method:linked[0].match_method,conversation_id:conversation,messages:items});
+   const proof={matched:true,match_method:linked[0].match_method,conversation_id:conversation,messages:items};
+   return out({ok:true,...await priorForReview(call,scope,proof)});
   }
   if(input.action==='acrylic_context'){
-   return out({ok:true,context:await call('/rest/v1/rpc/icetak_acrylic_brief_context',{p_scope:input.scope})});
+   const existing=await call('/rest/v1/rpc/icetak_acrylic_brief_context',{p_scope:input.scope});
+   const ctx=Date.parse(String(input.scope?.placed_at??""))>=Date.parse("2026-12-16T00:17:14Z")?await supplementAcrylicWhatsApp(call,input.scope,existing):existing;
+   return out({ok:true,context:await priorForReview(call,input.scope,ctx)});
   }
   if(input.action==='print_shopee_context'){
    return out({ok:true,context:await call('/rest/v1/rpc/icetak_print_brief_shopee_context',{p_scope:input.scope})});
+  }
+  if(input.action==='approved_direct_preview'){
+   const order=String(input.order_no||''),orderId=String(input.order_id||''),conversation=String(input.conversation_id||'');
+   const placed=Date.parse(String(input.placed_at||'')), now=Date.now();
+   const idPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+   if(!/^IC[0-9]{6}-[0-9]{4}$/.test(order)||!idPattern.test(orderId)||!idPattern.test(conversation)||
+      !Number.isFinite(placed)||placed>now||placed<now-7*86400000)return out({ok:true,preview:null});
+   const links=await call('/rest/v1/conversation_order_links?conversation_id=eq.'+conversation+
+    '&unlinked_at=is.null&select=order_no,order_system_order_id&limit=41');
+   if(links.length>=41||!links.some((l:any)=>l.order_no===order&&l.order_system_order_id===orderId))return out({ok:true,preview:null});
+   const other=[...new Set<string>(links.map((l:any)=>String(l.order_no||'')).filter((r:string)=>r!==order&&/^(?:IC[0-9]{6}-[0-9]{4}|[0-9A-Z]{12,24})$/.test(r)))];
+   if(other.length){
+    const siblings=await call('/rest/v1/external_order_summaries?order_no=in.('+other.join(',')+
+      ')&or=(active_order.eq.true,placed_at.gte.'+encodeURIComponent(new Date(placed).toISOString())+')&select=order_no&limit=1');
+    if(siblings.length)return out({ok:true,preview:null});
+   }
+   const after=encodeURIComponent(new Date(placed).toISOString());
+   const messages=await call('/rest/v1/messages?conversation_id=eq.'+conversation+
+    '&channel=eq.whatsapp&is_history=eq.false&created_at=gte.'+after+
+    '&select=id,direction,provider_message_id,reply_to_provider_message_id,sent_at,created_at,message_type,status,text_content,caption,raw_payload,is_history'+
+    '&order=created_at.asc&limit=201');
+   const end=input.end_at?Math.min(Date.parse(String(input.end_at)),now+1):now+1;
+   return out({ok:true,preview:selectApprovedPreview(messages,placed,end,now)});
   }
   if(input.action==='direct_context'){
    if(!input.scope||input.scope.eligible!==true||!/^([0-9a-f-]{36})$/i.test(String(input.scope.order_id||'')))return out({ok:false,error:'INVALID_DIRECT_SCOPE'},400);
@@ -184,9 +218,9 @@ Deno.serve(async req=>{
     // Only the selected task's gateway supplies IDs. No list poll or background mass recovery.
     if(input.ids.length>4)throw Error('PREPARE_LIMIT');
     const attempts=await call(`/rest/v1/message_media?provider_media_id=eq.${id}&select=download_status,updated_at&order=updated_at.desc&limit=1`);
-    const recentFailure=attempts[0]?.download_status==='failed'&&Date.now()-Date.parse(attempts[0]?.updated_at)<300000;
+    const recentFailure=attempts[0]?.download_status==='failed'&&Date.now()-Date.parse(attempts[0]?.updated_at)<900000;
     if(!recentFailure){try{
-     const response=await fetch(base+'/functions/v1/wasapflow-media?id='+id,{headers:{'x-admin-window-token':token},signal:AbortSignal.timeout(15000)});
+     const response=await fetch(base+'/functions/v1/wasapflow-media?id='+id+'&cache_only=1',{headers:{'x-admin-window-token':token},signal:AbortSignal.timeout(45000)});
      await response.body?.cancel();
      if(response.ok)cached=await call(`/rest/v1/message_media?provider_media_id=eq.${id}&download_status=eq.ready&select=storage_path,mime_type&order=updated_at.desc&limit=1`);
     }catch{/* Return an explicit unavailable asset; never hide the rest of the task. */}}

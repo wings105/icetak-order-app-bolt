@@ -5,7 +5,7 @@ const label: Record<ReviewChannel, string> = {
   shopee: "review ke shopeechat",
 };
 type Data = Record<string, any>;
-type Decision = { channel: ReviewChannel | null; reason: string; evidence: string[] };
+type Decision = { channel: ReviewChannel | null; reason: string; evidence: string[]; conversation_id?: string };
 type ClickUp = (token: string, path: string, method?: string, body?: unknown) => Promise<any>;
 
 const text = (value: unknown) => typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
@@ -24,10 +24,53 @@ function hasDetails(value: unknown) {
     !/^(?:bila (?:pos|sampai)|tracking|resit|payment|bayaran|dah bayar|where is my order)\b/i.test(raw));
 }
 
+function isOrderDetail(m: Data, details: Set<string>) {
+  const body = norm(m.caption || m.text_content);
+  if (/^(?:\[[^\]]+\]|(?:order\s*(?:id|no|number)?\s*[:#-]?\s*)?(?:ic)?\d{6}[a-z0-9-]{4,}|done\s*order|dah\s*order|sudah\s*order|saya\s*dah\s*order|i\s*have\s*ordered)[.!✅✔️\s]*$/i.test(body)) {
+    return /^\[(?:image|document)\]$/.test(body) && details.has(text(m.id)) &&
+      ["image", "document"].includes(m.message_type);
+  }
+  if (details.has(text(m.id)) && ["image", "document"].includes(m.message_type)) return true;
+  if (/^\+?[\d ().-]{8,}$/.test(body) || /\b(?:jangan|stop|unsubscribe|resit|tracking|bayaran|harga|courier|delivery|shipping|payment|receipt)\b/.test(body) || body.includes("?")) return false;
+  if (!hasDetails(body) || /^\b(?:bila|sempat|nak\s*tahu|courier|delivery|pos|ship|harga|berapa\s+harga|resit|bayar|tracking)\b/.test(body)) return false;
+  return details.has(text(m.id)) ||
+    /\b(?:nama|umur|wording|tulisan|tarikh|font|size|saiz|warna|color|colour|bentuk|shape|landscape|portrait|bulat|petak|pcs|keping|inci|inch|cm|tema|design|happy birthday|selamat pengantin|selamat bertunang)\b/.test(body);
+}
+
 export function chooseReviewRoute(input: {
   provider: ReviewChannel; phone?: unknown; messages?: Data[]; note?: unknown;
-  contextVerified: boolean; detailIds?: string[];
+  contextVerified: boolean; detailIds?: string[]; placedAt?: string;
 }): Decision {
+  // The deployed order workers pass placedAt. Older consumers without an order
+  // timestamp retain their existing routing and never gain pre-order evidence.
+  if (input.provider === "shopee" && input.placedAt !== undefined) {
+    const placed = Date.parse(input.placedAt || "");
+    if (!input.contextVerified || !Number.isFinite(placed) || placed > Date.now()) {
+      return { channel: "shopee", reason: "shopee_default_unverified_whatsapp", evidence: [] };
+    }
+    const details = new Set(input.detailIds || []);
+    const inbound = (input.messages || []).filter(m => m.channel === "whatsapp" &&
+      m.direction === "inbound" && m.is_history !== true && text(m.id) &&
+      (!m.sender_type || m.sender_type === "customer"));
+    const chats = new Set(inbound.map(m => text(m.conversation_id)).filter(Boolean));
+    if (chats.size > 1) return {channel:"shopee",reason:"shopee_default_ambiguous_whatsapp",evidence:[]};
+    const [conversation_id] = chats;
+    const evidence = new Set<string>();
+    for (const m of inbound) {
+      const at = Date.parse(text(m.sent_at || m.created_at));
+      if (!Number.isFinite(at) || at > Date.now()) continue;
+      // The Inbox may have a verified earlier detail outside the artwork reader's
+      // range. Only its ID is attached to the exact inbound order anchor.
+      if (at >= placed && conversation_id && m.conversation_id === conversation_id &&
+          m.review_prior?.placed_at === placed && text(m.review_prior.id)) evidence.add(text(m.review_prior.id));
+      if (at < placed && (!conversation_id || m.conversation_id !== conversation_id ||
+          (!details.has(text(m.id)) && m.is_history !== false))) continue;
+      if (isOrderDetail(m, details)) evidence.add(text(m.id));
+    }
+    return evidence.size
+      ? { channel: "whatsapp", reason: "shopee_whatsapp_details", evidence: [...evidence], ...(conversation_id ? {conversation_id} : {}) }
+      : { channel: "shopee", reason: "shopee_default", evidence: [] };
+  }
   if (input.provider === "shopee" && !reviewPhone(input.phone)) {
     return { channel: "shopee", reason: "shopee_no_phone", evidence: [] };
   }
@@ -95,7 +138,14 @@ export async function syncReviewNotice(
   if (selected.length === 1 && selected[0] === target) {
     return { ...decision, synced: true, option_id: target, owned: target === ownedOption };
   }
-  if (selected.some(v => v !== ownedOption) && decision.reason !== "shopee_no_phone") {
+  // A verified WhatsApp brief may replace the canonical Shopee default. An
+  // unavailable/replayed context must not reset a known WhatsApp route.
+  if (decision.reason.startsWith("shopee_default") && selected.includes(notice.choices.whatsapp)) {
+    return { ...decision, synced: false, option_id: ownedOption || null, owned: Boolean(ownedOption), error: "NOTICE_EXISTING_WA_PRESERVED" };
+  }
+  const switchingShopeeDefault = decision.reason === "shopee_whatsapp_details" &&
+    selected.length === 1 && selected[0] === notice.choices.shopee;
+  if (selected.some(v => v !== ownedOption) && decision.reason !== "shopee_no_phone" && !switchingShopeeDefault) {
     return { ...decision, synced: false, option_id: null, error: "NOTICE_ROUTE_STAFF_CONFLICT" };
   }
   const value = [...notice.values.filter(v => !Object.values(notice.choices).includes(v)), target];
