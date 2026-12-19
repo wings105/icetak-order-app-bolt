@@ -5,6 +5,7 @@ create table if not exists public.crm_whatsapp_design_review_consent (
   evidence_message_id uuid references public.messages(id) on delete set null,
   confirmed_at timestamptz not null,
   revoked_at timestamptz,
+  revocation_evidence_message_id uuid references public.messages(id) on delete set null,
   check (revoked_at is null or revoked_at >= confirmed_at)
 );
 alter table public.crm_whatsapp_design_review_consent enable row level security;
@@ -35,9 +36,9 @@ begin
   if not found then return false; end if;
   if p_revoke is true then
     insert into public.crm_whatsapp_design_review_consent as saved
-      (identity_id,customer_id,evidence_message_id,confirmed_at,revoked_at)
-    values (ident.id,ident.customer_id,p_evidence_message_id,observed_at,observed_at)
-    on conflict (identity_id) do update set revoked_at=observed_at
+      (identity_id,customer_id,evidence_message_id,confirmed_at,revoked_at,revocation_evidence_message_id)
+    values (ident.id,ident.customer_id,null,observed_at,observed_at,p_evidence_message_id)
+    on conflict (identity_id) do update set revoked_at=observed_at, revocation_evidence_message_id=p_evidence_message_id
       where saved.customer_id=ident.customer_id and observed_at>=saved.confirmed_at
         and (saved.revoked_at is null or observed_at>saved.revoked_at);
   else
