@@ -27,7 +27,7 @@ export async function prepaidReviewMessage(d,link,smart,rpc){
    return ['*'+(k+1)+'. '+title+' ×'+qty(i)+'*',detail,wording&&wording!==detail?wording:'',price].filter(Boolean).join('\n');
  }).join('\n\n');
  const shipping='🚚 Postage '+courierLabel(w.delivery)+': '+(w.free_shipping===true?'PERCUMA':amount(fee,true));
- const total=totals?'💰 *'+(smart?'Anggaran total':'Total')+': '+range(totals[0],totals[1],true)+'*':'💰 *Total: Semak harga dalam checkout*';
- const footer=unknown?'Harga akhir dipaparkan dalam checkout.':smart?'Harga akhir mengikut pilihan tarikh, proses biasa/segera dan courier.':'Harga akhir mengikut pilihan courier.';
+ const total=totals?'💰 *'+(smart?'Anggaran total':'Total')+' ('+courierLabel(w.delivery)+'): '+range(totals[0],totals[1],true)+'*':'💰 *Total: Semak harga dalam checkout*';
+ const footer=unknown?'Harga akhir dipaparkan dalam checkout.':smart?'Harga akhir mengikut pilihan proses dan courier.':'Harga akhir mengikut pilihan courier.';
  return ['🧾 *DecoCake.my — Semak Order*','Hi '+(text(d.customer_name)||'Customer')+' 👋','',lines,'',shipping,total,'','👇 *Semak alamat & buat bayaran QR di sini:*',link,'',footer].join('\n');
 }
