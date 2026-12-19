@@ -221,7 +221,7 @@ export async function loadScope(s:Data,task:Data,profile:string,d:Deps):Promise<
  if(exactId(s.marketplace_order_id)) {
   const base=s.marketplace_order_id;
   const [orders,items]=await Promise.all([
-   d.db("marketplace_orders?id=eq."+base+"&select=id,provider,order_sn,placed_at,shop_id,buyer_user_id,current_status,buyer_message,detail_complete&limit=1"),
+   d.db("marketplace_orders?id=eq."+base+"&select=id,provider,order_sn,placed_at,shop_id,buyer_user_id,buyer_username,current_status,buyer_message,detail_complete&limit=1"),
    d.db("marketplace_order_items?order_id=eq."+base+"&is_current=eq.true&select=line_no,title,item_sku,variation_sku,quantity,variation_name,provider_item_id,provider_variation_id&order=line_no.asc&limit=31")
   ]);
   const o=orders?.[0];
@@ -252,6 +252,7 @@ export async function loadScope(s:Data,task:Data,profile:string,d:Deps):Promise<
    allowWhatsappPhoneFallback=siblings?.length===1&&siblings[0].id===o.id;
   }
   return {eligible:true,provider:"shopee",order_id:o.id,order_no:o.order_sn,placed_at:o.placed_at,buyer_user_id:o.buyer_user_id,
+   review_route_eligible:Boolean(text(o.buyer_username))&&norm(o.buyer_username)!=="scommercetrading",
    phone,allow_whatsapp_phone_fallback:allowWhatsappPhoneFallback,print_line:printLine,
    note:text(o.buyer_message),note_unverified:!o.detail_complete,single_item_scope:items.length===1,
    other_sizes:items.filter((x:Data)=>x.provider_variation_id!==row.provider_variation_id).flatMap((x:Data)=>unitSize(x.variation_name)),
@@ -321,6 +322,64 @@ async function deliverMedia(m:Data,task:Data,token:string,bridge:string,d:Deps,p
 function assertTask(task:Data,id:string,initial:string) {
  if(task.id!==id||String(task.list?.id)!=="18375902"||task.archived||norm(task.status?.status)!==initial)throw Error("PRINT_TASK_CHANGED");
 }
+
+// Only request the missing artwork for a single verified Shopee edible line.
+async function requestEdible(scope:Data,task:Data,token:string,bridge:string,d:Deps):Promise<Data>{
+ const skip=(reason:string)=>({state:"skipped",reason});
+ const age=Date.now()-Date.parse(scope.placed_at);
+ if(scope.provider!=="shopee"||scope.target.profile!=="edible"||!scope.single_item_scope||
+    scope.note_unverified||scope.staff_artwork_message_id||!scope.buyer_user_id||
+    !(age>=900000&&age<86400000)||Date.parse(scope.placed_at)<Date.parse("2026-12-19T00:17:00Z"))return skip("scope");
+ const enabled=await d.db("private_runtime_settings?setting_key=eq.order_brief_followup_enabled&select=setting_value&limit=1");
+ if(enabled?.[0]?.setting_value!=="true")return skip("disabled");
+ const [order]=await d.db("marketplace_orders?id=eq."+scope.order_id+"&select=shop_id,buyer_user_id,current_status,order_sn");
+ if(!order?.shop_id||order.current_status!=="READY_TO_SHIP"||order.order_sn!==scope.order_no||
+   String(order.buyer_user_id)!==String(scope.buyer_user_id))return skip("order");
+ const active=await d.db("marketplace_orders?shop_id=eq."+enc(order.shop_id)+"&buyer_user_id=eq."+enc(scope.buyer_user_id)+
+  "&current_status=in.(READY_TO_SHIP,PROCESSED,UNPAID,RETRY_SHIP)&select=id&limit=2");
+ if(active.length!==1||active[0].id!==scope.order_id)return skip("ambiguous");
+ const items=await d.db("marketplace_order_items?order_id=eq."+scope.order_id+"&is_current=eq.true&select=provider_item_id,variation_name,quantity&limit=2");
+ if(items.length!==1||!items[0].provider_item_id||items[0].variation_name!==scope.target.purchased_size||
+    Number(items[0].quantity)!==scope.target.quantity)return skip("line");
+ const args={shop_id:String(order.shop_id),buyer_user_id:String(scope.buyer_user_id),order_sn:scope.order_no};
+ const call=async(body:Data)=>{
+  const r=await fetch(d.inbox+"/functions/v1/autobrief-followup",{method:"POST",redirect:"error",
+   headers:{"x-admin-window-token":bridge,"content-type":"application/json"},body:JSON.stringify({...args,...body}),signal:AbortSignal.timeout(60000)});
+  if(!r.ok)throw Error("FOLLOWUP_UNAVAILABLE");
+  return await r.json();
+ };
+ const provider=await call({action:"inspect"});
+ if(!provider.available||!provider.revision||provider.order_sn!==args.order_sn||
+    String(provider.buyer_user_id)!==args.buyer_user_id)return skip("provider");
+ const ctx=await loadPrintContext(scope,bridge,d);
+ if(ctx.unavailable||ctx.truncated||ctx.ambiguous||!Array.isArray(ctx.messages)||
+   !["matched","checked_no_relevant_message","identity_unavailable"].includes(ctx.channels?.whatsapp)||
+   ctx.messages.some((m:Data)=>m.media_url||m.image_ref||m.media_status==="pending"||
+     !["text","order","item","product","system"].includes(m.message_type)||
+     (m.channel==="whatsapp"&&(m.direction!=="inbound"||!isGreeting(m.text_content)))))return skip("linked_context");
+ const field=async()=>{
+   const fresh=await d.clickup(token,"task/"+task.id);
+   assertTask(fresh,task.id,"design edible image");
+   const confirmed=cf(fresh,"confirmed");
+   if(!confirmed||checked(confirmed.value)||text(cf(fresh,"ORDER ID / customer name")?.value)!==args.order_sn||
+     text(cf(fresh,"SKU")?.value)!==text(cf(task,"SKU")?.value)||text(cf(fresh,"Customize Name")?.value)!==text(cf(task,"Customize Name")?.value))return;
+   const f=fresh.custom_fields.find((x:Data)=>x.id==="01cec4ef-a30b-443d-a43a-9ab09835b78c");
+   const opts=f?.type_config?.options||[],value=f?.value?.id??f?.value;
+   const selected=opts.find((o:Data)=>o.id===value||String(o.orderindex)===String(value));
+   const target=opts.find((o:Data)=>norm(o.name)==="follow up1");
+   if(target?.id&&(value==null||value===""||selected?.id===aiCheckOption||selected?.id===target.id))
+     return {id:f.id,value:target.id,done:selected?.id===target.id};
+ };
+ const before=await field();
+ if(!before||before.done)return skip("staff");
+ const sent=await call({action:"send",phase:"first",profile:"edible_artwork",target_product_id:String(items[0].provider_item_id),revision:provider.revision});
+ const receipt=sent.delivery;
+ if(!sent.ok||receipt?.state!=="sent"||!receipt.provider_message_id||!Date.parse(receipt.sent_at))return skip("no_receipt");
+ const after=await field();
+ if(after&&!after.done)await d.clickup(token,"task/"+task.id+"/field/"+after.id,"POST",{value:after.value});
+ return {state:"sent",sent_at:receipt.sent_at,provider_message_id:receipt.provider_message_id,field_confirmed:(await field())?.done===true};
+}
+function isGreeting(value:unknown){return /^(hi|hai|salam|assalamualaikum|hello|ok|okay|tq|baik|👍|🙏)[.! ]*$/iu.test(text(value));}
 
 export async function processPrint(job:Data,s:Data,route:Data,token:string,bridge:string,d:Deps,preview=false):Promise<Data> {
  const id=job.task_id,previous=job.brief||{};
@@ -428,7 +487,7 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    scope:{provider:scope.provider,order_id:scope.order_id,order_no:scope.order_no,session_id:scope.session_id,draft_id:scope.draft_id,
     conversation_id:scope.conversation_id,start_at:scope.start_at,end_at:scope.end_at,placed_at:scope.placed_at}};
   const reviewRoute=chooseReviewRoute({
-   provider:scope.provider,phone:scope.phone,messages:result.proof,note:scope.note_unverified?"":originalNote,
+   provider:scope.provider,phone:scope.phone,placedAt:scope.placed_at,messages:result.proof,note:scope.note_unverified?"":originalNote,
    contextVerified:!ctx.ambiguous&&!ctx.truncated&&!ctx.unavailable&&(!grouped.grouped||grouped.analysis?.ok===true),
    detailIds:result.selected.map((m:Data)=>String(m.id)),
   });
@@ -485,8 +544,14 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
    brief.confirmed=true;
    brief.confirmed_at=new Date().toISOString();
   }
-  if(result.review_requested===true)brief.review_route=await syncReviewNotice(d.clickup,token,id,route.initial_status,reviewRoute,
+  if((scope.provider==="shopee"&&scope.review_route_eligible) || (scope.provider!=="shopee"&&result.review_requested===true))brief.review_route=await syncReviewNotice(d.clickup,token,id,route.initial_status,reviewRoute,
    previous.review_route?.owned?previous.review_route.option_id:null);
+  if(route.profile==="edible" && scope.provider==="shopee" && !grouped.grouped &&
+     ["MISSING_DETAILS","SOURCE_UNAVAILABLE"].includes(status) && !result.flags.length &&
+     !result.selected.length && !receipts.length && result.missing.includes("Artwork atau gambar rujukan yang dipadankan")){
+    try { brief.artwork_followup=await requestEdible(scope,fresh,token,bridge,d); }
+    catch { brief.artwork_followup={state:"unconfirmed"}; }
+  }
   state=status==="BRIEF_READY"?"completed":"review";
  } catch(e) {
   error=text((e as Error).message,150);
@@ -498,3 +563,4 @@ export async function processPrint(job:Data,s:Data,route:Data,token:string,bridg
  return {task_id:id,state,status:brief.status,comment_id:commentId,attachments:receipts.filter((m:Data)=>m.attachment_id).length,
   error:saved?error:"WRITEBACK_FAILED"};
 }
+
