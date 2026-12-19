@@ -1,5 +1,6 @@
+import { initialGroup, PickupBadges, PickupFilters, type Counts, type Group, type Habits } from './CrmPickup';
 import CustomerHabits from './CustomerHabits';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { IconDownload, IconEdit, IconPhone, IconPlus, IconRefresh, IconSearch, IconStaff, IconX } from '../components/Icons';
 import './Customers.css';
@@ -8,9 +9,9 @@ type CustomerRow = {
   id: string; name: string; sourceName: string; phone: string; email: string; status: string;
   stage: string; priority: string; owner: string; doNotContact: boolean; orderCount: number;
   lifetimeSpend: number; lastOrderAt: string | null; lastSeenAt: string | null; addressCount: number;
-  openTasks: number; tags: string[]; channels: string[];
+  openTasks: number; tags: string[]; channels: string[]; habits?:Habits|null;
 };
-type ListResult = { ok: boolean; total: number; limit: number; offset: number; rows: CustomerRow[]; summary: { active: number; merged: number; withPhone: number; withEmail: number; openTasks: number } };
+type ListResult = { pickupCounts?:Counts; ok: boolean; total: number; limit: number; offset: number; rows: CustomerRow[]; summary: { active: number; merged: number; withPhone: number; withEmail: number; openTasks: number } };
 type Tag = { id: string; name: string; customerCount?: number };
 type Address = { id: string; label: string; recipientName: string; phone: string; addressLine1: string; addressLine2: string; city: string; postcode: string; state: string; country: string; isDefault: boolean; isVerified: boolean; source: string; usageCount: number; lastUsedAt: string | null };
 type Order = { kind: 'internal'|'marketplace'; id: string; dbId: string; orderToken?: string; source?: string; provider?: string; buyerUsername?: string; status: string; payment: string; total: number; delivery: string; dateNeed?: string|null; createdAt: string|null; tracking?: string };
@@ -55,6 +56,12 @@ function Modal({ title, children, onClose, wide=false }: {title:string;children:
 export default function Customers({ permissions = [], initialCustomer = '', onOpenOrder, onOpenPickup }: Props) {
   const canManage = permissions.includes('manage_customers') || permissions.includes('manage_admins');
   const canExport = permissions.includes('export_data');
+  const [group,setGroup]=useState<Group>(initialGroup);
+  const [counts,setCounts]=useState<Counts>();
+  const [legacy,setLegacy]=useState(false);
+  const listRequest=useRef(0);
+  const detailRequest=useRef(0);
+  const [profileReload,setProfileReload]=useState(0);
   const [rows,setRows]=useState<CustomerRow[]>([]);
   const [summary,setSummary]=useState<ListResult['summary']>({active:0,merged:0,withPhone:0,withEmail:0,openTasks:0});
   const [total,setTotal]=useState(0); const [offset,setOffset]=useState(0); const limit=50;
@@ -69,31 +76,66 @@ export default function Customers({ permissions = [], initialCustomer = '', onOp
   const [tagText,setTagText]=useState(''); const [mergeOpen,setMergeOpen]=useState(false); const [mergeSearch,setMergeSearch]=useState(''); const [mergeRows,setMergeRows]=useState<CustomerRow[]>([]); const [mergeTarget,setMergeTarget]=useState('');
   const [busy,setBusy]=useState('');
 
+  const page=useCallback(async(p_offset:number,p_limit:number)=>{
+    const args={p_search:search,p_status:status,p_stage:stage,p_tag:tag,p_limit,p_offset,p_sort:sort};
+    try {
+      return await rpc<ListResult>('icetak_admin_crm_pickup_customers',{...args,p_pickup:group});
+    }catch(err:any){
+      // Allow the previous unfiltered list only during a schema-cache rollout.
+      if(group!=='all'||!['PGRST202','42883'].includes(err?.code))throw err;
+      return await rpc<ListResult>('icetak_admin_crm_customers',args);
+    }
+  },[search,status,stage,tag,sort,group]);
+
   const loadList=useCallback(async(nextOffset=0)=>{
+    const request=++listRequest.current;
     setLoading(true); setError('');
     try {
-      const data=await rpc<ListResult>('icetak_admin_crm_customers',{p_search:search,p_status:status,p_stage:stage,p_tag:tag,p_limit:limit,p_offset:nextOffset,p_sort:sort});
-      setRows(data.rows||[]); setSummary(data.summary||summary); setTotal(Number(data.total||0)); setOffset(nextOffset);
-    } catch(err:any){ setError(err?.message||'Failed to load customers'); }
-    finally { setLoading(false); }
-  },[search,status,stage,tag,sort]);
+      let data=await page(nextOffset,limit);
+      if(request!==listRequest.current)return;
+      if(nextOffset>0&&nextOffset>=data.total){
+        nextOffset=Math.max(0,Math.floor((data.total-1)/limit)*limit);
+        data=await page(nextOffset,limit);
+        if(request!==listRequest.current)return;
+      }
+      setCounts(data.pickupCounts); setLegacy(!data.pickupCounts);
+      setRows(data.rows||[]); setSummary(data.summary); setTotal(Number(data.total||0)); setOffset(nextOffset);
+    } catch(err:any){
+      if(request!==listRequest.current)return;
+      setCounts(undefined); setRows([]); setTotal(0); setOffset(0);
+      setError(err?.message||'Failed to load customers');
+    } finally { if(request===listRequest.current)setLoading(false); }
+  },[page]);
 
   const loadDetail=useCallback(async(id:string)=>{
+    const request=++detailRequest.current;
     if(!id){ setDetail(null); return; }
     setDetailLoading(true); setError('');
-    try { const data=await rpc<CustomerDetail>('icetak_admin_crm_customer_detail',{p_customer_id:id}); setDetail(data); setTagText((data.tags||[]).map(t=>t.name).join(', ')); }
-    catch(err:any){ setError(err?.message||'Failed to load customer'); }
-    finally { setDetailLoading(false); }
+    try { const data=await rpc<CustomerDetail>('icetak_admin_crm_customer_detail',{p_customer_id:id}); if(request!==detailRequest.current)return; setDetail(data); setTagText((data.tags||[]).map(t=>t.name).join(', ')); }
+    catch(err:any){ if(request===detailRequest.current)setError(err?.message||'Failed to load customer'); }
+    finally { if(request===detailRequest.current)setDetailLoading(false); }
   },[]);
 
-  useEffect(()=>{ const t=window.setTimeout(()=>void loadList(0),220); return()=>window.clearTimeout(t); },[loadList]);
+  useEffect(()=>{
+    setLoading(true);
+    const t=window.setTimeout(()=>void loadList(0),220);
+    return()=>{window.clearTimeout(t);listRequest.current++;};
+  },[loadList]);
   useEffect(()=>{ void rpc<Tag[]>('icetak_admin_crm_tag_catalog').then(setTags).catch(()=>setTags([])); if(canManage){ void supabase.from('admin_users').select('username,display_name').eq('is_active',true).order('display_name').then(({data})=>setAdmins((data||[]) as any)); } },[canManage]);
   useEffect(()=>{ if(selected) void loadDetail(selected); },[selected,loadDetail]);
   useEffect(()=>{ if(!notice)return; const t=window.setTimeout(()=>setNotice(''),3200); return()=>window.clearTimeout(t); },[notice]);
 
-  const chooseCustomer=(id:string)=>{ setSelected(id); setActiveTab('overview'); const url=new URL(location.href); url.searchParams.set('admin','v2'); url.searchParams.set('view','customers'); url.searchParams.set('customer',id); url.searchParams.delete('order'); history.replaceState({},'',url); };
-  const closeDetail=()=>{ setSelected(''); setDetail(null); const url=new URL(location.href); url.searchParams.delete('customer'); history.replaceState({},'',url); };
-  const refreshAll=async()=>{ await loadList(offset); if(selected) await loadDetail(selected); };
+  const chooseCustomer=(id:string)=>{ if(selected!==id){detailRequest.current++;setDetail(null);} setSelected(id); setActiveTab('overview'); const url=new URL(location.href); url.searchParams.set('admin','v2'); url.searchParams.set('view','customers'); url.searchParams.set('customer',id); url.searchParams.delete('order'); history.replaceState({},'',url); };
+  const closeDetail=()=>{ detailRequest.current++; setSelected(''); setDetail(null); const url=new URL(location.href); url.searchParams.delete('customer'); history.replaceState({},'',url); };
+  const filterPickup=(next:Group)=>{
+    if(next===group)return;
+    const url=new URL(location.href);
+    if(next==='all')url.searchParams.delete('crm_group');
+    else url.searchParams.set('crm_group',next);
+    history.replaceState({},'',url);
+    setGroup(next);
+  };
+  const refreshAll=async()=>{ setProfileReload(n=>n+1); await loadList(offset); if(selected) await loadDetail(selected); };
   const mutate=async(label:string,fn:()=>Promise<CustomerDetail>)=>{ setBusy(label); setError(''); try{ const next=await fn(); setDetail(next); setTagText((next.tags||[]).map(t=>t.name).join(', ')); setNotice('Saved successfully'); await loadList(offset); return next; }catch(err:any){ setError(err?.message||'Action failed'); throw err; }finally{ setBusy(''); } };
 
   const openProfileEditor=()=>{ if(!detail)return; setProfileDraft({name:detail.profile.name,phone:detail.profile.phone,email:detail.profile.email,stage:detail.profile.stage,priority:detail.profile.priority,owner:detail.profile.owner,doNotContact:detail.profile.doNotContact}); setEditProfile(true); };
@@ -113,7 +155,7 @@ export default function Customers({ permissions = [], initialCustomer = '', onOp
     if(!canExport)return; setBusy('export'); setError('');
     try{
       const all:CustomerRow[]=[]; let cursor=0; let count=0;
-      do{ const data=await rpc<ListResult>('icetak_admin_crm_customers',{p_search:search,p_status:status,p_stage:stage,p_tag:tag,p_limit:100,p_offset:cursor,p_sort:sort}); all.push(...(data.rows||[])); count=Number(data.total||0); cursor+=100; }while(cursor<count && cursor<10000);
+      do{ const data=await page(cursor,100); all.push(...(data.rows||[])); count=Number(data.total||0); cursor+=100; }while(cursor<count && cursor<10000);
       const cols=['Name','Phone','Email','Status','Stage','Priority','Owner','Orders','Lifetime Spend','Last Order','Addresses','Open Tasks','Tags','Channels'];
       const esc=(v:unknown)=>`"${String(v??'').replaceAll('"','""')}"`;
       const csv=[cols.map(esc).join(','),...all.map(r=>[r.name,r.phone,r.email,r.status,r.stage,r.priority,r.owner,r.orderCount,r.lifetimeSpend,r.lastOrderAt||'',r.addressCount,r.openTasks,(r.tags||[]).join('|'),(r.channels||[]).join('|')].map(esc).join(','))].join('\n');
@@ -140,11 +182,14 @@ export default function Customers({ permissions = [], initialCustomer = '', onOp
       <select value={sort} onChange={e=>setSort(e.target.value)}><option value="recent">Recent activity</option><option value="spend">Highest spend</option><option value="orders">Most orders</option><option value="name">Name A–Z</option></select>
     </section>
 
+    {legacy?<p className="crm-notice">Penapis pickup belum tersedia. Muat semula CRM sebentar lagi.</p>:
+      <PickupFilters group={group} counts={counts} onSelect={filterPickup}/>}
+
     <div className={`crm-workspace ${selected?'has-detail':''}`}>
       <section className="panel crm-list-panel">
         <div className="panel-header"><div><div className="panel-title">Customers</div><div className="panel-subtitle">{pageStart.toLocaleString()}–{pageEnd.toLocaleString()} of {total.toLocaleString()}</div></div></div>
         {loading?<div className="loading"><span className="spinner"/></div>:rows.length===0?<div className="empty"><div className="empty-icon"><IconStaff size={22}/></div><div>No customers match this filter</div></div>:<div className="crm-customer-list">{rows.map(row=><button key={row.id} className={`crm-customer-row ${selected===row.id?'active':''}`} onClick={()=>chooseCustomer(row.id)}>
-          <div className="crm-avatar">{(row.name||'?').slice(0,1).toUpperCase()}</div><div className="crm-row-main"><div className="crm-row-name">{row.name}{row.doNotContact&&<span className="crm-dnc">DNC</span>}</div><div className="crm-row-sub">{row.phone?`+${digits(row.phone)}`:'No phone'}{row.email?` · ${row.email}`:''}</div><div className="crm-row-tags"><span className={`crm-stage ${row.stage}`}>{stageLabel(row.stage)}</span>{(row.tags||[]).slice(0,3).map(value=><span key={value} className="crm-tag">{value}</span>)}</div></div><div className="crm-row-stats"><strong>{money(row.lifetimeSpend)}</strong><span>{row.orderCount} orders</span><small>{row.lastOrderAt?shortDate(row.lastOrderAt):'No order'}</small>{row.openTasks>0&&<b>{row.openTasks} follow-up</b>}</div>
+          <div className="crm-avatar">{(row.name||'?').slice(0,1).toUpperCase()}</div><div className="crm-row-main"><div className="crm-row-name">{row.name}{row.doNotContact&&<span className="crm-dnc">DNC</span>}</div><div className="crm-row-sub">{row.phone?`+${digits(row.phone)}`:'No phone'}{row.email?` · ${row.email}`:''}</div><div className="crm-row-tags"><span className={`crm-stage ${row.stage}`}>{stageLabel(row.stage)}</span><PickupBadges value={row.habits}/>{(row.tags||[]).slice(0,3).map(value=><span key={value} className="crm-tag">{value}</span>)}</div></div><div className="crm-row-stats"><strong>{money(row.lifetimeSpend)}</strong><span>{row.orderCount} orders</span><small>{row.lastOrderAt?shortDate(row.lastOrderAt):'No order'}</small>{row.openTasks>0&&<b>{row.openTasks} follow-up</b>}</div>
         </button>)}</div>}
         <div className="crm-pagination"><button className="btn btn-outline" disabled={offset<=0||loading} onClick={()=>void loadList(Math.max(0,offset-limit))}>Previous</button><span>{pageStart}–{pageEnd} / {total}</span><button className="btn btn-outline" disabled={offset+limit>=total||loading} onClick={()=>void loadList(offset+limit)}>Next</button></div>
       </section>
@@ -156,7 +201,8 @@ export default function Customers({ permissions = [], initialCustomer = '', onOp
 
         <div className="crm-tab-body">
           {activeTab==='overview'&&<div className="crm-grid-two">
-            <CustomerHabits key={detail.profile.id} masterId={detail.profile.id}/>
+            <CustomerHabits key={detail.profile.id+'-'+profileReload+'-'+String(detail.profile.doNotContact)} masterId={detail.profile.id}
+              onSaved={()=>void loadList(offset)}/>
             <section className="crm-card"><div className="crm-card-head"><h3>Customer profile</h3>{canManage&&detail.profile.status==='active'&&<button className="crm-link" onClick={openProfileEditor}>Edit</button>}</div><dl className="crm-dl"><div><dt>Admin name</dt><dd>{detail.profile.adminNameOverride||'—'}</dd></div><div><dt>Source name</dt><dd>{detail.profile.sourceName||'—'}</dd></div><div><dt>Phone</dt><dd>{detail.profile.phone?`+${digits(detail.profile.phone)}`:'—'}</dd></div><div><dt>Email</dt><dd>{detail.profile.email||'—'}</dd></div><div><dt>CRM stage</dt><dd>{stageLabel(detail.profile.stage)}</dd></div><div><dt>Priority</dt><dd>{priorityLabel(detail.profile.priority)}</dd></div><div><dt>First seen</dt><dd>{dateTime(detail.profile.firstSeenAt)}</dd></div><div><dt>Last order</dt><dd>{dateTime(detail.stats.lastOrderAt)}</dd></div></dl></section>
             <section className="crm-card"><div className="crm-card-head"><h3>Tags</h3></div><div className="crm-tag-cloud">{detail.tags.length?detail.tags.map(t=><span key={t.id} className="crm-tag">{t.name}</span>):<span className="crm-muted">No tags yet</span>}</div>{canManage&&detail.profile.status==='active'&&<div className="crm-inline-edit"><input value={tagText} onChange={e=>setTagText(e.target.value)} placeholder="VIP, Repeat Buyer, Cake Shop"/><button className="btn btn-outline" disabled={busy==='tags'} onClick={()=>void saveTags()}>Save tags</button></div>}</section>
             <section className="crm-card crm-span-two"><div className="crm-card-head"><h3>Quick note</h3><span className="crm-muted">Internal CRM only</span></div>{canManage&&detail.profile.status==='active'?<><div className="crm-note-compose"><select value={noteType} onChange={e=>setNoteType(e.target.value)}><option value="note">Note</option><option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="email">Email</option><option value="meeting">Meeting</option><option value="issue">Issue</option></select><textarea value={noteBody} onChange={e=>setNoteBody(e.target.value)} placeholder="Add customer context, preference, issue or follow-up note…"/><label><input type="checkbox" checked={notePinned} onChange={e=>setNotePinned(e.target.checked)}/> Pin</label><button className="btn btn-primary" disabled={!noteBody.trim()||busy==='note'} onClick={()=>void addNote()}><IconPlus size={15}/> Add note</button></div><div className="crm-note-list">{detail.notes.slice(0,5).map(n=><article key={n.id} className={`crm-note ${n.pinned?'pinned':''}`}><div><b>{n.type.toUpperCase()}</b>{n.pinned&&<span>PINNED</span>}<small>{dateTime(n.createdAt)} · {n.createdBy||'admin'}</small></div><p>{n.body}</p>{canManage&&<button className="crm-link danger" onClick={()=>void deleteNote(n.id)}>Delete</button>}</article>)}</div></>:<div className="crm-note-list">{detail.notes.slice(0,5).map(n=><article key={n.id} className="crm-note"><div><b>{n.type.toUpperCase()}</b><small>{dateTime(n.createdAt)}</small></div><p>{n.body}</p></article>)}</div>}</section>

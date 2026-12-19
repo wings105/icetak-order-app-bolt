@@ -2,3 +2,31 @@
 @media(max-width:1250px){.crm-workspace.has-detail{grid-template-columns:minmax(300px,.65fr) minmax(520px,1.35fr)}.crm-toolbar{grid-template-columns:1fr 1fr 1fr}.crm-search{grid-column:1/-1}.crm-kpis,.crm-detail-kpis{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:980px){.crm-workspace.has-detail{display:block}.crm-workspace.has-detail .crm-list-panel{display:none}.crm-detail-panel{min-height:70vh}.crm-mobile-close{display:grid;position:absolute;right:10px;top:10px;border:0;background:#f2f4f7;border-radius:999px;width:34px;height:34px;place-items:center}.crm-detail-hero{padding-right:50px}.crm-tab-body{max-height:none}.crm-toolbar{grid-template-columns:1fr 1fr}.crm-search{grid-column:1/-1}.crm-grid-two{grid-template-columns:1fr}.crm-span-two{grid-column:auto}.crm-address-grid{grid-template-columns:1fr}.crm-note-compose{grid-template-columns:1fr}.crm-order{grid-template-columns:1fr 1fr}.crm-order>button,.crm-order>.crm-muted{justify-self:start}.crm-source-table{grid-template-columns:1fr}}
 @media(max-width:640px){.crm-kpis,.crm-detail-kpis{grid-template-columns:1fr 1fr}.crm-toolbar{grid-template-columns:1fr}.crm-toolbar>*{grid-column:1!important}.crm-customer-row{grid-template-columns:36px 1fr}.crm-avatar{width:36px;height:36px}.crm-row-stats{grid-column:2;text-align:left;display:grid;grid-template-columns:auto auto auto;gap:8px}.crm-detail-hero{grid-template-columns:46px 1fr}.crm-avatar.large{width:46px;height:46px}.crm-hero-actions{grid-column:1/-1}.crm-detail-kpis{padding:10px}.crm-dl{grid-template-columns:1fr}.crm-order{grid-template-columns:1fr}.crm-form-grid{grid-template-columns:1fr}.crm-form-grid .span-two{grid-column:auto}.crm-pagination span{font-size:10px}.danger-zone{align-items:flex-start;flex-direction:column}}
+
+/* Pickup filters share the customer's current search, stage and tag scope. */
+.crm-segments{display:grid;gap:8px;min-width:0}
+.crm-segments [role=group]{display:flex;gap:7px;flex-wrap:wrap}
+.crm-segments button{display:inline-flex;align-items:center;justify-content:space-between;gap:9px;cursor:pointer;border-radius:9px;background:#fff;border:1px solid var(--border-light,#d0d5dd);font:inherit;font-size:12px;font-weight:600;line-height:1.4;padding:7px 10px;color:#344054}
+.crm-segments b{font-size:11px;font-variant-numeric:tabular-nums;border-radius:6px;padding:2px 6px;background:#f2f4f7}
+.crm-segments button:hover{border-color:#08796f}
+.crm-segments button[aria-pressed=true]{background:#0c736b;color:#fff;border-color:#0c736b}
+.crm-segments button[aria-pressed=true] b{background:rgba(255,255,255,.19)}
+.crm-segments small,.crm-habits p{color:#475467;font-size:12px;line-height:1.5}
+.crm-pickup-badge{font-size:11px;font-weight:650;border-radius:6px;background:#eef2f6;color:#344054;padding:3px 7px;line-height:1.35}
+.crm-pickup-badge.trusted{background:#d8f5eb;color:#07604b}
+.crm-pickup-badge.unpaid{background:#ffe4e3;color:#912018}
+.crm-pickup-badge.review{background:#fff2d4;color:#8a4200}
+.crm-pickup-badge.history{font-weight:500;color:#324e70;background:#edf3fa}
+.crm-habits{min-width:0}
+.crm-habits summary{cursor:pointer;font-size:14px;font-weight:700}
+.crm-habits p{margin:6px 0}
+.crm-habits fieldset{display:flex;flex-wrap:wrap;gap:10px;min-width:0;padding:5px 0 0;margin:0;border:0}
+.crm-habits label{display:grid;gap:5px;font-weight:600;font-size:12px;flex:1 1 160px;min-width:0}
+.crm-habits select{padding:8px;color:inherit;font:inherit;border-radius:7px;border:1px solid #d0d5dd;background:white;max-width:100%;min-width:0}
+.crm-customer-row .crm-row-name{overflow-wrap:anywhere}
+@media(max-width:640px){
+  .crm-segments [role=group]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .crm-segments button{gap:4px;font-size:11px;padding:7px;text-align:left}
+  .crm-customer-row{grid-template-columns:36px minmax(0,1fr)}
+  .crm-row-stats{display:flex;flex-wrap:wrap;align-items:baseline}
+}
