@@ -2,7 +2,7 @@
 
 ## Operating policy • KB-ENG-001 • 19 December 2026
 
-Follow [AGENTS.md](../AGENTS.md) for the current release process. Use authorized GitHub, Supabase and Cloudflare connections directly by default. Read the SOP from Drive. Routine work uses the branch, PR and owner-visible handoff as its audit trail. Missing MCP enrollment or an absent registry entry alone is not a blocker. Observe existing locks and stop conflicting writes.
+Follow [AGENTS.md](../AGENTS.md) for the current release process and the [shared memory protocol](engineering/SHARED_MEMORY_PROTOCOL.md) for handoffs. Use authorized GitHub, Supabase and Cloudflare connections directly by default. Read the SOP from Drive. Routine work uses the branch, PR and owner-visible handoff as its audit trail. Missing MCP enrollment or an absent registry entry alone is not a blocker. Observe existing locks and stop conflicting writes.
 
 Use iCetak Developer MCP when the owner requests it or a managed assignment or coordination operation needs it. Only these jobs require its lifecycle. Registry phases below describe the Hub design. They do not add a prerequisite to direct work.
 
