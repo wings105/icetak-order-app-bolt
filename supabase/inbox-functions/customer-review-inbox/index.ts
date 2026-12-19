@@ -261,11 +261,15 @@ Deno.serve(async (req) => {
       return reply({ok:linked},linked?200:409);
     }
     const { data: c, error: conversationError } = await db.from('conversations')
-      .select('id,customer_id,external_customer_id,last_inbound_at,last_customer_message_at,window_expires_at,last_message_at,card_pending:metadata->>review_card_pending')
+      .select('id,customer_id,external_customer_id,last_inbound_at,last_customer_message_at,window_expires_at,last_message_at,card_pending:metadata->>review_card_pending,shop_id:metadata->>shop_id')
       .eq('id', id).eq('channel', channel).eq('archived', false).maybeSingle();
     if (conversationError) throw Error('REVIEW_CONVERSATION_UNAVAILABLE');
     if (!c) return reply({ ok: false, reason: 'conversation_not_verified' }, 409);
     if (channel === 'shopee' && (input.action === 'resolve' || input.action === 'send')) {
+      if ((input.buyer_user_id || input.shop_id) &&
+          (input.buyer_user_id !== c.external_customer_id || input.shop_id !== c.shop_id)) {
+        return reply({ok:false,reason:'shopee_review_buyer_mismatch'},409);
+      }
       if (c.card_pending) return reply({ok:false,reason:'shopee_order_card_required'},409);
       if (!c.last_message_at) {
         const seen = await db.from('messages').select('id').eq('channel','shopee').eq('conversation_id',c.id)
@@ -344,6 +348,9 @@ Deno.serve(async (req) => {
       });
     }
 
+    // Private, read-only probe. The real send runs the same checks again.
+    const eligibility = input.action === 'review_eligibility';
+    if (eligibility && channel !== 'whatsapp') return reply({ok:false},400);
     const proceed = input.action === 'proceed';
     const asking = input.action === 'edit_prompt' || input.action === 'edit_reminder';
     const acknowledgement = input.action === 'acknowledge';
@@ -357,7 +364,7 @@ Deno.serve(async (req) => {
     }, input.action === 'edit_reminder') : acknowledgement ? decisionText :
       input.pickup === true ? pickupCutoffMessage : cutoffMessage;
     if (input.conversation_id !== c.id || !uuid(input.request_id) ||
-        (!textOnly && (input.action !== 'send' || typeof input.text !== 'string' || input.text.length > 700))) {
+        (!textOnly && !eligibility && (input.action !== 'send' || typeof input.text !== 'string' || input.text.length > 700))) {
       return reply({ ok: false }, 400);
     }
     if (channel === 'shopee') {
@@ -377,7 +384,10 @@ Deno.serve(async (req) => {
     }
 
     const last = c.last_customer_message_at || c.last_inbound_at;
-    const expires = c.window_expires_at ? Date.parse(c.window_expires_at) : Date.parse(last || '') + 86400000;
+    const lastAt = Date.parse(last || '');
+    const expires = lastAt <= Date.now() ? Math.min(lastAt + 86400000,
+      c.window_expires_at ? Date.parse(c.window_expires_at) : Infinity) : NaN;
+    const windowOpen = Number.isFinite(expires) && expires > Date.now();
     let number = '';
     if (!verifiedId) {
       const { data: identities, error: identityError } = await db.from('customer_identities')
@@ -392,6 +402,16 @@ Deno.serve(async (req) => {
     }
     const crmConsent = await crmDesignReviewConsent(db,c,verifiedId ? {bsuid:verifiedId} : {phone:number},input.reference);
     if (crmConsent === 'revoked') return reply({ok:false,reason:'whatsapp_review_permission_revoked'},409);
+    if (eligibility) {
+      if (!windowOpen) {
+        if (input.allow_template !== true && crmConsent !== 'granted') {
+          return reply({ok:false,reason:'whatsapp_review_opt_in_required'},409);
+        }
+        const verified = await approvedReviewTemplate();
+        if (verified instanceof Response) return verified;
+      }
+      return reply({ok:true,conversation_id:c.id,mode:windowOpen ? 'session' : 'template'});
+    }
     const recipient = verifiedId ? {recipient_bsuid:verifiedId, expected_conversation_id:c.id} : {phone:number};
     const valid = (check: Record<string,any>) => check.ok === true && check.can_send === true &&
       check.conversation_id === c.id && (verifiedId
@@ -403,7 +423,7 @@ Deno.serve(async (req) => {
         .eq('source','icetak-automation').eq('request_id',requestId).maybeSingle();
       if (existing.error) throw Error('WHATSAPP_RECEIPT_UNAVAILABLE');
       if (existing.data) return textReceipt(existing.data,acknowledgement || asking,c.id);
-      if (!last || !Number.isFinite(expires) || expires <= Date.now()) {
+      if (!windowOpen || expires <= Date.now()) {
         return reply({ ok: false, reason: asking ? 'whatsapp_edit_window_closed' : acknowledgement ? 'whatsapp_ack_window_closed' : 'whatsapp_cutoff_window_closed' }, 409);
       }
       const message = { request_id:requestId, ...recipient, type:'text', text:messageText };
@@ -418,7 +438,7 @@ Deno.serve(async (req) => {
         media.pathname !== '/storage/v1/object/sign/customer-review-media/' + input.request_id || !media.searchParams.has('token')) {
       return reply({ ok: false, reason: 'review_media_unverified' }, 400);
     }
-    if (!last || !Number.isFinite(expires) || expires <= Date.now()) return templateReview({...input,allow_template:input.allow_template === true || crmConsent === 'granted'},
+    if (!windowOpen || expires <= Date.now()) return templateReview({...input,allow_template:input.allow_template === true || crmConsent === 'granted'},
       verifiedId ? {user_id:verifiedId} : {to:number}, media.href);
     const message = {
       request_id: 'review:' + input.request_id, ...recipient, type: 'interactive', url_image: media.href,

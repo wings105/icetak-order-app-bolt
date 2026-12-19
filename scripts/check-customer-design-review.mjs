@@ -58,9 +58,9 @@ test("The message uses the due date for the 5 pm MYT postage estimate separately
   const due = String(Date.parse('2026-12-15T00:56:00+08:00'));
   const copy = reviewCopy('ORDER123','Edible 3.5 × 3.5 inci · Bulat','2026-12-14T06:30:00.000Z',due);
   assert.match(copy,/14 Disember, 2\.30 petang/);
-  assert.match(copy,/Kami jangka pos pada 15 Disember sekitar pukul 5\.00 petang\./);
+  assert.match(copy,/Jangkaan pos pada 15 Disember sekitar pukul 5\.00 petang\./);
   assert.doesNotMatch(copy,/Balas LULUS|kod/i);
-  assert.doesNotMatch(reviewCopy('ORDER123','Edible',null,null),/jangka pos/i);
+  assert.doesNotMatch(reviewCopy('ORDER123','Edible',null,null),/jangkaan pos/i);
 });
 
 test("Customer feedback waits one minute and groups text, later corrections, and images", () => {
@@ -190,7 +190,8 @@ test("Auto Review selects a unique latest task image and excludes revision refer
   assert.equal(latestReviewImage([edited,original,reference])?.id,'edited');
   assert.equal(latestReviewImage([{...edited,at:original.at},original]),null);
   assert.equal(latestReviewImage([{...edited,at:''},original]),null);
-  assert.match(reviewCopy('ORDER1','Edible',null,null,true),/Reply pada gambar terbaru/);
+  assert.match(reviewCopy('ORDER1','Edible',null,null,{revised:true,channel:'shopee'}),/Reply pada gambar terbaru/);
+  assert.match(reviewCopy('ORDER1','Edible',null,null,{revised:true,channel:'whatsapp'}),/Click button/);
 });
 
 test("A revised preview requires positive reply context for the exact new message", () => {

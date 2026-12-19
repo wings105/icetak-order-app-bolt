@@ -1,6 +1,14 @@
 # Customer Design Review
 
-AutoBrief sets one review label in ClickUp Notice. A mapped Shopee order without a valid phone number uses `REVIEW ke shopeechat`. When a phone is available, matched customer details or an explicit review-channel request drive the selection. Staff can set the same labels on the task. When a task moves to Review, the worker reads the current Notice: `REVIEW-WA` routes to WhatsApp and `REVIEW ke shopeechat` routes to ShopeeChat. It accepts any actor. The checkbox is informational and a saved AutoBrief or particular Production Stage is optional. A missing or ambiguous route goes to the exception queue.
+AutoBrief sets a review route in ClickUp Notice. The actual Review status transition queues the preview. The Review Required checkbox and a route label alone cannot trigger a send. A missing or conflicting route goes to the exception queue.
+
+## Shopee order reviews · 19 December 2026
+
+- Default to `REVIEW ke shopeechat` for a buyer note, Shopee-only details, missing details or unverified WhatsApp evidence. Verified customer WhatsApp design details for this purchase can select `Review-WA` before or after checkout. Ignore a greeting, payment receipt, shipping query, seller echo, history import or order number alone. Keep staff holds, SG exclusions and the existing product and order boundaries.
+- When an exact order reader starts at the order ID, Inbox may recover a detail ID from the existing bounded Shopee context for the same conversation, buyer and single eligible order that day. Keep only the ID and purchase timestamp on the anchor. Never import the earlier message into the artwork selection. Existing item-scoped evidence still takes precedence.
+- Use the last customer WhatsApp message to measure the 24-hour window. An order does not open or renew it. A verified chat can support a reply about this order without a new form. Closed windows need an existing applicable order or verified CRM permission and a compatible approved Malay utility template. Honor WhatsApp withdrawal. This route never creates a new CRM grant.
+- For a first Shopee review only, run the authenticated read-only eligibility check before WhatsApp upload or dispatch. An unavailable WhatsApp contact, WhatsApp opt-out, missing permission or unavailable template may switch to Shopee Chat. Use the same job, claim the same artwork, preserve unrelated Notice labels, read the change back and re-check the order, shop, buyer, conversation and task before sending. The existing order-card flow can open an eligible chat. The resulting channel stays attached to revisions.
+- Hold identity or task conflicts and uncertain results for staff. Never switch channels after a send attempt, partial acceptance or timeout. Never reroute a retry, revision or direct iCetak review. No historical replay.
 
 ## Deployment boundaries
 
@@ -9,7 +17,7 @@ AutoBrief sets one review label in ClickUp Notice. A mapped Shopee order without
 - The private runtime switch retains the activation time and authorised webhook IDs. Capture applies to new Review transitions on the production list. The scheduler uses the same runtime switch.
 - The initial dispatch verifies the order, recipient and one final preview for the task. Use a verified JPG or PNG task attachment. For Acrylic, Auto Review uses the selected artwork from the production preview when available. Images recorded as `REVIEW-REF-*` are customer references. Unverified attachments or ambiguous artwork enter the exception queue.
 - Deploy `customer-design-review` to Order System and `customer-review-inbox` to Unified Inbox. Both use their in-code private authentication. Reconcile newer deployed sources before deployment.
-- In-window WhatsApp uses the existing external sender with identity and window preflight. Outside the window the Inbox setting must identify an active approved Malay utility template with one order-reference variable, an image header and the two quick replies. The canonical order must explicitly permit WhatsApp. A missing or incompatible template leaves the review in the exception queue.
+- In-window WhatsApp uses the existing external sender with identity and window preflight. Outside the window the Inbox setting must identify an active approved Malay utility template with one order-reference variable, an image header and the two quick replies. Use applicable order or verified CRM permission. Direct orders and revisions retain the exception queue when an approved template is unavailable.
 
 ## Acrylic handoff
 
@@ -33,7 +41,7 @@ The customer order portal records Approve and Request Edit for the selected prod
 
 ## Verification
 
-Run `node --test scripts/check-customer-design-review.mjs` and the Edible/Wafer AutoBrief fixture in `supabase/functions/clickup-order-brief/print-brief.test.ts`. Verify event ingestion, exact route selection, provider receipts, reply context and ClickUp readback. For WhatsApp, cover both an open window and an eligible approved template outside the window.
+Run `node --test scripts/check-shopee-review-routing.mjs scripts/check-customer-design-review.mjs scripts/check-crm-whatsapp-review-consent.mjs` and the Edible/Wafer AutoBrief fixture in `supabase/functions/clickup-order-brief/print-brief.test.ts`. Verify event ingestion, exact route selection, provider receipts, reply context and ClickUp readback. For WhatsApp, cover both an open window and an eligible approved template outside the window.
 
 ## Reusable CRM permission for design review
 
@@ -44,3 +52,9 @@ This change is scoped to review messages. It does not change Review-WA routing, 
 The trusted CRM admin path can call the service-role-only `icetak_set_crm_design_review_consent` with the verified identity and exact inbound evidence ID; the function is not a consent classifier. Table access is denied to public clients. Normal active conversation rules, provider template validation and delivery dedup remain in place. A later order must independently match the CRM recipient through an exact WhatsApp binding or a canonical Shopee thread belonging to that same customer. A ClickUp phone field cannot independently qualify.
 
 Rollout: apply the CRM migration first (no grants are created), deploy the reconciled Inbox function preserving the live bundle, and verify the mock/no-send cases. Rollback: restore the previous Inbox bundle; retain CRM records for audit. Order System does not need redeployment for this change; automated transfer of a sent review to another channel remains out of scope.
+
+## Release notes for Shopee review routing
+
+Deploy the private Inbox bridge on its v14 baseline before the Order review worker on v23. Use the reconciled task-brief-media v18 bundle and the shared route in clickup-order-brief on its verified v144 baseline. Keep the newer deployed AutoBrief callers that supply placedAt for Acrylic, Edible, Wafer, Glossy and confirmed-order updates. Older repository callers without a timestamp retain legacy behavior. Avoid replacing the complete live AutoBrief bundle with those older callers. No schema or permission changes.
+
+Rollback by restoring the preceding AutoBrief and review worker bundles, then their Inbox counterparts. Keep all task, queue and provider receipts. Reconcile any item already sent through its recorded channel.

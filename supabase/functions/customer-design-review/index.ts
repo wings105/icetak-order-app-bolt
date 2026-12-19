@@ -2,7 +2,8 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { originalAttachment, panelFields, reviewField, REVIEW_FIELD, taskAttachments } from '../task-clickup/panel.ts';
 import { verifiedWhatsAppIdentity, whatsappUserId, WHATSAPP_ID_FIELD } from '../_shared/whatsapp-identity.ts';
-import { reviewPhone } from '../_shared/review-route.ts';
+import { initialShopeeReview, safeRefusal, fallbackLabels } from './shopee-fallback.ts';
+import { reviewPhone, reviewNotice, REVIEW_NOTICE_ID } from '../_shared/review-route.ts';
 import { acrylicReviewPreview, combinedMarketplaceSizes, cutoffPrintingStatus, dispatchChannel, latestReviewImage, previewUploadedAt } from './decision.ts';
 import { approvalForLatestPreview, batchReviews, classify, customerProof, cutoffFor, exactDecision, naturalDecision, responseBatch, reviewCopy, revisionImages, supportsEditTarget } from './conversation.ts';
 import type { Inbound, Review, Result } from './conversation.ts';
@@ -223,7 +224,8 @@ async function reviewTemplatePermission(job: Data, order: Awaited<ReturnType<typ
     Date.parse(data.confirmed_at) <= Date.now());
 }
 
-async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
+type ShopeeSwitch = { shop_id: string; buyer_user_id: string; labels: string[] };
+async function dispatch(job: Data, conn: ReturnType<typeof connectors>, switched?: ShopeeSwitch): Promise<void> {
   const order = await currentOrder(job);
   const path = 'task/' + job.task_id;
   const {data:previous,error:previousError} = await db.from(table)
@@ -234,6 +236,15 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
   const scoped = {...job,order_reference:order.reference,previous_review_id:previous?.id || null};
   const { task, preview } = await taskState(path,scoped,conn.click);
   const channel = dispatchChannel(task);
+  if (switched) {
+    const notice = reviewNotice(task);
+    if (previous || channel !== 'shopee' || !order.shopee || !notice ||
+        order.shopeeIdentity?.buyer_user_id !== switched.buyer_user_id ||
+        order.shopeeIdentity?.shop_id !== switched.shop_id ||
+        notice.values.length !== switched.labels.length || switched.labels.some(id => !notice.values.includes(id))) {
+      throw Error('review_fallback_readback_failed');
+    }
+  }
   const retry = job.reason === 'whatsapp_review_retry_preflight';
   if (retry && (channel !== 'whatsapp' || job.channel !== channel || !job.conversation_id ||
       job.attachment_id !== preview.id || job.sent_at || job.provider_ids?.length || job.resolved_at ||
@@ -247,12 +258,33 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
     throw Error('review_needs_new_preview');
   }
   if (previous && channel !== previous.channel) throw Error('review_original_route_changed');
+  const initial = channel === 'whatsapp' && !switched && initialShopeeReview(job,order,previous);
+  const toShopee = async (reason: string) => {
+    if (!initial || !order.shopeeIdentity) throw Error(reason);
+    const bound = {...scoped, attachment_id:preview.id};
+    const current = await currentOrder(bound);
+    if (current.shopeeIdentity?.shop_id !== order.shopeeIdentity.shop_id ||
+        current.shopeeIdentity?.buyer_user_id !== order.shopeeIdentity.buyer_user_id) throw Error('review_order_changed');
+    const before = await taskState(path,bound,conn.click);
+    if (!task.date_updated || before.task.date_updated !== task.date_updated ||
+        dispatchChannel(before.task) !== 'whatsapp') throw Error('review_task_changed_before_send');
+    const labels = fallbackLabels(before.task);
+    // Claim this exact artwork before any side effect. Keep the same lease and
+    // request IDs. The second pass verifies the Notice and reruns all checks.
+    await update(job,{order_reference:order.reference,attachment_id:preview.id,channel:'shopee',
+      reason:'shopee_fallback_' + reason},false);
+    await conn.click(path + '/field/' + REVIEW_NOTICE_ID,{value:labels});
+    await dispatch({...bound,channel:'shopee'},conn,{...order.shopeeIdentity,labels});
+  };
   const phone = taskReviewPhone(task);
   if (channel === 'shopee' && !order.shopee) throw Error('review_shopee_order_missing');
   const taskBsuid = channel === 'whatsapp' ? taskWhatsAppId(task) : '';
   // Cutoff applies only to newly enabled exact-order WhatsApp ID resolution.
   const needsBoundWhatsAppId = channel === 'whatsapp' && order.shopee && !phone && !taskBsuid &&
     Date.parse(order.marketplacePlacedAt)>=Date.parse("2026-12-16T00:17:14Z");
+  if (initial && (!order.whatsapp || (!phone && !taskBsuid && !needsBoundWhatsAppId))) {
+    return toShopee(order.whatsapp ? 'whatsapp_contact_missing' : 'whatsapp_order_opt_out');
+  }
   if (channel === 'whatsapp' && !needsBoundWhatsAppId &&
       !await whatsappReviewAllowed(order,phone || taskBsuid)) throw Error('review_whatsapp_blocked');
   if (taskBsuid && order.directBinding?.bsuid && taskBsuid !== order.directBinding.bsuid) throw Error('review_whatsapp_id_changed');
@@ -260,9 +292,11 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
   // A task field is a cross-check only. A session, CRM identity or order
   // binding must independently establish the recipient in Unified Inbox.
   const context = { reference: order.reference, channel, ...(direct ? { direct } : {}),
+    ...(switched ? {shop_id:switched.shop_id,buyer_user_id:switched.buyer_user_id} : {}),
     ...(taskBsuid ? { expected_bsuid:taskBsuid } : {}) };
   let destination = await conn.bridge({ ...context, action: 'resolve',
     phone: channel === 'whatsapp' ? order.directBinding?.phone || phone : undefined });
+  if (initial && safeRefusal(destination)) return toShopee(destination.reason);
   // Resolve is read-only. Only the first dispatch can open a new thread,
   // after the task, its routing and the actual file have been checked.
   const openChat = channel === 'shopee' && !previous && destination.ok === false &&
@@ -271,6 +305,9 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
     throw Error(destination.reason || 'review_conversation_unverified');
   }
   if (retry && destination.conversation_id !== job.conversation_id) throw Error('review_original_conversation_changed');
+  if (initial && needsBoundWhatsAppId && !whatsappUserId(destination.bsuid)) {
+    return toShopee('whatsapp_contact_missing');
+  }
   if (needsBoundWhatsAppId &&
       (!whatsappUserId(destination.bsuid) ||
        !await whatsappReviewAllowed(order,whatsappUserId(destination.bsuid)))) {
@@ -279,8 +316,29 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
   if (channel === 'whatsapp' && (taskBsuid || order.directBinding?.bsuid) &&
       destination.bsuid !== (taskBsuid || order.directBinding?.bsuid)) throw Error('review_whatsapp_id_changed');
   if (previous && destination.conversation_id !== previous.conversation_id) throw Error('review_original_conversation_changed');
-  const { data: brief } = await db.from('clickup_order_brief_jobs').select('brief')
+  const { data: brief, error: briefError } = await db.from('clickup_order_brief_jobs').select('brief')
     .eq('task_id', job.task_id).eq('order_reference', order.reference).maybeSingle();
+  if (initial) {
+    if (briefError) throw Error('review_context_unavailable');
+    const target = brief?.brief?.review_route;
+    if (target?.channel === 'whatsapp' && target.conversation_id && target.conversation_id !== destination.conversation_id) {
+      throw Error('review_whatsapp_conversation_changed');
+    }
+    let allowTemplate;
+    try {
+      allowTemplate = await reviewTemplatePermission(job,order,destination.conversation_id);
+    } catch (e) {
+      if ((e as Error).message === 'whatsapp_review_permission_revoked') return toShopee('whatsapp_review_permission_revoked');
+      throw e;
+    }
+    const check = await conn.bridge({...context,action:'review_eligibility',
+      conversation_id:destination.conversation_id,request_id:job.id,
+      phone:phone || undefined,expected_bsuid:destination.bsuid || taskBsuid || undefined,
+      allow_template:allowTemplate});
+    if (safeRefusal(check)) return toShopee(check.reason);
+    if (check.ok !== true || check.conversation_id !== destination.conversation_id ||
+        !['session','template'].includes(check.mode)) throw Error('review_eligibility_unconfirmed');
+  }
   const label = productLabel(task,brief?.brief || {},order);
   const asset = await originalAttachment(preview);
   const supportedImage = asset.mime === 'image/png' || asset.mime === 'image/jpeg';
@@ -293,6 +351,11 @@ async function dispatch(job: Data, conn: ReturnType<typeof connectors>) {
     throw Error('review_task_changed_before_send');
   }
 
+  if (switched) {
+    const current = await currentOrder(scoped);
+    if (current.shopeeIdentity?.buyer_user_id !== switched.buyer_user_id ||
+        current.shopeeIdentity?.shop_id !== switched.shop_id) throw Error('review_order_changed');
+  }
   if (openChat) {
     if (!asset.bytes.length || asset.bytes.length > 10*1024*1024) throw Error('review_preview_size_unsupported');
     const current = await currentOrder(job);
