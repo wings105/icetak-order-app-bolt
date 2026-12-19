@@ -162,12 +162,34 @@ async function delivery(action:string,ctx:Obj,phase:string,body:Obj={}){
  return await db('rpc/icetak_autobrief_delivery',{p_action:action,p_shop:ctx.shop_id,p_order:ctx.order_sn,p_phase:phase,
   p_body:{buyer_id:ctx.buyer_user_id,text:phase==='order_card'?'[Order #'+ctx.order_sn+']':phase==='first'?FIRST:DEADLINE,...body}});
 }
-function phaseGuard(ctx:Obj,phase:string,now=Date.now()){
+// A Shopee catalogue/order card is metadata, not artwork or wording from the buyer.
+function acrylicCustomerReply(m:Obj){
+ if(m.direction!=='inbound')return false;
+ const type=s(m.message_type).toLowerCase(),text=s(m.text_content||m.caption);
+ if(!s(m.media_url)&&((type==='system'&&/^\[Shopee (?:item|order):\s*[A-Za-z0-9-]+\]$/i.test(text))||
+  (['item','product','order'].includes(type)&&!text)))return false;
+ return true;
+}
+// Only ignore unambiguous non-artwork replies. Unknown messages still stop the send.
+function edibleNonArtworkText(value:string){
+ const text=value.trim();
+ return acknowledgement(text) ||
+  /^(?:hi+|hai+|hello|salam|assalamualaikum|assalam|assalamualaikum wbt|morning|selamat pagi)(?:\s+(?:sis|boss|admin|seller))?[!.,\s🙏👍😊]*$/iu.test(text) ||
+  /^(?:[😊🙂🙏👍👌✅❤️\uFE0F\s])+$/u.test(text) && /[😊🙂🙏👍👌✅❤]/u.test(text) ||
+  /^(?:nama|umur|wording)\s*[:=]\s*[\p{L}\p{N} '’-]{1,60}$/iu.test(text);
+}
+function edibleReply(m:Obj){
+ if(m.direction!=='inbound')return false;
+ if(s(m.media_url)||s(m.caption))return true;
+ if(!acrylicCustomerReply(m))return false;
+ return s(m.message_type).toLowerCase()!=='text'||!edibleNonArtworkText(s(m.text_content));
+}
+function phaseGuard(ctx:Obj,phase:string,now=Date.now(),acrylic=false,edible=false){
  if(!ctx.enabled)return 'DISABLED';
  if(!['READY_TO_SHIP','PROCESSED'].includes(ctx.order_status))return 'ORDER_NOT_FULFILLABLE';
  if(now-Date.parse(ctx.placed_at)<900000)return 'WAIT_15_MINUTES';
- if(s(ctx.buyer_note))return 'BUYER_NOTE_PRESENT';
- const inbound=ctx.messages.filter((m:Obj)=>m.direction==='inbound');
+ if(s(ctx.buyer_note)&&!(edible&&phase==='first'&&edibleNonArtworkText(s(ctx.buyer_note))))return 'BUYER_NOTE_PRESENT';
+ const inbound=ctx.messages.filter((m:Obj)=>edible&&phase==='first'?edibleReply(m):acrylic&&phase==='first'?acrylicCustomerReply(m):m.direction==='inbound');
  if(phase==='first'&&inbound.some((m:Obj)=>Date.parse(m.created_at)>=Date.parse(ctx.placed_at)))return 'CUSTOMER_REPLIED';
  if(phase==='deadline'){
   const due=Date.parse(ctx.due_at||'');
@@ -183,7 +205,21 @@ function acrylicTarget(input:Obj,ctx:Obj){
  return input.profile==='acrylic'&&/^\d{1,20}$/.test(s(input.target_product_id))&&
  ctx.product_items.some((x:Obj)=>x.product_id===s(input.target_product_id)&&/acrylic|akrilik|artpaper|mirror.gold/i.test(x.title+' '+x.sku));
 }
+const EDIBLE_FIRST='Hi, boleh hantar gambar asal yang nak dicetak untuk order edible image ini di sini? Kalau nak tambah wording, boleh taip ayat yang tepat sekali. Terima kasih 😊';
+function edibleTarget(input:Obj,ctx:Obj){
+ return input.profile==='edible_artwork'&&Array.isArray(ctx.product_items)&&ctx.product_items.length===1&&
+ /^\d{1,20}$/.test(s(input.target_product_id))&&ctx.product_items.some((x:Obj)=>
+ x.product_id===s(input.target_product_id)&&/edible\s+image|icing\s+sheet/i.test(x.title+' '+x.sku)&&
+ !/wafer|burn[\s_-]*away/i.test(x.title+' '+x.sku));
+}
+function edibleArtworkGuard(ctx:Obj){
+ if(ctx.messages.some((m:Obj)=>Date.parse(m.created_at)>=Date.parse(ctx.placed_at)&&s(m.order_sn)&&s(m.order_sn)!==ctx.order_sn))return 'ORDER_CONTEXT_AMBIGUOUS';
+ if(ctx.order_status!=='READY_TO_SHIP')return 'ORDER_NOT_FULFILLABLE';
+ if(ctx.messages.some((m:Obj)=>m.direction==='outbound'&&['text','image','video','sticker'].includes(s(m.message_type).toLowerCase())&&Date.parse(m.created_at)>=Date.parse(ctx.placed_at)))return 'STORE_ALREADY_CONTACTED';
+ return '';
+}
 function firstText(input:Obj,ctx:Obj){
+ if(edibleTarget(input,ctx))return EDIBLE_FIRST;
  if(!acrylicTarget(input,ctx))return FIRST;
  const item=ctx.product_items.find((x:Obj)=>x.product_id===s(input.target_product_id));
  const label=s(item?.title+' '+item?.sku).match(/artpaper|mirror.gold/i)?'mirror gold artpaper':'acrylic';
@@ -208,7 +244,9 @@ async function send(input:Obj,config:Obj){
   existingDeliveries.find((row:Obj)=>row.phase==='order_card'&&row.state==='sent')??null:null,duplicate:true});
  let ctx=await inspect(input,config);
  const referenceSku=(value:string)=>s(value).replace(/\s+SG$/i,'').toUpperCase();
- if(!acrylicTarget(input,ctx)&&(!/^(?:CN|YS)\d{3,6}(?:\s+SG)?$/i.test(s(input.target_sku))||!/^\d{1,20}$/.test(s(input.target_product_id))||
+ const isEdible=edibleTarget(input,ctx);
+ if(input.profile==='edible_artwork'&&(!isEdible||phase!=='first'||input.manual_followup===true))throw Error('INVALID_EDIBLE_FOLLOWUP');
+ if(!isEdible&&!acrylicTarget(input,ctx)&&(!/^(?:CN|YS)\d{3,6}(?:\s+SG)?$/i.test(s(input.target_sku))||!/^\d{1,20}$/.test(s(input.target_product_id))||
   !ctx.product_items.some((x:Obj)=>x.product_id===s(input.target_product_id)&&referenceSku(x.sku)===referenceSku(s(input.target_sku)))))throw Error('TARGET_PRODUCT_NOT_VERIFIED');
  if(input.profile==='acrylic'&&phase!=='first')throw Error('INVALID_ACRYLIC_PHASE');
  const text=phase==='first'?firstText(input,ctx):DEADLINE;
@@ -219,7 +257,7 @@ async function send(input:Obj,config:Obj){
  if(phase==='first'&&input.manual_followup===true)return out({ok:true,delivery:await delivery('manual',ctx,phase),manual:true});
  const previous=ctx.deliveries.find((x:Obj)=>x.phase===phase);
  if(previous&&['sent','manual','unknown','sending'].includes(previous.state))return out({ok:['sent','manual'].includes(previous.state),delivery:previous,order_card:observedCard,duplicate:true});
- const reason=phaseGuard(ctx,phase);
+ const reason=(isEdible?edibleArtworkGuard(ctx):'')||phaseGuard(ctx,phase,Date.now(),input.profile==='acrylic',isEdible);
  if(reason)return out({ok:true,skipped:true,reason});
  if(s(input.revision)!==ctx.revision)return out({ok:true,skipped:true,reason:'ORDER_OR_CHAT_CHANGED'});
  let card:Obj|null=null;
@@ -229,9 +267,10 @@ async function send(input:Obj,config:Obj){
   // Card send is a network boundary: re-read the exact order/chat before text.
   // Our own card changes the revision, but never bypasses reply/status/note guards.
    ctx=await inspect(input,config,true);
-  const stopped=phaseGuard(ctx,phase);
+  const stopped=(isEdible?edibleArtworkGuard(ctx):'')||phaseGuard(ctx,phase,Date.now(),input.profile==='acrylic',isEdible);
+  if(isEdible&&!edibleTarget(input,ctx))throw Error('TARGET_PRODUCT_NOT_VERIFIED');
   if(stopped)return out({ok:true,skipped:true,reason:stopped,order_card:card});
-  if(!acrylicTarget(input,ctx)&&!ctx.product_items.some((x:Obj)=>x.product_id===s(input.target_product_id)&&referenceSku(x.sku)===referenceSku(s(input.target_sku))))throw Error('TARGET_PRODUCT_NOT_VERIFIED');
+  if(!isEdible&&!acrylicTarget(input,ctx)&&!ctx.product_items.some((x:Obj)=>x.product_id===s(input.target_product_id)&&referenceSku(x.sku)===referenceSku(s(input.target_sku))))throw Error('TARGET_PRODUCT_NOT_VERIFIED');
  }
  const claimed=await delivery('claim',ctx,phase,{text});
  if(!claimed.claimed)return out({ok:['sent','manual'].includes(claimed.state),delivery:claimed,order_card:card,duplicate:true});
