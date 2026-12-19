@@ -25,7 +25,8 @@ begin
   select * into ident from public.customer_identities
   where id = p_identity_id and channel = 'whatsapp' and is_verified is true for update;
   if not found then return false; end if;
-  select m.created_at into observed_at
+  select coalesce(m.sent_at, case when m.is_history is false
+    then coalesce(m.source_received_at,m.created_at) end) into observed_at
   from public.messages m join public.conversations c on c.id=m.conversation_id
   where m.id=p_evidence_message_id and m.direction='inbound' and m.channel='whatsapp'
     and c.channel='whatsapp' and c.customer_id=ident.customer_id
@@ -33,7 +34,7 @@ begin
       or (nullif(m.sender_bsuid,'') is null and nullif(m.sender_phone,'') is not null
         and m.sender_phone=ident.normalized_phone))
     and m.created_at <= clock_timestamp();
-  if not found then return false; end if;
+  if not found or observed_at is null or observed_at > clock_timestamp() then return false; end if;
   if p_revoke is true then
     insert into public.crm_whatsapp_design_review_consent as saved
       (identity_id,customer_id,evidence_message_id,confirmed_at,revoked_at,revocation_evidence_message_id)
